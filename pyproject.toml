@@ -2,7 +2,9 @@
 name = "pentest-agent"
 version = "0.1.0"
 description = "Autonomous, guard-railed web security scanner agent (pure-Python DAST/SAST, Docker-free sandbox) orchestrated with LangGraph + Groq. For use ONLY against targets you own or are explicitly authorized to test."
-readme = "README.md"
+# The PyPI page is README.md with its repo-relative links pointed at GitHub
+# ([tool.hatch.metadata.hooks.fancy-pypi-readme] below); the README in the repo keeps relative links.
+dynamic = ["readme"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Priyojit Chakraborty" }]
@@ -40,6 +42,32 @@ dependencies = [
     "radon>=6.0",
     "pip-audit>=2.7",
 ]
+
+[project.urls]
+Homepage = "https://github.com/PriyojitComputerVision/ScannerAgent"
+Repository = "https://github.com/PriyojitComputerVision/ScannerAgent"
+Documentation = "https://github.com/PriyojitComputerVision/ScannerAgent/blob/main/docs/PIP.md"
+Issues = "https://github.com/PriyojitComputerVision/ScannerAgent/issues"
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# Images: raw files on GitHub. Then every other repo-relative link: the file on GitHub.
+# In-page (#...) and absolute links are left alone.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)\s]+\.(?:png|jpe?g|gif|svg))\)'
+replacement = '](https://raw.githubusercontent.com/PriyojitComputerVision/ScannerAgent/main/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="(?!https?://)([^"]+)"'
+replacement = 'src="https://raw.githubusercontent.com/PriyojitComputerVision/ScannerAgent/main/\1"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)\s]+)\)'
+replacement = '](https://github.com/PriyojitComputerVision/ScannerAgent/blob/main/\1)'
 
 [dependency-groups]
 dev = [
@@ -81,7 +109,7 @@ skip_empty = true
 show_missing = false
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
