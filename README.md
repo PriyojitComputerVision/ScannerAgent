@@ -90,6 +90,8 @@ audit trails, the Python sandbox's memory cap and analyzer, Docker/kubectl and w
 `--bootstrap` brings the Kubernetes sandbox up first, `--quick` skips the sandbox tests, `--json` for
 scripts; exit 1 on any FAIL). Kubernetes sandbox setup (kind + Calico): [k8s/README.md](k8s/README.md).
 
+Installing with pip instead of cloning the repo: [docs/PIP.md](docs/PIP.md).
+
 ```bash
 # 1. Self-contained simulation. Needs NOTHING installed (stdlib only):
 cd src && python -m scopeguard.cli --simulate
@@ -1268,6 +1270,25 @@ uv run --project chatbots\mcp_chatbot python chatbots\ui\serve_ui.py --allow you
 ```
 
 See [chatbots/README.md](chatbots/README.md).
+
+## Install with pip (wheel)
+
+Full guide: **[docs/PIP.md](docs/PIP.md)** (working folder, every command, MCP and A2A setup, bundled
+files, the Kubernetes and Python sandboxes, building and publishing).
+
+```bash
+pip install pentest-agent                  # or: pip install dist/pentest_agent-*.whl  (Python 3.12)
+mkdir ~/scopeguard && cd ~/scopeguard      # .env, keys/ and data/ live here (or set SCOPEGUARD_HOME)
+scopeguard --simulate                      # self-test (exit 0 = all 14 planted issues found)
+pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
+scopeguard-mcp --print-config              # MCP client config for this install
+scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
+```
+
+Every command has `--help`. The prompts, `k8s/sandbox.yaml`, `k8s/kind-calico.yaml` and
+`golden/golden_dataset.json` ship inside the wheel (`pentest_agent/_data/`, listed in
+`pentest_agent/bundled.py`), so nothing has to be provided by hand. Without Kubernetes, Docker or
+kind the agent uses the Python process sandbox automatically.
 
 ## Docker
 

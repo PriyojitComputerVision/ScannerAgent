@@ -16,6 +16,13 @@ Launch through `python -m` with `--no-sync`, not the `scopeguard-mcp` script: on
 
 Check the effective policy without a client: `uv run scopeguard-mcp --check`.
 
+**Installed with pip instead of the repo** (no uv needed): the commands are on PATH without
+`uv run`. Set `SCOPEGUARD_HOME` to the folder holding `.env`, `keys/` and `data/`, then
+`scopeguard-mcp --print-config` (JSON) or `scopeguard-mcp --print-config claude` (Claude Code)
+prints the client config for that install. `scopeguard-mcp --check`, `scopeguard-mcp credentials
+...`, `scopeguard-mcp-client` and `scopeguard-a2a-client` work the same. Full guide: `docs/PIP.md`
+in the repository.
+
 ## Operator settings (`.env`, restart after a change)
 
 | Setting | Meaning |

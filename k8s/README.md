@@ -17,6 +17,30 @@ and runs the isolation probe. The first run takes a few minutes; the console sta
 sandbox meanwhile and switches to Kubernetes Jobs by itself. Same by hand:
 `uv run python -m scopeguard.k8s --bootstrap --create`.
 
+## Installed with pip
+
+The manifests ship inside the package, so the automatic setup above works the same from a pip
+install (`pentest-agent` uses the bundled `sandbox.yaml` and `kind-calico.yaml`). Find them with
+`scopeguard-files list`, or copy them out with `scopeguard-files export DIR`. In the commands below,
+use the bundled paths instead of `k8s/...`:
+
+```bash
+kind create cluster --name scopeguard --config "$(scopeguard-files path k8s/kind-calico.yaml)"
+kubectl apply -f "$(scopeguard-files path k8s/sandbox.yaml)"
+python -m scopeguard.k8s --bootstrap --create     --manifests "$(scopeguard-files path k8s/sandbox.yaml)"     --kind-config "$(scopeguard-files path k8s/kind-calico.yaml)"
+```
+
+(PowerShell: `kubectl apply -f (scopeguard-files path k8s/sandbox.yaml)`.)
+
+### No Kubernetes, Docker or kind at all
+
+Nothing to set up. With no `kubectl` on PATH the agent picks the Python process sandbox at start-up
+(in memory, `.env` untouched): code checks and uploads run there, with no network, a read-only
+source copy and a memory cap. Set `SANDBOX_BACKEND=process` to skip the Kubernetes start-up wait when
+`kubectl` is installed but you don't want the cluster. Checked from a pip install with `kubectl`,
+`docker` and `kind` removed from PATH and no LLM key: the demo website scan and a code-only scan
+both complete in the process sandbox.
+
 ## Manual setup (Windows, macOS or Linux, with Docker running)
 
 ```bash
