@@ -295,7 +295,13 @@ def hmac_key() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(prog="pentest-audit", description="Check and read the scan audit log.")
+    ap = argparse.ArgumentParser(
+        prog="pentest-audit", description="Check and read the scan audit log.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="examples:\n"
+               "  pentest-audit verify --reports-dir data/reports   hash chain + report hashes (exit 1 = tampered)\n"
+               "  pentest-audit list                                one line per audited scan\n"
+               "  pentest-audit --trail code verify                 the code-upload audit trail")
     ap.add_argument("--path", default=None, help="audit log (default AUDIT_LOG_PATH or data/audit/audit.jsonl)")
     ap.add_argument("--trail", choices=("scans", "code"), default="scans",
                     help="scans: one record per scan; code: uploads, guardrails, sandbox attempts "

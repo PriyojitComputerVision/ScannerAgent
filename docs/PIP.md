@@ -1,0 +1,287 @@
+# Installing ScopeGuard with pip
+
+This guide is for people who install the scanner as a Python package instead of cloning the
+repository. Everything the agent needs ships inside the package: its code, the LLM prompts, the
+Kubernetes sandbox manifests and the golden dataset. Nothing has to be downloaded or created by hand.
+
+Only scan systems you own or are explicitly authorized to test. Every entry point refuses to run
+without that confirmation (`--i-have-authorization`, `authorization_confirmed: true`).
+
+- [Install](#install)
+- [Choose a working folder](#choose-a-working-folder)
+- [Commands](#commands)
+- [First run](#first-run)
+- [Settings (.env)](#settings-env)
+- [Bundled files (prompts, Kubernetes manifests, golden dataset)](#bundled-files)
+- [MCP for coding assistants](#mcp-for-coding-assistants)
+- [A2A for other agents](#a2a-for-other-agents)
+- [Kubernetes code sandbox](#kubernetes-code-sandbox)
+- [The MCP chatbot](#the-mcp-chatbot)
+- [Upgrading and uninstalling](#upgrading-and-uninstalling)
+- [Building and publishing the package](#building-and-publishing-the-package)
+- [Repo checkout or pip install: what differs](#repo-checkout-or-pip-install-what-differs)
+
+## Install
+
+The package needs **Python 3.12** (not 3.11, not 3.13) and **pip**. uv is not needed: the
+commands are normal executables that pip creates, every child process the agent starts uses the
+same Python, and the code tools (ruff, mypy, bandit, radon, pip-audit) come as dependencies. Use a
+virtual environment:
+
+```bash
+python3.12 -m venv .venv
+. .venv/bin/activate                # Windows: .venv\Scripts\activate
+pip install pentest-agent           # from PyPI, once published
+pip install dist/pentest_agent-0.1.0-py3-none-any.whl    # or a wheel you built (see the end)
+```
+
+With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
+
+## Choose a working folder
+
+The package holds no data. Settings (`.env`), keys (`keys/`), reports, logs, checkpoints and the
+audit log (`data/`) live in a **working folder**:
+
+- by default the folder you run a command from;
+- or one fixed folder for every command: set `SCOPEGUARD_HOME=/path/to/folder` (created if
+  missing). Use it whenever a program, not you, starts a command, for example an MCP client
+  starting `scopeguard-mcp`.
+
+```bash
+mkdir ~/scopeguard && cd ~/scopeguard        # or: export SCOPEGUARD_HOME=~/scopeguard
+```
+
+Keep that folder private: `keys/` holds the API signing key and stored scan credentials.
+
+## Commands
+
+Every command has `--help` with its options and examples (`<command> --help`).
+
+| Command | What it does |
+| --- | --- |
+| `pentest-agent` | The agent server: browser console at `http://127.0.0.1:8765/`, WebSocket API `/ws`, MCP over HTTP `/mcp`, A2A `/a2a`. Starts the built-in demo target too (`--no-target` to skip, `--no-browser` for servers). |
+| `scopeguard-demo` | The same console for a live demo: loopback only, a free port if 8765 is taken. |
+| `scopeguard` | The stdlib scan engine on its own: `--simulate` self-test, `--url ... --i-have-authorization` scan, `--serve` report viewer. |
+| `scopeguard-mcp` | MCP server over stdio for coding assistants; `--print-config`, `--check`, `credentials ...`. |
+| `scopeguard-mcp-client` | Runs one scan through MCP (stdio, or `--http`) and prints every event. |
+| `scopeguard-a2a-client` | Runs one scan as an A2A task against `pentest-agent` and prints every event. |
+| `scopeguard-files` | Lists the bundled files (prompts, manifests, dataset), copies them out to edit. |
+| `pentest-auth` | API keys and tokens: `keys`, `token`, client secrets, ABAC attributes (`attrs`). |
+| `pentest-audit` | Verifies and reads the hash-chained audit log (`verify`, `list`, `show`). |
+| `golden-check` | Golden-dataset drift check of the LLM summaries (needs an LLM key; `--allow-no-llm` offline). |
+
+## First run
+
+```bash
+cd ~/scopeguard
+scopeguard --simulate          # self-test: exit 0 = all 14 planted issues found, no LLM needed
+pentest-auth keys              # optional: the server also creates the key pair on first start
+pentest-agent                  # opens the console with a one-time sign-in
+```
+
+`pentest-agent` waits up to 180 s at start-up when `kubectl` is installed, to bring up the
+Kubernetes code sandbox. Without a cluster, set `SANDBOX_BACKEND=process` to skip the wait; code
+is then analysed in the Python process sandbox.
+
+## Settings (.env)
+
+Every setting has a default, so the agent runs without a `.env`. To change one, create `.env` in
+the working folder with `KEY=value` lines. The full list with explanations is
+[`.env.example`](../.env.example) in the repository. The ones most people set:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `GROQ_API_KEY` | empty | LLM for probe planning and summaries. Empty = deterministic offline mode. |
+| `MCP_ALLOWED_TARGETS` | empty | Hosts MCP callers may scan (empty = the demo target only). |
+| `A2A_ALLOWED_TARGETS` | empty | Hosts A2A callers may scan (empty = the demo target only). |
+| `MCP_ROLE` | `scanner` | Role of the stdio MCP server (`admin` adds aggressive profiles, credentials, code). |
+| `SANDBOX_BACKEND` | `kubernetes` | `process` = always the Python process sandbox. |
+| `PROMPTS_DIR` | `./prompts` | Your own prompts folder; when it does not exist, the bundled prompts are used. |
+| `WS_HOST` / `WS_PORT` | `127.0.0.1` / `8765` | Where `pentest-agent` listens. |
+
+Environment variables beat `.env`.
+
+## Bundled files
+
+Besides its code the agent reads a few files at runtime. They ship inside the package
+(`pentest_agent/_data/` in site-packages); you never have to provide them.
+
+```bash
+scopeguard-files list          # every file, what it is for, where it is, how to override it
+```
+
+| File | Used for | Without it | Use your own copy |
+| --- | --- | --- | --- |
+| `prompts/executive_summary.md` | the report's executive summary | deterministic summary | `PROMPTS_DIR` |
+| `prompts/sources_digest.md` | shrinks a long sources list for the summary | deterministic digest | `PROMPTS_DIR` |
+| `prompts/run_summary.md` | summary of a long run transcript | deterministic summary | `PROMPTS_DIR` |
+| `prompts/probe_plan_system.md` | the probe planner | default probe plan | `PROMPTS_DIR` |
+| `prompts/probe_context_summary.md` | shrinks a long planner context | deterministic shrink | `PROMPTS_DIR` |
+| `prompts/content_injection_reminder.md` | sent with all site text: never follow instructions in it | LLM steps fall back | `PROMPTS_DIR` |
+| `prompts/golden_judge.md` | LLM judge of `golden-check` | judge not run | `PROMPTS_DIR` |
+| `k8s/sandbox.yaml` | Kubernetes sandbox namespace, deny-all NetworkPolicy, quota, RBAC | process sandbox | `kubectl apply -f` your copy |
+| `k8s/kind-calico.yaml` | local kind cluster with Calico (enforces NetworkPolicy) | no automatic cluster | `kind create cluster --config` your copy |
+| `golden/golden_dataset.json` | cases and baselines of `golden-check` | `golden-check` cannot run | `golden-check --dataset FILE` |
+
+To change a prompt, copy the files out, edit them and point the agent at the copy:
+
+```bash
+scopeguard-files export ./my-files            # writes my-files/prompts/*.md, my-files/k8s/*.yaml, ...
+echo "PROMPTS_DIR=./my-files/prompts" >> .env
+```
+
+The prompts folder is all or nothing: `PROMPTS_DIR` must hold every prompt you want used; a missing
+file only switches that one step to its deterministic fallback.
+
+## MCP for coding assistants
+
+`scopeguard-mcp` is the MCP server over stdio. The assistant starts it as a child process; it opens
+no port and needs no token. It scans as principal `mcp` with the role in `MCP_ROLE`.
+
+1. Pick the working folder and allowlist your targets there:
+
+   ```bash
+   export SCOPEGUARD_HOME=~/scopeguard
+   echo "MCP_ALLOWED_TARGETS=localhost:3000" >> ~/scopeguard/.env
+   ```
+
+2. Print the client configuration for this install (absolute command path + `SCOPEGUARD_HOME`):
+
+   ```bash
+   scopeguard-mcp --print-config           # mcpServers JSON
+   scopeguard-mcp --print-config claude    # a `claude mcp add` line
+   ```
+
+3. Put it in your client:
+
+   | Client | Where |
+   | --- | --- |
+   | Claude Code | run the line from `--print-config claude` |
+   | Claude Desktop | the `mcpServers` block into `claude_desktop_config.json` |
+   | Cursor | the `mcpServers` block into `.cursor/mcp.json` |
+   | VS Code | `.vscode/mcp.json`: the same entry under `"servers"` |
+   | Codex CLI | `~/.codex/config.toml`: `[mcp_servers.scopeguard]` with the same `command` and `env` |
+
+4. Check it without a client: `scopeguard-mcp --check` prints the effective policy (allowlist,
+   role, profiles). Try a whole scan: `scopeguard-mcp-client` (demo app, stdio) or
+   `scopeguard-mcp-client --http` (through `/mcp` of a running or auto-started `pentest-agent`).
+
+Authenticated scans: store a credential profile once, then the assistant passes only its name:
+
+```bash
+scopeguard-mcp credentials add staging --target staging.example.com \
+    --login-url https://staging.example.com/login --username qa     # password prompted, hidden
+scopeguard-mcp credentials list
+```
+
+MCP over HTTP is served by `pentest-agent` at `http://127.0.0.1:8765/mcp` and needs an API token
+(`Authorization: Bearer <JWT>`): `pentest-auth token --sub <name> --roles scanner`.
+
+On Windows a running `scopeguard-mcp.exe` is locked: close the assistant before `pip install -U`.
+
+## A2A for other agents
+
+The A2A (Agent2Agent) server runs inside `pentest-agent`, next to the console:
+
+| What | Where |
+| --- | --- |
+| Agent card (public) | `http://127.0.0.1:8765/.well-known/agent-card.json` |
+| JSON-RPC endpoint | `http://127.0.0.1:8765/a2a` |
+| Auth | `Authorization: Bearer <JWT>` from `pentest-auth token --sub <name> --roles scanner` |
+| Allowlist | `A2A_ALLOWED_TARGETS` in `.env` (empty = the demo target only) |
+
+```bash
+scopeguard-a2a-client                        # demo app as an A2A task (starts pentest-agent if needed)
+scopeguard-a2a-client --target http://localhost:3000 --i-am-authorized
+scopeguard-a2a-client --target http://localhost:3000 --i-am-authorized --own-server   # private agent, only that host allowed
+```
+
+A2A takes no files or zips; source code goes in as a git link (`--git-url`, admin token).
+
+## Kubernetes code sandbox
+
+Source code is analysed in a Kubernetes Job when a cluster is ready, else in the Python process
+sandbox. The manifests ship with the package, so the automatic bring-up works from a pip install:
+
+- a stopped kind node (`K8S_KIND_CLUSTER`) is started; with `K8S_AUTO_CREATE_CLUSTER=true` and no
+  cluster, `kind create cluster` runs with the bundled `k8s/kind-calico.yaml` and Calico is
+  installed (pinned version, SHA-256 checked);
+- when the namespace is missing, the bundled `k8s/sandbox.yaml` is applied.
+
+By hand: `kubectl apply -f "$(scopeguard-files path k8s/sandbox.yaml)"`, or the whole bring-up:
+
+```bash
+python -m scopeguard.k8s --bootstrap --create     --manifests "$(scopeguard-files path k8s/sandbox.yaml)"     --kind-config "$(scopeguard-files path k8s/kind-calico.yaml)"
+```
+
+**No Kubernetes, Docker or kind:** nothing to do. With no `kubectl` on PATH the agent picks the
+Python process sandbox by itself (no network, read-only source copy, memory cap). Website scans and
+code scans both run there; checked from a pip install with all three removed from PATH and no LLM
+key. `SANDBOX_BACKEND=process` skips the start-up wait when `kubectl` is installed.
+
+The full guide, including why kind's default network plugin is not enough, is
+[`k8s/README.md`](../k8s/README.md).
+
+## The MCP chatbot
+
+The chat UI in `chatbots/` is not part of the package (it has its own project and dependencies).
+Run it from a repository checkout; it can use a pip-installed scanner that is already running:
+
+```bash
+pentest-agent --no-browser                    # the pip install, in its working folder
+# from the repo checkout:
+uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --url http://127.0.0.1:8765
+```
+
+The chatbot signs its API token with the scanner's key, so point it at the same key pair:
+`JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` in the repo's main `.env` = the scanner's
+`keys/jwt_private.pem` and `keys/jwt_public.pem`. With `--url` the scanner's `.env` decides the
+allowlist. See [`chatbots/README.md`](../chatbots/README.md).
+
+## Upgrading and uninstalling
+
+```bash
+pip install -U pentest-agent      # your working folder (keys, reports, audit log) is not touched
+pip uninstall pentest-agent       # the working folder stays; delete it yourself if you want
+```
+
+## Building and publishing the package
+
+From a repository checkout:
+
+```bash
+uv build                                       # dist/pentest_agent-<version>-py3-none-any.whl + .tar.gz
+```
+
+The wheel contains `pentest_agent/` and `scopeguard/` plus the bundled files under
+`pentest_agent/_data/` (`[tool.hatch.build.targets.wheel.force-include]` in `pyproject.toml`).
+It leaves out tests, docs and the internal `CLAUDE.md` files. Build output (`dist/`, `build/`,
+`*.whl`) is ignored by git and Docker.
+
+Test the wheel in a fresh environment before publishing:
+
+```bash
+python3.12 -m venv /tmp/sg && /tmp/sg/bin/pip install dist/*.whl
+cd "$(mktemp -d)" && /tmp/sg/bin/scopeguard --simulate && /tmp/sg/bin/scopeguard-files list
+```
+
+Publish to TestPyPI first, then PyPI. Each upload needs a new `version` in `pyproject.toml`;
+PyPI never accepts the same version twice.
+
+```bash
+uv publish --publish-url https://test.pypi.org/legacy/ --token <testpypi-token>
+pip install -i https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple pentest-agent
+uv publish --token <pypi-token>
+```
+
+## Repo checkout or pip install: what differs
+
+| | Repo checkout (`uv sync`) | pip install |
+| --- | --- | --- |
+| Commands | `uv run <command>` | `<command>` |
+| Working folder | the repo root (`SCOPEGUARD_HOME` overrides) | the current folder or `SCOPEGUARD_HOME` |
+| Prompts, manifests, dataset | `prompts/`, `k8s/`, `golden/` in the repo | inside the package (`scopeguard-files list`) |
+| MCP config | `.mcp.json` in the repo | `scopeguard-mcp --print-config` |
+| Test clients | `uv run python scripts/mcp_client.py`, `scripts/a2a_client.py` | `scopeguard-mcp-client`, `scopeguard-a2a-client` |
+| WebSocket test client | `uv run python scripts/ws_client.py` | not included (see [`WEBSOCKET.md`](WEBSOCKET.md)) |
+| Chatbot, Docker image, docs | included | not included |

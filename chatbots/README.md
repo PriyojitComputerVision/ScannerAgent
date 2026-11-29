@@ -141,6 +141,25 @@ At the approval prompt, answer `a` (approve), `e` (edit the arguments as JSON) o
 (reject). `/new` starts a new conversation; `/quit` exits. Without `--allow`, it uses the
 pentest-agent at `SCOPEGUARD_URL` (default `http://127.0.0.1:8765`).
 
+### With a pip-installed scanner
+
+The chatbot is not part of the pip package (it is its own uv project with the MCP 1.x client), so
+run it from a repository checkout. It can use a scanner installed with pip (`pip install
+pentest-agent`, guide: [docs/PIP.md](../docs/PIP.md)) instead of starting one from the repo:
+
+```powershell
+# 1. the pip-installed scanner, in its working folder (or SCOPEGUARD_HOME)
+pentest-agent --no-browser
+# 2. the chatbot, from the repo root, pointed at it
+uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --url http://127.0.0.1:8765
+```
+
+With `--url` the scanner's own `.env` decides the allowlist (`MCP_ALLOWED_TARGETS`); the UI cannot add
+hosts. The chatbot signs its API token with the scanner's key, so both must use the same key pair:
+set `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` in the repo's main `.env` to the scanner's
+`keys/jwt_private.pem` and `keys/jwt_public.pem` (in its working folder). The LLM settings come from
+the repo's main `.env` as usual.
+
 ## Attaching source code
 
 The **+ Code** button next to the message box uploads a `.zip` (max 10 MB; name, MIME type and zip
