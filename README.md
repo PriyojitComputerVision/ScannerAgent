@@ -40,7 +40,7 @@ the built-in one `aggregate` writes (every statement cited `[Sn]`, no LLM), so t
 `aggregate`; the LLM summarizer (`graph.generate_executive_summary`) is kept for the golden drift check. Every LLM request
 that carries scan data (probe plan, executive summary, run summary, golden judge) fits one chunk,
 `PROBE_CONTEXT_CHUNK_CHARS` (4000 characters, about 1300 tokens: Groq's on-demand tier allows 8000 tokens per
-request, `GROQ_MAX_TOKENS=4096` included, and a smaller chunk uses less of its per-minute budget). Larger data is never cut off; it is **chunked** with LangChain's
+request, `GROQ_MAX_TOKENS=4096` included, and a smaller chunk uses less of its per-minute budget; OpenRouter only scales it by its context window, `OPENROUTER_CONTEXT_TOKENS` / 8000: a 1M-token model → ×125 → 500,000). Larger data is never cut off; it is **chunked** with LangChain's
 `RecursiveCharacterTextSplitter` (neighbouring chunks overlap by 10%), each chunk is **summarized** (wrapped as untrusted data; deterministic
 without an LLM or when a call fails), the summaries are summarized again until they fit, and the result
 is **extracted** and checked: the planner returns a validated `ProbePlan`; crawled paths are compressed
@@ -272,6 +272,8 @@ After editing the skill, rebuild the package with the skill-creator's `package_s
 ```bash
 uv sync
 cp .env.example .env            # GROQ_API_KEY is optional; empty = deterministic offline mode
+                                # LLM_PROVIDER=openrouter (+ OPENROUTER_API_KEY, OPENROUTER_MODEL,
+                                # OPENROUTER_PROVIDER_ONLY) switches every LLM call to OpenRouter; default groq
 uv run python scripts/get_token.py       # creates keys/ if needed, saves a 60-min token to keys/token.json
 uv run python scripts/simulate_full.py   # whole pipeline against the built-in target (auth on)
 uv run pentest-agent                      # console at http://127.0.0.1:8765/ + ws://127.0.0.1:8765/ws?session_id=<id>
@@ -312,7 +314,7 @@ LLM calls are paced to Groq's per-minute token budget (its `x-ratelimit-*` heade
 would not fit waits for the reset instead of getting a 429, a 429 waits exactly what Groq asks
 (`retry-after` / "try again in Xs") with one retry layer (`GROQ_MAX_RETRIES`, 5), and chunk summaries
 reserve only the output they need. Two summary calls (chunk summaries, the run summary, the executive summary)
-are at least `LLM_SUMMARY_DELAY_SECONDS` (default 60) apart, so they spread over Groq's per-minute budget; a
+are at least `LLM_SUMMARY_DELAY_SECONDS` (default 60) apart, so they spread over Groq's per-minute budget (OpenRouter: `OPENROUTER_SUMMARY_DELAY_SECONDS`, default 3, since its free models limit requests, not tokens); a
 large context therefore takes minutes longer (0 = no gap). MCP and A2A callers see the same waits as `get_scan` `notices`
 (A2A task updates; the chatbot shows them as "note: ..." lines).
 

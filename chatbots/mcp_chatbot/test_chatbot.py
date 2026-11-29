@@ -471,3 +471,13 @@ async def test_approved_scan_carries_an_idempotency_key_set_by_the_chatbot():
     assert key.startswith("chat-call-") and 8 <= len(key) <= 128 and "c1" not in key
     assert sc.idempotency_key("call", "c2") != key
     assert sc.IDEMPOTENT_TOOLS == ("start_scan", "start_demo_scan")
+
+
+def test_openrouter_daily_limit_is_explained():
+    class E(Exception):
+        status_code = 429
+        headers = None
+
+    info = sc.describe_error(E("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000"))
+    assert info["kind"] == "rate_limit" and info["limit"] == "RPD"
+    assert "daily request limit" in info["text"] and "used up" in info["text"]

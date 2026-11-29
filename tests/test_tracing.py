@@ -18,10 +18,11 @@ def test_redact_keys_and_values():
         "auth_session_headers": {"Authorization": "Bearer abc"},
         "jwt_provided": True,
         "notes": f"saw header Bearer abcdefghijklmnop and token {JWT}",
-        "findings": [{"title": "JS_STORAGE_TOKEN", "evidence": "key gsk_" + "a" * 30}],
+        "findings": [{"title": "JS_STORAGE_TOKEN", "evidence": "key gsk_" + "a" * 30},
+                     {"title": "X", "evidence": "or key sk-or-v1-" + "b" * 64}],
     }
     out = json.dumps(tracing.redact(data))
-    for secret in ("hunter2", JWT, "abcdefghijklmnop", "Bearer abc", "gsk_aaaa"):
+    for secret in ("hunter2", JWT, "abcdefghijklmnop", "Bearer abc", "gsk_aaaa", "sk-or-v1-bbbb"):
         assert secret not in out
     red = tracing.redact(data)
     assert red["target"]["url"] == "https://example.com"

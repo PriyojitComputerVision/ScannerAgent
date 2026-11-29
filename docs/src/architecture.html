@@ -61,7 +61,7 @@
   <p class="sub">A browser console, any WebSocket client, or another agent over MCP / A2A starts a scan; the FastAPI server queues it and runs the 15-step LangGraph pipeline. Every route ends in a tamper-evident audit record.</p>
   <div class="legend">
     <span><i class="tag web">target</i> sends in-scope requests to the website</span>
-    <span><i class="tag llm">LLM</i> calls Groq (optional, offline fallback)</span>
+    <span><i class="tag llm">LLM</i> calls Groq or OpenRouter (LLM_PROVIDER; optional, offline fallback)</span>
     <span><i class="tag box">sandbox</i> runs isolated</span>
     <span><i class="tag you">human</i> pauses for the operator</span>
     <span><i class="tag disk">disk</i> writes under data/</span>
@@ -171,8 +171,8 @@
           <li>hands back only the target session</li>
           <li>IdP password and MFA factor never reach the agent</li>
         </ul></div>
-      <div class="box"><div class="h">optional</div><b>Groq LLM · llm.py</b>
-        <ul><li>plan_probes only (the report keeps aggregate's cited summary)</li><li>≤ PROBE_CONTEXT_CHUNK_CHARS (4000) of data per request; more is chunked, summarized, extracted</li><li>413: limit learned, rebuilt smaller (tenacity, 3 tries)</li><li>paced to Groq's per-minute budget (x-ratelimit headers): waits for the reset instead of a 429</li><li>429: waits exactly what Groq asks, 5 retries, ≤ 120 s, then fallback</li><li>≥ 60 s between two summary calls (LLM_SUMMARY_DELAY_SECONDS)</li><li>no key or prompt file → deterministic output</li></ul></div>
+      <div class="box"><div class="h">optional</div><b>Groq / OpenRouter LLM · llm.py</b>
+        <ul><li>plan_probes only (the report keeps aggregate's cited summary)</li><li>≤ PROBE_CONTEXT_CHUNK_CHARS (4000) of data per request; more is chunked, summarized, extracted</li><li>413: limit learned, rebuilt smaller (tenacity, 3 tries)</li><li>LLM_PROVIDER: groq (default) or openrouter (pinned provider, reasoning on)</li><li>paced to the provider's per-minute budget (x-ratelimit headers): waits for the reset instead of a 429</li><li>429: waits exactly what the provider asks, 5 retries, ≤ 120 s, then fallback</li><li>≥ 60 s between two summary calls (LLM_SUMMARY_DELAY_SECONDS)</li><li>no key or prompt file → deterministic output</li></ul></div>
       <div class="box"><div class="h">optional</div><b>LangSmith</b>
         <ul><li>one trace per scan; tokens, keys, passwords, cookies redacted</li></ul></div>
       <div class="box disk"><div class="h">local disk · data/</div><b>Files the server writes</b>

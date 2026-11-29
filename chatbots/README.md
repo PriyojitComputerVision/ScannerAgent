@@ -54,8 +54,12 @@ chatbots/
 
 Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
 
-- **Groq:** the key and the model (`GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_REASONING_EFFORT`)
+- **LLM:** the provider, key and model (`LLM_PROVIDER` groq | openrouter, `GROQ_*`, `OPENROUTER_*`)
   always come from the repo's main `.env`. They're the same as the scanner's.
+  With OpenRouter only, the tool-result size and the history limits (sized for Groq's 8K
+  requests) scale with `OPENROUTER_CONTEXT_TOKENS` / 8000, e.g. ×125 for a 1M-token model; the reply
+  budget (`CHATBOT_MAX_TOKENS`) scales the same way, capped at `OPENROUTER_MAX_TOKENS` (65536), and summary
+  calls are spaced `OPENROUTER_SUMMARY_DELAY_SECONDS` (3 s) apart instead of `LLM_SUMMARY_DELAY_SECONDS`.
 - **Sign-in:** automatic. The chatbot signs an API JWT with the scanner's key in `keys/`,
   so no token is copied anywhere. Create the keys once with `uv run pentest-auth keys` if
   you haven't.

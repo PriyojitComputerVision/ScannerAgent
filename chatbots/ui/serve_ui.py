@@ -184,7 +184,7 @@ class Scanner:
     def start(self) -> None:
         env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts)}
         if not self.scanner_llm:
-            env["GROQ_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
+            env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
         LOGS.mkdir(parents=True, exist_ok=True)
         log = (LOGS / "chatbot-scanner.log").open("a", encoding="utf-8")
         cmd = ["uv", "run", "--project", str(REPO), "python", "-m", "pentest_agent.main",

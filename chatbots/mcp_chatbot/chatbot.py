@@ -14,7 +14,7 @@ Run from this folder (its own venv, MCP 1.x client):
     uv run python chatbot.py --serve --port 8801                # JSON API for chatbots/ui
 
 Sign-in is automatic: an API JWT signed with the repo's key (keys/), the same
-GROQ_API_KEY and settings as the scanner (repo .env).
+LLM provider, key and settings as the scanner (repo .env: LLM_PROVIDER, GROQ_* / OPENROUTER_*).
 """
 from __future__ import annotations
 

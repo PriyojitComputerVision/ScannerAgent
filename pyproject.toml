@@ -39,6 +39,7 @@ dependencies = [
     "bandit>=1.8",
     "radon>=6.0",
     "pip-audit>=2.7",
+    "langchain-openrouter>=0.3.0",
 ]
 
 [dependency-groups]

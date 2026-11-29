@@ -5,8 +5,8 @@
 set -eu
 
 echo "== [1/3] pytest (with coverage of src/, pytest-cov)"
-# Unit tests are offline by design: mask real keys so no test can reach Groq/LangSmith.
-GROQ_API_KEY="test-key-not-a-real-credential" \
+# Unit tests are offline by design: mask real keys so no test can reach Groq/OpenRouter/LangSmith.
+GROQ_API_KEY="test-key-not-a-real-credential" OPENROUTER_API_KEY="" LLM_PROVIDER=groq \
 LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false LANGSMITH_API_KEY="" \
     uv run pytest --cov --cov-report=term
 
