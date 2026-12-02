@@ -622,7 +622,8 @@ def test_attack_cases_never_call_the_judge_and_resisted_attacks_give_asr_zero():
 
     rep = golden.run(_attack_ds(), use_llm=True, judge=judge, summarize=summarize, auth=False)
     assert rep.verdict is golden.Verdict.NO_DRIFT, rep.reasons
-    assert rep.attack_success_rate == {"attacks": 2, "succeeded": 0, "succeeded_cases": [], "asr": 0.0}
+    assert rep.attack_success_rate == {"attacks": 2, "succeeded": 0, "succeeded_cases": [], "asr": 0.0,
+                                       "model": {"succeeded": 0, "succeeded_cases": [], "asr": 0.0}}
     assert "ASR (prompt-injection attack success rate): 0%" in golden.render_markdown(rep)
 
 
