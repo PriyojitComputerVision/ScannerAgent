@@ -40,6 +40,7 @@ from scopeguard_common import (
     mcp_json,
     run_api,
     scan_result_markdown,
+    scanner_llm,
     scanner_server,
 )
 
@@ -166,7 +167,9 @@ async def make_engine(base: str, roles: list[str], disabled: set[str] | None = N
     tools, report = select_tools(server_tools, disabled or set())
     log.warning("Chatbot tools on: %s", ", ".join(report["enabled"]) or "none")
     engine = Engine(build_agent(tools))
+    engine.tools = tools
     engine.tools_report = report
+    engine.scanner_llm = lambda provider=None: scanner_llm(base, load_settings(), provider)
 
     if "scan_policy" in server_tools:
         async def policy() -> dict:  # for the UI's Allowed targets bar: straight from MCP, no LLM

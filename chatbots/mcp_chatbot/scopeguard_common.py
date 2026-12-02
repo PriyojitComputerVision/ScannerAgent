@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 
 import context_fit
 import guardrails
+import llm_quota
 
 log = logging.getLogger("scopeguard.chatbot")
 
@@ -111,6 +112,11 @@ class Settings:
     openrouter_provider_only: str = "nvidia"
     openrouter_allow_fallbacks: bool = False
     openrouter_reasoning_effort: str = "low"
+    # Shared daily caps on LLM requests per provider (llm_quota; same SQLite counter as the scanner).
+    openrouter_max_retries: int = 1
+    groq_daily_max_calls: int = llm_quota.DEFAULT_LIMITS["groq"]
+    openrouter_daily_max_calls: int = llm_quota.DEFAULT_LIMITS["openrouter"]
+    llm_calls_db: Path = field(default_factory=lambda: REPO / "data" / "llm" / "llm_calls.sqlite")
 
     @property
     def provider_name(self) -> str:
@@ -136,6 +142,19 @@ class Settings:
     @property
     def model(self) -> str:
         return self.openrouter_model if self.llm_provider == "openrouter" else self.groq_model
+
+
+# The UI's Groq | OpenRouter switch (POST /api/llm): overrides LLM_PROVIDER for this process until
+# it restarts; the repo's .env is not changed.
+_PROVIDER_OVERRIDE: str | None = None
+PROVIDERS = ("groq", "openrouter")
+
+
+def set_provider_override(provider: str | None) -> None:
+    global _PROVIDER_OVERRIDE
+    if provider is not None and provider not in PROVIDERS:
+        raise ValueError(f"unknown LLM provider {provider!r}")
+    _PROVIDER_OVERRIDE = provider
 
 
 def load_settings() -> Settings:
@@ -176,13 +195,18 @@ def load_settings() -> Settings:
         jwt_audience=env.get("JWT_AUDIENCE") or "pentest-agent-api",
         jwt_ttl_minutes=min(int(env.get("JWT_ACCESS_TTL_MINUTES") or 60), 60),
         env=env,
-        llm_provider="openrouter" if (env.get("LLM_PROVIDER") or "").strip().lower() == "openrouter" else "groq",
+        llm_provider=_PROVIDER_OVERRIDE or (
+            "openrouter" if (env.get("LLM_PROVIDER") or "").strip().lower() == "openrouter" else "groq"),
         openrouter_api_key=env.get("OPENROUTER_API_KEY", ""),
         openrouter_model=env.get("OPENROUTER_MODEL") or "nvidia/nemotron-3-ultra-550b-a55b:free",
         openrouter_provider_only=env.get("OPENROUTER_PROVIDER_ONLY", "nvidia"),
         openrouter_allow_fallbacks=(env.get("OPENROUTER_ALLOW_FALLBACKS") or "false").strip().lower()
         in ("1", "true", "yes", "on"),
         openrouter_reasoning_effort=(env.get("OPENROUTER_REASONING_EFFORT") or "low").strip().lower(),
+        openrouter_max_retries=max(0, int(env.get("OPENROUTER_MAX_RETRIES") or 1)),
+        groq_daily_max_calls=llm_quota.limit_from(env, "groq"),
+        openrouter_daily_max_calls=llm_quota.limit_from(env, "openrouter"),
+        llm_calls_db=llm_quota.path_from(env, REPO),
     )
 
 
@@ -243,6 +267,7 @@ def bearer_auth(minter: TokenMinter):
 # LLM
 # =============================================================================
 def _openrouter_llm(s: Settings, max_tokens: int | None):
+    import openrouter
     from langchain_openrouter import ChatOpenRouter
 
     key = s.openrouter_api_key.strip()
@@ -255,10 +280,62 @@ def _openrouter_llm(s: Settings, max_tokens: int | None):
                  else {"enabled": True, "effort": effort})
     only = [p.strip() for p in s.openrouter_provider_only.split(",") if p.strip()]
     routing: dict[str, Any] = {"allow_fallbacks": s.openrouter_allow_fallbacks, **({"only": only} if only else {})}
+    # Every request (SDK retries too) is counted against OPENROUTER_DAILY_MAX_CALLS before it is sent.
+    sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "openrouter",
+                                                       s.openrouter_daily_max_calls)
+    client = openrouter.OpenRouter(api_key=key, client=sync_client, async_client=async_client)
     # reasoning_details of earlier answers are passed back unmodified by ChatOpenRouter.
-    return ChatOpenRouter(model=s.openrouter_model, api_key=key, temperature=0.0, max_retries=s.groq_max_retries,
-                          max_tokens=max_tokens or s.reply_max_tokens, reasoning=reasoning,
-                          openrouter_provider=routing)
+    return ChatOpenRouter(model=s.openrouter_model, api_key=key, client=client, temperature=0.0,
+                          max_retries=s.openrouter_max_retries, max_tokens=max_tokens or s.reply_max_tokens,
+                          reasoning=reasoning, openrouter_provider=routing)
+
+
+def llm_view(s: Settings | None = None) -> dict:
+    """The chat model's provider, both providers' models / keys and today's calls (the shared daily
+    counter, llm_quota) for the UI's Groq | OpenRouter switch."""
+    s = s or load_settings()
+    models = {"groq": s.groq_model, "openrouter": s.openrouter_model}
+    keys = {"groq": s.groq_api_key, "openrouter": s.openrouter_api_key}
+    caps = {"groq": s.groq_daily_max_calls, "openrouter": s.openrouter_daily_max_calls}
+    providers = []
+    for p in PROVIDERS:
+        key = (keys[p] or "").strip()
+        try:
+            used = llm_quota.used(s.llm_calls_db, p)
+            quota = ({"capped": True, "limit": caps[p], "used": used, "remaining": max(0, caps[p] - used),
+                      "setting": llm_quota.SETTING[p]} if caps[p] > 0 else {"capped": False})
+        except (OSError, ValueError) as exc:
+            log.warning("LLM call counter unreadable: %s", exc)
+            quota = {"capped": caps[p] > 0, "error": "counter unreadable"}
+        providers.append({"id": p, "label": llm_quota.LABELS[p], "model": models[p], "quota": quota,
+                          "key_set": bool(key) and not key.lower().startswith(("test-key", "your_", "changeme"))})
+    return {"provider": s.llm_provider, "model": s.model, "providers": providers,
+            "quota": next(p["quota"] for p in providers if p["id"] == s.llm_provider)}
+
+
+def scanner_llm(base: str, s: Settings, provider: str | None = None) -> dict:
+    """The scanner's own switch (GET /api/llm, POST /api/llm/provider). Switching needs llm:configure
+    (admin): the chatbot holds the operator's signing key, so it mints a short admin token for this one
+    call (its chat token keeps its own roles)."""
+    roles = ["admin"] if provider else ["viewer"]
+    token = TokenMinter(s, "mcp-chatbot", roles).token()
+    url = f"{base.rstrip('/')}/api/llm" + ("/provider" if provider else "")
+    data = json.dumps({"provider": provider}).encode() if provider else None
+    req = urllib.request.Request(url, data=data, method="POST" if provider else "GET",
+                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    if urlsplit(req.full_url).scheme not in ("http", "https"):
+        raise ValueError("only http(s) scanner URLs")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # nosec B310 - http(s) scheme checked above
+            return json.loads(resp.read(200_000) or b"{}")
+    except urllib.error.HTTPError as exc:
+        try:
+            detail = json.loads(exc.read(20_000) or b"{}").get("detail")
+        except (ValueError, OSError):
+            detail = None
+        return {"error": str(detail or f"HTTP {exc.code}"), "status": exc.code}
+    except OSError as exc:
+        return {"error": f"scanner not reachable: {type(exc).__name__}"}
 
 
 def make_llm(s: Settings, max_tokens: int | None = None):
@@ -273,8 +350,11 @@ def make_llm(s: Settings, max_tokens: int | None = None):
     if s.groq_reasoning_effort and s.groq_model.lower().startswith("openai/gpt-oss"):
         kwargs["reasoning_effort"] = s.groq_reasoning_effort
     # Few retries: a per-minute limit clears quickly, and a daily limit will not clear by retrying;
-    # the UI shows the wait instead (describe_error).
-    return ChatGroq(model=s.groq_model, api_key=key, temperature=0.0, max_retries=s.groq_max_retries, **kwargs)
+    # the UI shows the wait instead (describe_error). Every request (SDK retries too) is counted
+    # against GROQ_DAILY_MAX_CALLS before it is sent.
+    sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "groq", s.groq_daily_max_calls)
+    return ChatGroq(model=s.groq_model, api_key=key, temperature=0.0, max_retries=s.groq_max_retries,
+                    http_client=sync_client, http_async_client=async_client, **kwargs)
 
 
 def load_prompt(name: str = "system_prompt") -> str:
@@ -331,7 +411,6 @@ def scanner_server(url: str, allow: list[str], start: bool, scanner_llm: bool = 
     env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
     env["PYTHONIOENCODING"] = "utf-8"
     if not scanner_llm:
-        env["OPENROUTER_API_KEY"] = ""
         env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scanner runs its deterministic fallbacks
     if allow:
         hosts = ",".join(allow)
@@ -889,7 +968,8 @@ def summarization_middleware(summary_model=None):
                                    trim_tokens_to_summarize=TRIM_TO_SUMMARIZE * scale)
 
 
-def build_agent(tools: list, extra_middleware: list | None = None, model=None, summary_model=None):
+def build_agent(tools: list, extra_middleware: list | None = None, model=None, summary_model=None,
+                checkpointer=None):
     """create_agent with AgentState, an in-memory checkpointer, human approval and
     summarization of long conversations."""
     from langchain.agents import AgentState, create_agent
@@ -913,7 +993,7 @@ def build_agent(tools: list, extra_middleware: list | None = None, model=None, s
                                                           max_tokens=load_settings().reply_max_tokens),
                     *(extra_middleware or [])],
         state_schema=AgentState,
-        checkpointer=InMemorySaver(),
+        checkpointer=checkpointer or InMemorySaver(),  # a provider switch keeps the conversation
     )
 
 
@@ -968,6 +1048,17 @@ def _wait_text(seconds: float) -> str:
     return f"{seconds} s"
 
 
+def _caused_by(exc: BaseException, kind: type) -> bool:
+    seen = 0
+    cur: BaseException | None = exc
+    while cur is not None and seen < 10:
+        if isinstance(cur, kind):
+            return True
+        cur = cur.__cause__ or cur.__context__
+        seen += 1
+    return False
+
+
 def describe_error(exc: BaseException) -> dict:
     """A turn's error as a short, safe message for the user.
 
@@ -981,6 +1072,11 @@ def describe_error(exc: BaseException) -> dict:
     except Exception:  # noqa: BLE001 - a message is still shown
         who = "The LLM provider"
     key_name = "OPENROUTER_API_KEY" if who == "OpenRouter" else "GROQ_API_KEY"
+    if "daily cap reached" in raw or _caused_by(exc, llm_quota.QuotaExhausted):
+        setting = "OPENROUTER_DAILY_MAX_CALLS" if who == "OpenRouter" else "GROQ_DAILY_MAX_CALLS"
+        return {"kind": "rate_limit", "limit": "daily_cap", "retry_after_seconds": None,
+                "text": f"Today's {who} call cap ({setting} in the repo's .env) is used up, shared with the "
+                        "scanner. The chat model cannot answer until 00:00 UTC."}
     if status == 429 or "rate_limit_exceeded" in raw or type(exc).__name__ == "RateLimitError":
         retry = None
         # Groq/OpenAI SDK errors: exc.response.headers; OpenRouter SDK errors: exc.headers
@@ -1023,6 +1119,8 @@ class Engine:
     def __init__(self, agent, recursion_limit: int = 80):
         self.agent = agent
         self.recursion_limit = recursion_limit
+        self.tools: list = []
+        self.scanner_llm: Callable[..., dict] | None = None  # the scanner's GET/POST /api/llm
         self.pending: dict[str, list[dict]] = {}  # thread -> action requests awaiting review
         self.policy: Callable[..., Any] | None = None  # optional async () -> dict: scan_policy (no LLM)
         self.tools_report: dict = {}  # which MCP tools are on / off (chatbot.select_tools)
@@ -1037,6 +1135,11 @@ class Engine:
         self.sign_in: Callable[..., Any] | None = None
         # What the output guardrail checks answers against (no prompt leakage).
         self.prompts = [load_prompt(), load_prompt("summary_prompt")]
+
+    def switch_provider(self, provider: str) -> None:
+        """Rebuild the chat agent on another provider; the conversation (checkpointer) is kept."""
+        set_provider_override(provider)
+        self.agent = build_agent(self.tools, checkpointer=getattr(self.agent, "checkpointer", None))
 
     def _config(self, thread_id: str) -> dict:
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": self.recursion_limit}
@@ -1280,6 +1383,32 @@ class ApiServer:
                     return False
                 return True
 
+            def _switch_llm(self, body: dict) -> None:
+                """Groq | OpenRouter for the chat model and the scanner, never during a turn."""
+                provider = str(body.get("provider") or "")
+                if provider not in PROVIDERS:
+                    self._reply(400, {"error": f"provider must be one of {', '.join(PROVIDERS)}"})
+                    return
+                with api.lock:
+                    if api.busy:
+                        self._reply(409, {"error": "a reply or scan is running; switch after it finishes"})
+                        return
+                    api.busy.add("__llm_switch__")
+                try:
+                    scanner = api.engine.scanner_llm(provider) if api.engine.scanner_llm else None
+                    if scanner and scanner.get("error"):
+                        self._reply(409 if scanner.get("status") == 409 else 502,
+                                    {"error": f"scanner: {scanner['error']}"})
+                        return
+                    api.engine.switch_provider(provider)
+                    log.warning("LLM provider switched to %s (chat model and scanner, until restart)", provider)
+                    self._reply(200, {**llm_view(), "busy": False, "scanner": scanner})
+                except Exception as exc:  # noqa: BLE001 - reported to the UI
+                    self._reply(500, {"error": f"switch failed: {type(exc).__name__}: {str(exc)[:200]}"})
+                finally:
+                    with api.lock:
+                        api.busy.discard("__llm_switch__")
+
             def do_GET(self):
                 if not self._authorized():
                     return
@@ -1291,6 +1420,11 @@ class ApiServer:
                     with api.lock:
                         busy = bool(api.busy)
                     self._reply(200, {**api.info, "busy": busy})
+                elif u.path == "/api/llm":
+                    with api.lock:
+                        busy = bool(api.busy)
+                    scanner = api.engine.scanner_llm() if api.engine.scanner_llm else None
+                    self._reply(200, {**llm_view(), "busy": busy, "scanner": scanner})
                 elif u.path == "/api/policy":
                     if api.engine.policy is None:
                         self._reply(404, {"error": "no policy source"})
@@ -1425,6 +1559,9 @@ class ApiServer:
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except (ValueError, json.JSONDecodeError):
                     self._reply(400, {"error": "invalid JSON"})
+                    return
+                if self.path == "/api/llm":
+                    self._switch_llm(body)
                     return
                 tid = str(body.get("thread_id") or "")[:64]
                 if not tid:

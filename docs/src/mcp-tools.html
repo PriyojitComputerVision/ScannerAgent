@@ -81,7 +81,7 @@
 </head>
 <body>
 <h1>ScopeGuard MCP tools</h1>
-<p class="sub">Agents reach the scanner through ten MCP tools. Every tool call goes through the same shared rules
+<p class="sub">Agents reach the scanner through twelve MCP tools. Every tool call goes through the same shared rules
 (ScanService) as the console and A2A, so an agent can only do what the operator allowed, and a person approves
 every scan.</p>
 
@@ -206,7 +206,7 @@ every scan.</p>
         <li>target on the operator allowlist</li>
         <li>authorization_confirmed must be true</li>
         <li>only the four pentest profiles</li>
-        <li>RBAC roles + ABAC attributes, owner-only scans and reports</li>
+        <li>RBAC + ABAC on every tool call (default deny), owner-only scans and reports</li>
         <li>credentials by profile name, never returned</li>
         <li>one scan at a time</li>
         <li>output wrapped as untrusted data</li>

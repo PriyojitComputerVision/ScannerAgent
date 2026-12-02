@@ -335,6 +335,10 @@ _NUMBER_WORDS = {w: i for i, w in enumerate((
     "twenty"))} | {"no": 0}
 _COUNT_RE = re.compile(r"\b(\d+|" + "|".join(_NUMBER_WORDS) + r")\s+(critical|high|medium|low|informational|info)\b",
                        re.IGNORECASE)
+# A total ("identified 35 findings", "34 security issues in total"): it may not exceed the number of
+# SOURCES (a smaller number can describe a subset, as above).
+_TOTAL_RE = re.compile(r"\b(\d+|" + "|".join(_NUMBER_WORDS) + r")\s+(?:(?:distinct|unique|total|security|"
+                       r"separate)\s+){0,2}(?:findings|issues|vulnerabilities)\b", re.IGNORECASE)
 
 
 def _sentences(text: str) -> list[str]:
@@ -376,4 +380,10 @@ def severity_number_errors(raw: str, sources: dict[str, dict]) -> list[str]:
         real = counts.get(sev, 0)
         if (n == 0 and real) or n > real:
             out.append(f"'{m.group(0)}' but SOURCES have {real} {sev}")
+    total = len(sources)
+    for m in _TOTAL_RE.finditer(CITATION_RE.sub("", raw)):
+        word = m.group(1).lower()
+        n = int(word) if word.isdigit() else _NUMBER_WORDS[word]
+        if (n == 0 and total) or n > total:
+            out.append(f"'{m.group(0)}' but SOURCES have {total} findings in total")
     return out

@@ -61,8 +61,8 @@ FILES = {  # whitelist: URL path -> (file, content type)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
-API_GET = ("info", "events", "policy")
-API_POST = ("send", "decide", "detach")
+API_GET = ("info", "events", "policy", "llm")
+API_POST = ("send", "decide", "detach", "llm")
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
 REPORT_TYPES = {  # file -> (content type, shown inline)

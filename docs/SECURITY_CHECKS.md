@@ -300,6 +300,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
+| `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
 | `tests/test_mcp_server.py` | MCP server + shared scan service: guardrails, run lifecycle, untrusted output. |
 | `tests/test_network_policy.py` | Network policy (scopeguard/netpolicy.py): metadata/link-local blocking, DNS rebinding protection at connect time, and enforcement in every layer. |
 | `tests/test_new_checks.py` | The extra SAST and DAST checks: code rules (archives, temp files, assert, ciphers, IVs, password hashing, timing-safe compare, SQLAlchemy text(), Django hosts, debug server), website JavaScript rules (DOM XSS, string timers, API tokens), and DAST checks (Subresource Integrity, weak HSTS, forms posting to HTTP, GraphQL introspection, more exposed files). Positive and safe variants; no network. |
@@ -320,6 +321,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_schemas.py` | Pydantic schemas: TargetInput, Finding, FinalReport, report links. |
 | `tests/test_scopeguard_sandbox.py` | Verifies the Docker-free sandbox really blocks escapes. Stdlib only (runs under pytest or directly). |
 | `tests/test_textsafe.py` | Hyperlinks are removed from all text read from scanned websites. |
+| `tests/test_tool_authz.py` | RBAC + ABAC at every tool invocation (pentest_agent/tool_authz.py): graph tools, MCP tools, A2A. |
 | `tests/test_tracing.py` | LangSmith tracing: enable/disable logic and secret redaction of uploaded runs. |
 | `tests/test_ttl_cache.py` | TTL caching of LLM calls and whole scans (5-minute default). |
 | `tests/test_upload_and_injection.py` | Active file-upload testing (benign disguised payloads) and prompt-injection/ jailbreak detection in page content. |

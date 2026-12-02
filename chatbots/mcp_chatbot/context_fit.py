@@ -3,7 +3,7 @@
 The chat side of the scanner's ``pentest_agent/context_fit.py`` + ``llm_budget.py`` (this project
 has its own venv and never imports ``pentest_agent``). Same rules, same setting:
 
-- ``PROBE_CONTEXT_CHUNK_CHARS`` (repo's main .env, default 4000) is the chunk size. Groq's on-demand
+- ``PROBE_CONTEXT_CHUNK_CHARS`` (repo's main .env, default 8000) is the chunk size. Groq's on-demand
   tier allows 8000 tokens per request, the reply budget (CHATBOT_MAX_TOKENS) included; only
   OpenRouter (LLM_PROVIDER=openrouter) scales it by its context window, like the scanner:
   x OPENROUTER_CONTEXT_TOKENS / 8000 (1M tokens -> x125).
@@ -31,7 +31,7 @@ from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait
 
 log = logging.getLogger("mcp-chatbot")
 
-DEFAULT_CHUNK_CHARS = 4000
+DEFAULT_CHUNK_CHARS = 8000
 DEFAULT_SUMMARY_DELAY = 60.0
 DEFAULT_OPENROUTER_SUMMARY_DELAY = 3.0  # as the scanner's OPENROUTER_SUMMARY_DELAY_SECONDS default
 CHUNK_OVERLAP_RATIO = 0.10

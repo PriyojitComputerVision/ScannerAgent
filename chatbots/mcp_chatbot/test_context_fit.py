@@ -34,7 +34,7 @@ def test_chunk_size_is_the_scanners_setting():
         def __init__(self):
             self.env = {"PROBE_CONTEXT_CHUNK_CHARS": "6000"}
 
-    assert context_fit.chunk_chars(S()) == 6000 and context_fit.chunk_chars(None) == 4000
+    assert context_fit.chunk_chars(S()) == 6000 and context_fit.chunk_chars(None) == 8000
     s = S()
     s.llm_provider = "openrouter"
     assert context_fit.chunk_chars(s) == 6000 * 125  # 1M-token window / Groq's 8000 per request
