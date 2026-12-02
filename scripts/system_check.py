@@ -66,7 +66,7 @@ def check_python():
 @guarded("environment", "dependencies")
 def check_dependencies():
     mods = {"fastapi": "fastapi", "uvicorn": "uvicorn", "langgraph": "langgraph", "langchain": "langchain",
-            "langchain_groq": "langchain-groq", "httpx": "httpx", "bs4": "beautifulsoup4", "docx": "python-docx",
+            "langchain_groq": "langchain-groq", "langchain_openrouter": "langchain-openrouter", "httpx": "httpx", "bs4": "beautifulsoup4", "docx": "python-docx",
             "Crypto": "pycryptodome", "jwt": "pyjwt", "mcp": "mcp", "a2a": "a2a-sdk", "aiosqlite": "aiosqlite"}
     missing = []
     for mod, pkg in mods.items():
@@ -108,16 +108,19 @@ def check_dirs():
 
 
 # ----------------------------------------------------------------------------- configuration
-@guarded("configuration", "LLM (Groq)")
+@guarded("configuration", "LLM")
 def check_llm():
     from pentest_agent import llm
     from pentest_agent.config import settings
 
+    name = "OpenRouter" if settings.llm_provider == "openrouter" else "Groq"
     if llm.llm_available():
-        record("configuration", "LLM (Groq)", PASS, f"key set; model {settings.groq_model} (not called by this check)")
+        record("configuration", "LLM", PASS,
+               f"{name} key set; model {settings.llm_model} (not called by this check)")
     else:
-        record("configuration", "LLM (Groq)", WARN, "no GROQ_API_KEY: summaries and probe plans use the "
-                                                    "deterministic offline fallbacks")
+        key = "OPENROUTER_API_KEY" if settings.llm_provider == "openrouter" else "GROQ_API_KEY"
+        record("configuration", "LLM", WARN, f"LLM_PROVIDER={settings.llm_provider} but no {key}: summaries "
+                                             "and probe plans use the deterministic offline fallbacks")
 
 
 @guarded("configuration", "prompt files")

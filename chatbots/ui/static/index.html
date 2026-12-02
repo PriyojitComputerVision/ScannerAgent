@@ -15,6 +15,14 @@
       <h1>ScopeGuard MCP chatbot</h1>
       <p class="sub">LangChain agent &middot; scanner tools over MCP &middot; you approve every scan</p>
     </div>
+    <div class="llm" id="llm" hidden>
+      <span class="llm-label">LLM</span>
+      <span class="llm-switch" role="group" aria-label="LLM provider for the chat and the scanner">
+        <button type="button" class="llm-opt" data-provider="groq" aria-pressed="false">Groq</button>
+        <button type="button" class="llm-opt" data-provider="openrouter" aria-pressed="false">OpenRouter</button>
+      </span>
+      <small class="llm-quota" id="llm-quota"></small>
+    </div>
     <div class="conn" id="conn">connecting&hellip;</div>
     <button type="button" id="new-chat" class="ghost">New chat</button>
   </header>

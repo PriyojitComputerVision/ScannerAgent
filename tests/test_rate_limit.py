@@ -323,3 +323,28 @@ def test_http_routes_return_429_with_retry_after(monkeypatch):
     assert r.status_code == 429 and int(r.headers["retry-after"]) >= 1
     assert r.json()["detail"] == "Too Many Requests"
     assert c.get("/healthz").status_code == 200  # exempt
+
+
+def test_openrouter_daily_limit_is_not_retried_and_pauses_the_llm_until_the_reset():
+    import time as _time
+
+    calls = []
+
+    class DailyCapped:
+        def invoke(self, messages):
+            calls.append(1)
+            e = Exception("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free "
+                          "model requests per day")
+            e.status_code = 429
+            e.headers = {"x-ratelimit-reset": str(int((_time.time() + 7200) * 1000))}  # OpenRouter SDK error
+            raise e
+
+    llm.reset_rate_limit_cooldown()
+    with pytest.raises(Exception, match="free-models-per-day"):
+        llm.invoke_with_backoff.retry_with(sleep=lambda s: None)(DailyCapped(), [])
+    assert len(calls) == 1  # never retried
+    assert 7000 < llm.cooldown_remaining() <= 7200  # until the reset header
+    with pytest.raises(llm.LLMRateLimited):  # next call: fallback without sending
+        llm.invoke_with_backoff.retry_with(sleep=lambda s: None)(DailyCapped(), [])
+    assert len(calls) == 1
+    llm.reset_rate_limit_cooldown()

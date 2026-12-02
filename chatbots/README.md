@@ -54,8 +54,20 @@ chatbots/
 
 Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
 
-- **Groq:** the key and the model (`GROQ_API_KEY`, `GROQ_MODEL`, `GROQ_REASONING_EFFORT`)
+- **LLM:** the provider, key and model (`LLM_PROVIDER` groq | openrouter, `GROQ_*`, `OPENROUTER_*`)
   always come from the repo's main `.env`. They're the same as the scanner's.
+  With OpenRouter only, the tool-result size and the history limits (sized for Groq's 8K
+  requests) scale with `OPENROUTER_CONTEXT_TOKENS` / 8000, e.g. ×125 for a 1M-token model; the reply
+  budget (`CHATBOT_MAX_TOKENS`) scales the same way, capped at `OPENROUTER_MAX_TOKENS` (65536), and summary
+  calls are spaced `OPENROUTER_SUMMARY_DELAY_SECONDS` (3 s) apart instead of `LLM_SUMMARY_DELAY_SECONDS`.
+  Every Groq / OpenRouter request (SDK retries too) counts against the scanner's daily caps
+  `GROQ_DAILY_MAX_CALLS` (200) / `OPENROUTER_DAILY_MAX_CALLS` (50) (same SQLite counter,
+  `mcp_chatbot/llm_quota.py`); past a cap the chat shows "call cap used up" until 00:00 UTC.
+- **Groq | OpenRouter switch:** the page header has the same switch as the console, with the active
+  provider's calls left today. One click switches the chat model (rebuilt on the other provider; the
+  conversation is kept) and the scanner the UI started (its `/api/llm/provider`, with a short admin token
+  the chatbot mints for that call: it holds the operator's signing key). Backend `GET`/`POST /api/llm`,
+  forwarded by `serve_ui.py`; refused while a reply or scan runs; in memory until restart (`.env` unchanged).
 - **Sign-in:** automatic. The chatbot signs an API JWT with the scanner's key in `keys/`,
   so no token is copied anywhere. Create the keys once with `uv run pentest-auth keys` if
   you haven't.

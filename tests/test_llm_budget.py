@@ -242,3 +242,27 @@ def test_summarizes_recursively_until_one_chunk_with_nothing_left_out(monkeypatc
     assert len(out) <= 8000 and stats.rounds >= 2
     assert not any("left out" in n or "cut" in n for n in stats.notes)
     assert all(size <= 8000 for size in calls)                   # every chunk from the splitter fits
+
+
+def test_chunk_fills_the_context_window_for_openrouter_only(monkeypatch):
+    monkeypatch.setattr(settings, "probe_context_chunk_chars", 4000)
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    assert settings.llm_chunk_chars == 4000 and llm_budget.chunk_chars("any-model") == 4000
+    monkeypatch.setattr(settings, "llm_provider", "openrouter")
+    monkeypatch.setattr(settings, "openrouter_max_tokens", 65_536)
+    monkeypatch.setattr(settings, "openrouter_context_tokens", 1_000_000)
+    # (1M - 64K reply - 16K prompt reserve) tokens x 3 chars
+    assert settings.llm_chunk_chars == 2_755_392 and llm_budget.chunk_chars("any-model") == 2_755_392
+    monkeypatch.setattr(settings, "openrouter_context_tokens", 128_000)
+    assert settings.llm_chunk_chars == 139_392
+    monkeypatch.setattr(settings, "openrouter_context_tokens", 80_000)  # no room left: never below Groq's
+    assert settings.llm_chunk_chars == 4000
+
+
+def test_summary_gap_is_openrouters_own_setting_on_openrouter_only(monkeypatch):
+    monkeypatch.setattr(settings, "llm_summary_delay_seconds", 60)
+    monkeypatch.setattr(settings, "openrouter_summary_delay_seconds", 3)
+    monkeypatch.setattr(settings, "llm_provider", "groq")
+    assert settings.summary_delay_seconds == 60
+    monkeypatch.setattr(settings, "llm_provider", "openrouter")
+    assert settings.summary_delay_seconds == 3

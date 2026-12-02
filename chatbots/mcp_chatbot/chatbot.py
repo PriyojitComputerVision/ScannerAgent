@@ -14,7 +14,7 @@ Run from this folder (its own venv, MCP 1.x client):
     uv run python chatbot.py --serve --port 8801                # JSON API for chatbots/ui
 
 Sign-in is automatic: an API JWT signed with the repo's key (keys/), the same
-GROQ_API_KEY and settings as the scanner (repo .env).
+LLM provider, key and settings as the scanner (repo .env: LLM_PROVIDER, GROQ_* / OPENROUTER_*).
 """
 from __future__ import annotations
 
@@ -40,6 +40,7 @@ from scopeguard_common import (
     mcp_json,
     run_api,
     scan_result_markdown,
+    scanner_llm,
     scanner_server,
 )
 
@@ -166,7 +167,9 @@ async def make_engine(base: str, roles: list[str], disabled: set[str] | None = N
     tools, report = select_tools(server_tools, disabled or set())
     log.warning("Chatbot tools on: %s", ", ".join(report["enabled"]) or "none")
     engine = Engine(build_agent(tools))
+    engine.tools = tools
     engine.tools_report = report
+    engine.scanner_llm = lambda provider=None: scanner_llm(base, load_settings(), provider)
 
     if "scan_policy" in server_tools:
         async def policy() -> dict:  # for the UI's Allowed targets bar: straight from MCP, no LLM

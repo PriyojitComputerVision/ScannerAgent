@@ -598,6 +598,7 @@ function handle(ev) {
 async function poll() {
   if (polling) return;
   polling = true;
+  if (llmState) renderLlm(llmState); // no provider switch during a reply or scan
   try {
     for (;;) {
       const r = await api('GET', 'events', null, { thread_id: threadId, after: String(cursor) });
@@ -613,6 +614,7 @@ async function poll() {
   } finally {
     polling = false;
     sendBtn.disabled = sendLocked(); // stays off while a Groq limit counts down
+    loadLlm(); // calls left today after this turn; the switch is usable again
   }
 }
 
@@ -845,6 +847,7 @@ async function info() {
         + ((tools.disabled_here || []).length ? '\nSwitched off here: ' + tools.disabled_here.join(', ') : '')
         + ((tools.not_offered_by_server || []).length
           ? '\nNot offered by the server: ' + tools.not_offered_by_server.join(', ') : '');
+      loadLlm(); // the backend answers now: show the LLM switch (the first try may come before it is up)
       return;
     }
     conn.className = 'conn bad';
@@ -853,6 +856,70 @@ async function info() {
     await new Promise((res) => setTimeout(res, 2000));
   }
 }
+// ---------------------------------------------------------------- LLM provider switch
+// Groq | OpenRouter for the chat model and the scanner (POST /api/llm; until the chatbot restarts,
+// the repo's .env is unchanged). The note shows the active provider's calls left today (daily cap,
+// one counter shared with the scanner). Never during a reply or scan.
+const llmBox = document.getElementById('llm');
+const llmNote = document.getElementById('llm-quota');
+const llmButtons = Array.from(document.querySelectorAll('#llm .llm-opt'));
+let llmState = null;
+
+function quotaText(q) {
+  if (!q || !q.capped) return '';
+  if (q.error) return 'call counter unreadable';
+  return q.remaining + '/' + q.limit + ' calls left today';
+}
+
+function renderLlm(view) {
+  if (!view || !Array.isArray(view.providers)) return;
+  llmState = view;
+  llmBox.hidden = false;
+  const busy = !!view.busy || polling;
+  for (const btn of llmButtons) {
+    const p = view.providers.find((x) => x.id === btn.dataset.provider);
+    const active = btn.dataset.provider === view.provider;
+    btn.setAttribute('aria-pressed', String(active));
+    btn.disabled = active || busy;
+    btn.title = !p ? '' : p.label + ' · ' + p.model + (p.key_set ? '' : ' · no API key in the repo .env')
+      + (busy && !active ? ' · wait until the reply or scan finishes' : '');
+  }
+  const q = view.quota;
+  llmNote.textContent = quotaText(q);
+  llmNote.classList.toggle('bad', !!q && q.capped && q.remaining === 0);
+  llmNote.classList.toggle('warn', !!q && q.capped && q.remaining > 0 && q.remaining <= 10);
+  const scanner = view.scanner && !view.scanner.error ? view.scanner.provider : null;
+  llmNote.title = (q && q.setting ? q.setting + ': every request (retries too) counts, shared with the scanner. ' : '')
+    + (scanner ? 'Scanner: ' + scanner + '.' : (view.scanner && view.scanner.error ? 'Scanner: ' + view.scanner.error : ''));
+}
+
+async function loadLlm() {
+  const r = await api('GET', 'llm');
+  if (r.ok) renderLlm(r.data);
+}
+
+async function switchLlm(provider) {
+  if (polling) {
+    add(el('div', 'line err', 'Wait until the reply or scan finishes, then switch the LLM provider.'));
+    return;
+  }
+  for (const btn of llmButtons) btn.disabled = true;
+  const r = await api('POST', 'llm', { provider });
+  if (r.ok) {
+    renderLlm(r.data);
+    const label = provider === 'openrouter' ? 'OpenRouter' : 'Groq';
+    add(el('div', 'line', 'note: LLM provider switched to ' + label
+      + ' for the chat and the scanner (until restart; the conversation is kept).'));
+  } else {
+    add(el('div', 'line err', 'LLM switch refused: ' + String(r.data.error || ('error ' + r.status)).slice(0, 300)));
+    if (llmState) renderLlm(llmState);
+  }
+}
+
+for (const btn of llmButtons) btn.addEventListener('click', () => switchLlm(btn.dataset.provider));
+
 info();
 loadAllowlist();
 loadProfiles();
+loadLlm();
+setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);

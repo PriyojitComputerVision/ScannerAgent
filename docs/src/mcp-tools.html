@@ -81,7 +81,7 @@
 </head>
 <body>
 <h1>ScopeGuard MCP tools</h1>
-<p class="sub">Agents reach the scanner through ten MCP tools. Every tool call goes through the same shared rules
+<p class="sub">Agents reach the scanner through twelve MCP tools. Every tool call goes through the same shared rules
 (ScanService) as the console and A2A, so an agent can only do what the operator allowed, and a person approves
 every scan.</p>
 
@@ -206,7 +206,7 @@ every scan.</p>
         <li>target on the operator allowlist</li>
         <li>authorization_confirmed must be true</li>
         <li>only the four pentest profiles</li>
-        <li>RBAC roles + ABAC attributes, owner-only scans and reports</li>
+        <li>RBAC + ABAC on every tool call (default deny), owner-only scans and reports</li>
         <li>credentials by profile name, never returned</li>
         <li>one scan at a time</li>
         <li>output wrapped as untrusted data</li>
@@ -231,7 +231,7 @@ every scan.</p>
       <ul><li>in-scope requests only</li><li>GET / HEAD / OPTIONS / TRACE</li><li>no file downloads, no DNS rebinding</li></ul></div>
     <div class="box"><span class="t">data/ on disk</span>
       <ul><li>reports/&lt;scan_id&gt;/report.html · .md · .json · .docx</li><li>audit/audit.jsonl (hash-chained)</li></ul></div>
-    <div class="box opt"><span class="t">Groq LLM (optional)</span>
+    <div class="box opt"><span class="t">Groq / OpenRouter LLM (optional)</span>
       <ul><li>probe plan + executive summary</li><li>deterministic fallback without it</li></ul></div>
   </div>
 </div>

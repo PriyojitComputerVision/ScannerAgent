@@ -61,8 +61,8 @@ FILES = {  # whitelist: URL path -> (file, content type)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
-API_GET = ("info", "events", "policy")
-API_POST = ("send", "decide", "detach")
+API_GET = ("info", "events", "policy", "llm")
+API_POST = ("send", "decide", "detach", "llm")
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
 REPORT_TYPES = {  # file -> (content type, shown inline)
@@ -184,7 +184,7 @@ class Scanner:
     def start(self) -> None:
         env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts)}
         if not self.scanner_llm:
-            env["GROQ_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
+            env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
         LOGS.mkdir(parents=True, exist_ok=True)
         log = (LOGS / "chatbot-scanner.log").open("a", encoding="utf-8")
         cmd = ["uv", "run", "--project", str(REPO), "python", "-m", "pentest_agent.main",
