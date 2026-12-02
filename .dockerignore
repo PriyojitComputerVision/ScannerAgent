@@ -24,3 +24,8 @@ logs
 .vscode
 .idea
 .claude
+# pip build output (uv build / python -m build)
+build/
+dist/
+*.whl
+*.egg-info/

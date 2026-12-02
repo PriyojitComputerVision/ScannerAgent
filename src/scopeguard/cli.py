@@ -191,7 +191,15 @@ def main(argv=None) -> int:
 
 
 def _main(argv, ctx: dict) -> int:
-    ap = argparse.ArgumentParser(prog="scopeguard")
+    ap = argparse.ArgumentParser(
+        prog="scopeguard", formatter_class=argparse.RawDescriptionHelpFormatter,
+        description="Guard-railed web scanner (stdlib only): DAST + JavaScript SAST in a sandboxed worker. "
+                    "Only scan targets you own or are authorized to test.",
+        epilog="examples:\n"
+               "  scopeguard --simulate        self-test on the built-in vulnerable app (exit 0 = pass)\n"
+               "  scopeguard --url http://localhost:3000 --profile standard --i-have-authorization\n"
+               "  scopeguard --serve           browse reports at http://127.0.0.1:8000/\n"
+               "exit codes: 0 ok, 4 nothing listening on the target, 5 target refused by the network policy")
     ap.add_argument("--simulate", action="store_true", help="scan the built-in vulnerable local target")
     ap.add_argument("--url")
     ap.add_argument("--profile", default="standard", choices=["quick", "standard", "aggressive", "auth_deep"])

@@ -2,7 +2,9 @@
 name = "pentest-agent"
 version = "0.1.0"
 description = "Autonomous, guard-railed web security scanner agent (pure-Python DAST/SAST, Docker-free sandbox) orchestrated with LangGraph + Groq. For use ONLY against targets you own or are explicitly authorized to test."
-readme = "README.md"
+# The PyPI page is README.md with its repo-relative links pointed at GitHub
+# ([tool.hatch.metadata.hooks.fancy-pypi-readme] below); the README in the repo keeps relative links.
+dynamic = ["readme"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Priyojit Chakraborty" }]
@@ -42,6 +44,32 @@ dependencies = [
     "langchain-openrouter>=0.3.0",
 ]
 
+[project.urls]
+Homepage = "https://github.com/PriyojitComputerVision/ScannerAgent"
+Repository = "https://github.com/PriyojitComputerVision/ScannerAgent"
+Documentation = "https://github.com/PriyojitComputerVision/ScannerAgent/blob/main/docs/PIP.md"
+Issues = "https://github.com/PriyojitComputerVision/ScannerAgent/issues"
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# Images: raw files on GitHub. Then every other repo-relative link: the file on GitHub.
+# In-page (#...) and absolute links are left alone.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)\s]+\.(?:png|jpe?g|gif|svg))\)'
+replacement = '](https://raw.githubusercontent.com/PriyojitComputerVision/ScannerAgent/main/\1)'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = 'src="(?!https?://)([^"]+)"'
+replacement = 'src="https://raw.githubusercontent.com/PriyojitComputerVision/ScannerAgent/main/\1"'
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#|mailto:)([^)\s]+)\)'
+replacement = '](https://github.com/PriyojitComputerVision/ScannerAgent/blob/main/\1)'
+
 [dependency-groups]
 dev = [
     "pytest>=8.3.3",
@@ -57,6 +85,9 @@ pentest-auth = "pentest_agent.api_auth:main"
 scopeguard-demo = "pentest_agent.demo:main"
 pentest-audit = "scopeguard.audit:main"
 scopeguard-mcp = "pentest_agent.mcp_server.server:main"
+scopeguard-mcp-client = "pentest_agent.clients.mcp_client:main"
+scopeguard-a2a-client = "pentest_agent.clients.a2a_client:main"
+scopeguard-files = "pentest_agent.bundled:main"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -79,8 +110,17 @@ skip_empty = true
 show_missing = false
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pentest_agent", "src/scopeguard"]
+exclude = ["**/CLAUDE.md", "**/__pycache__"]
+
+# Files the agent reads at runtime that live outside src/ in the repo: shipped inside the wheel as
+# pentest_agent/_data/..., where pentest_agent/paths.py finds them when pip-installed.
+[tool.hatch.build.targets.wheel.force-include]
+"prompts" = "pentest_agent/_data/prompts"
+"k8s/sandbox.yaml" = "pentest_agent/_data/k8s/sandbox.yaml"
+"k8s/kind-calico.yaml" = "pentest_agent/_data/k8s/kind-calico.yaml"
+"golden/golden_dataset.json" = "pentest_agent/_data/golden/golden_dataset.json"
