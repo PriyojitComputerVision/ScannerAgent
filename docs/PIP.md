@@ -32,7 +32,7 @@ virtual environment:
 python3.12 -m venv .venv
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI, once published
-pip install dist/pentest_agent-0.1.0-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.2.0-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -91,13 +91,21 @@ the working folder with `KEY=value` lines. The full list with explanations is
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `GROQ_API_KEY` | empty | LLM for probe planning and summaries. Empty = deterministic offline mode. |
+| `LLM_PROVIDER` | `groq` | `groq` or `openrouter`: which provider every LLM call uses (the console and chatbot page can switch it until restart). |
+| `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Empty = deterministic offline mode. |
+| `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
+| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `200` / `50` | Hard daily caps per provider, retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
+| `LLM_CALLS_DB` | `./data/llm/llm_calls.sqlite` | Today's call counts, shared by every process in this working folder. |
+| `GOLDEN_JUDGE_PROVIDER` | empty | Provider of the golden check's judge (`groq` keeps its calls off OpenRouter's daily cap). |
 | `MCP_ALLOWED_TARGETS` | empty | Hosts MCP callers may scan (empty = the demo target only). |
 | `A2A_ALLOWED_TARGETS` | empty | Hosts A2A callers may scan (empty = the demo target only). |
 | `MCP_ROLE` | `scanner` | Role of the stdio MCP server (`admin` adds aggressive profiles, credentials, code). |
 | `SANDBOX_BACKEND` | `kubernetes` | `process` = always the Python process sandbox. |
 | `PROMPTS_DIR` | `./prompts` | Your own prompts folder; when it does not exist, the bundled prompts are used. |
 | `WS_HOST` / `WS_PORT` | `127.0.0.1` / `8765` | Where `pentest-agent` listens. |
+
+Every tool call is authorized (RBAC + ABAC, `keys/abac_subjects.json`), not only the start of a scan;
+switching the LLM provider in the console needs the admin role (`llm:configure`).
 
 Environment variables beat `.env`.
 
