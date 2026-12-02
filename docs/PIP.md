@@ -31,7 +31,7 @@ virtual environment:
 ```bash
 python3.12 -m venv .venv
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
-pip install pentest-agent           # from PyPI, once published
+pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install dist/pentest_agent-0.2.0-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
