@@ -847,6 +847,7 @@ async function info() {
         + ((tools.disabled_here || []).length ? '\nSwitched off here: ' + tools.disabled_here.join(', ') : '')
         + ((tools.not_offered_by_server || []).length
           ? '\nNot offered by the server: ' + tools.not_offered_by_server.join(', ') : '');
+      loadLlm(); // the backend answers now: show the LLM switch (the first try may come before it is up)
       return;
     }
     conn.className = 'conn bad';

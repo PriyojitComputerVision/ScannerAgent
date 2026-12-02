@@ -365,6 +365,19 @@ def severity_mismatches(raw: str, sources: dict[str, dict]) -> list[str]:
     return out
 
 
+def uncovered_severities(raw: str, sources: dict[str, dict]) -> list[str]:
+    """Severity levels present in SOURCES of which the summary cites no finding at all
+    (e.g. seven low findings and not one low id cited)."""
+    cited = {sid for m in CITATION_RE.finditer(raw or "") for sid in citation_ids(m.group(1)) if sid in sources}
+    levels: dict[str, list[str]] = {}
+    for sid, s in sources.items():
+        levels.setdefault(str(s.get("severity", "")).lower(), []).append(sid)
+    order = ["critical", "high", "medium", "low", "info", "informational"]
+    return [f"no {sev} finding cited ({len(ids)} in SOURCES)" for sev, ids in
+            sorted(levels.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 9)
+            if sev and not set(ids) & cited]
+
+
 def severity_number_errors(raw: str, sources: dict[str, dict]) -> list[str]:
     """Counts like "11 high-severity" / "nine medium" must not exceed the real count
     for that severity, and "no high" needs zero high findings. (A smaller number

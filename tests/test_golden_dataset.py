@@ -665,3 +665,27 @@ def test_judge_provider_and_model(monkeypatch):
     assert llm.judge_provider() == "openrouter" and llm.judge_model_name() == settings.openrouter_model
     monkeypatch.setattr(settings, "golden_judge_provider", "groq")
     assert llm.judge_provider() == "groq" and llm.judge_model_name() == settings.groq_model
+
+
+def test_every_severity_level_must_be_covered():
+    sources = citations.build_sources([{"title": f"h{i}", "severity": "high"} for i in range(2)]
+                                      + [{"title": f"l{i}", "severity": "low"} for i in range(3)])
+    assert citations.uncovered_severities("High: [S1] [S2].", sources) == ["no low finding cited (3 in SOURCES)"]
+    assert citations.uncovered_severities("High: [S1] [S2]. Low: [S3].", sources) == []
+    from pentest_agent import graph
+
+    assert graph.severity_issues("High: [S1] [S2].", sources) == ["no low finding cited (3 in SOURCES)"]
+
+
+def test_golden_severity_coverage_accepts_named_findings():
+    """A level counts as reported when a finding of it is cited or named (results, not formatting)."""
+    case = _case("static-two-findings")
+    named = ("The test crawled 3 pages and found two findings. A medium-severity reflected input without output "
+             "encoding (possible XSS) on the search page, and a low-severity missing X-Content-Type-Options "
+             "header. Encode output, then send nosniff and re-test after the fixes are deployed.")
+    only_medium = "The test found a medium-severity reflected input without output encoding (possible XSS) [S1]."
+    for text, ok in ((named, True), (only_medium, False)):
+        r = golden.evaluate_case(case, DATASET.thresholds, use_llm=True, judge=_good_judge(),
+                                 summarize=_summarizer(text))
+        check = next(c for c in r.model_checks if c.name == "every_severity_covered")
+        assert check.passed is ok, (text, check.detail)
