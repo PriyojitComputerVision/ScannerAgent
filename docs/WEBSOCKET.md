@@ -22,7 +22,7 @@ reference. Only scan sites and code you own or are authorized to test.
 
 ```bash
 # terminal 1: the server (console at http://127.0.0.1:8765/, WebSocket at /ws;
-#             with TLS_ENABLED=true: https:// and wss://, ws_client.py follows it, or pass --tls / --no-tls)
+#             when it serves https (TLS_MODE): https:// and wss://; ws_client.py detects it, or pass --tls / --no-tls)
 uv run pentest-agent
 
 # terminal 2: a scan of the built-in vulnerable target, every frame printed as pretty JSON

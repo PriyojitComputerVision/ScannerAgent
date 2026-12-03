@@ -6,6 +6,8 @@ requires-python = ">=3.11,<3.14"
 dependencies = [
     "langchain>=1.5",
     "langchain-groq>=1.2",
+    # TLS verification against the OS trust store (company SSL-inspection roots), like the scanner
+    "truststore>=0.10",
     # chunking with overlap for tool results larger than one chunk (context_fit.py)
     "langchain-text-splitters>=0.3",
     "tenacity>=8.2",

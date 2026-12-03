@@ -14,6 +14,7 @@ import contextlib
 import http.client
 import json
 import re
+import ssl
 import time
 import urllib.error
 import urllib.parse as up
@@ -308,6 +309,13 @@ class ScopedClient:
         # Responses whose body was discarded unread (contentpolicy): (url, reason).
         self.dropped: list[tuple[str, str]] = []
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+    def trust_extra_cas(self, pem: str) -> None:
+        """Verify HTTPS against the default trust store plus these CA certificates (PEM text)."""
+        ctx = ssl.create_default_context()
+        ctx.load_verify_locations(cadata=pem)
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
+                                                   urllib.request.HTTPSHandler(context=ctx))
 
     def _plain_http_blocked(self, url: str) -> bool:
         return bool(self.https_only_credentials) and not str(url).lower().startswith("https://")
@@ -1479,9 +1487,13 @@ class Scanner:
 
 
 def run_scan(target_url, allowed_domains, profile="standard", bearer=None, delay=0.05,
-             max_pages=None, max_requests=None, upload_active=False, cookie=None, seed_urls=None) -> dict:
-    return Scanner(target_url, allowed_domains, profile, bearer, delay, max_pages, max_requests,
-                   upload_active=upload_active, cookie=cookie, seed_urls=seed_urls).run()
+             max_pages=None, max_requests=None, upload_active=False, cookie=None, seed_urls=None,
+             extra_ca_pem=None) -> dict:
+    scanner = Scanner(target_url, allowed_domains, profile, bearer, delay, max_pages, max_requests,
+                      upload_active=upload_active, cookie=cookie, seed_urls=seed_urls)
+    if extra_ca_pem:  # TRUSTED_CA_FILES: also trust the operator's own CA certificates
+        scanner.client.trust_extra_cas(extra_ca_pem)
+    return scanner.run()
 
 
 if __name__ == "__main__":  # pragma: no cover

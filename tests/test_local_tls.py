@@ -100,3 +100,198 @@ def test_base_url_and_schemes_follow_tls_enabled(monkeypatch):
     assert settings.base_url() == "http://127.0.0.1:8765" and local_tls.ws_scheme() == "ws"
     monkeypatch.setattr(settings, "tls_enabled", True)
     assert settings.base_url() == "https://127.0.0.1:8765" and local_tls.ws_scheme() == "wss"
+
+
+# ---------------------------------------------------------------- TLS_MODE=auto: managed device or not
+def _no_install(*a, **k):
+    raise AssertionError("must not try to install a certificate here")
+
+
+def test_auto_on_a_managed_device_serves_http_and_installs_nothing(tls_dir, monkeypatch):
+    monkeypatch.setattr(settings, "tls_mode", "auto")
+    monkeypatch.setattr(local_tls, "managed_signals", lambda: ["enrolled in device management (MDM, e.g. Intune)"])
+    monkeypatch.setattr(local_tls, "auto_trust", _no_install)
+    monkeypatch.setattr(local_tls, "trust", _no_install)
+    use_tls, notes = local_tls.decide("127.0.0.1")
+    assert use_tls is False and "plain http on loopback" in notes[0] and "MDM" in notes[0]
+    assert not local_tls.ca_path().exists()                              # not even a CA file is made
+
+
+def test_auto_on_an_unmanaged_machine_trusts_once_then_serves_https(tls_dir, monkeypatch):
+    monkeypatch.setattr(settings, "tls_mode", "auto")
+    monkeypatch.setattr(settings, "tls_auto_trust", True)
+    monkeypatch.setattr(local_tls, "managed_signals", list)
+    calls = []
+    monkeypatch.setattr(local_tls, "is_trusted", lambda: bool(calls))
+    monkeypatch.setattr(local_tls, "auto_trust", lambda timeout=None: calls.append(1) or (True, "trusted"))
+    assert local_tls.decide("127.0.0.1")[0] is True and calls == [1]
+    assert local_tls.decide("127.0.0.1")[0] is True and calls == [1]    # already trusted: no second dialog
+
+
+def test_auto_falls_back_to_http_when_trusting_is_declined(tls_dir, monkeypatch):
+    monkeypatch.setattr(settings, "tls_mode", "auto")
+    monkeypatch.setattr(settings, "tls_auto_trust", True)
+    monkeypatch.setattr(local_tls, "managed_signals", list)
+    monkeypatch.setattr(local_tls, "is_trusted", lambda: False)
+    monkeypatch.setattr(local_tls, "auto_trust", lambda timeout=None: (False, "declined; accept in the browser"))
+    use_tls, notes = local_tls.decide("127.0.0.1")
+    assert use_tls is False and "plain http" in notes[-1]
+
+
+def test_on_never_touches_a_managed_devices_trust_store(tls_dir, monkeypatch):
+    monkeypatch.setattr(settings, "tls_mode", "on")
+    monkeypatch.setattr(local_tls, "managed_signals", lambda: ["joined to an Active Directory domain"])
+    monkeypatch.setattr(local_tls, "is_trusted", lambda: False)
+    monkeypatch.setattr(local_tls, "auto_trust", _no_install)
+    use_tls, notes = local_tls.decide("127.0.0.1")
+    assert use_tls is True and "browser" in notes[-1]
+
+
+def test_off_is_plain_http(monkeypatch):
+    monkeypatch.setattr(settings, "tls_mode", "off")
+    monkeypatch.setattr(local_tls, "managed_signals", _no_install)
+    assert local_tls.decide("127.0.0.1") == (False, [])
+
+
+def test_the_managed_check_is_read_only(monkeypatch):
+    import subprocess as sp
+
+    monkeypatch.setattr(sp, "run", _no_install)
+    monkeypatch.setattr(sp, "Popen", _no_install)
+    assert isinstance(local_tls.managed_signals(), list)               # registry / files only, no process
+
+
+def test_clients_detect_whether_the_server_speaks_tls(tls_dir):
+    cert, key, _ = local_tls.ensure()
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(cert, key)
+    tls_srv, plain_srv = socket.create_server(("127.0.0.1", 0)), socket.create_server(("127.0.0.1", 0))
+
+    def serve(srv, wrap):
+        conn, _ = srv.accept()
+        try:
+            if wrap:
+                with server_ctx.wrap_socket(conn, server_side=True):
+                    pass
+            else:
+                conn.recv(10)
+                conn.close()
+        except (ssl.SSLError, OSError):
+            pass
+
+    for srv, wrap in ((tls_srv, True), (plain_srv, False)):
+        threading.Thread(target=serve, args=(srv, wrap), daemon=True).start()
+    try:
+        assert local_tls.server_speaks_tls("127.0.0.1", tls_srv.getsockname()[1]) is True
+        assert local_tls.server_speaks_tls("127.0.0.1", plain_srv.getsockname()[1]) is False
+    finally:
+        tls_srv.close()
+        plain_srv.close()
+
+
+# ---------------------------------------------------------------- your own certificate, in any form
+def _own_cert(tmp_path, names=("scopeguard.corp.example",)):
+    """A certificate as an organisation's PKI would issue it (private CA, not the local one)."""
+    import ipaddress
+
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    now = dt.datetime.now(dt.UTC)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Corp Issuing CA")])
+    key = ec.generate_private_key(ec.SECP256R1())
+    san = [x509.IPAddress(ipaddress.ip_address(n)) if n[0].isdigit() else x509.DNSName(n) for n in names]
+    cert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])]))
+            .issuer_name(ca_name).public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - dt.timedelta(minutes=5)).not_valid_after(now + dt.timedelta(days=30))
+            .add_extension(x509.SubjectAlternativeName(san), critical=False).sign(ca_key, hashes.SHA256()))
+    return cert, key
+
+
+def _pem(cert, key, password=None):
+    from cryptography.hazmat.primitives import serialization
+
+    enc = (serialization.BestAvailableEncryption(password) if password else serialization.NoEncryption())
+    return (cert.public_bytes(serialization.Encoding.PEM),
+            key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, enc))
+
+
+@pytest.fixture
+def own_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_tls, "OWN_DIR", str(tmp_path / "own"))
+    return tmp_path
+
+
+def test_use_two_pem_files(own_dir):
+    cert, key = _own_cert(own_dir)
+    c, k = _pem(cert, key)
+    (own_dir / "c.pem").write_bytes(c)
+    (own_dir / "k.pem").write_bytes(k)
+    lines = local_tls.use_own(str(own_dir / "c.pem"), str(own_dir / "k.pem"))
+    assert lines[0] == "TLS_MODE=on" and any(line.startswith("TLS_CERT_FILE=") for line in lines)
+    assert local_tls.check_certificate(own_dir / "own" / "cert.pem",
+                                       own_dir / "own" / "key.pem")["names"] == ["scopeguard.corp.example"]
+
+
+def test_use_one_pem_file_holding_both(own_dir):
+    cert, key = _own_cert(own_dir)
+    c, k = _pem(cert, key)
+    (own_dir / "both.pem").write_bytes(c + k)
+    local_tls.use_own(str(own_dir / "both.pem"))
+    assert (own_dir / "own" / "key.pem").is_file()
+
+
+def test_use_an_encrypted_key_needs_its_password(own_dir):
+    cert, key = _own_cert(own_dir)
+    c, k = _pem(cert, key, password=b"s3cret")
+    (own_dir / "c.pem").write_bytes(c)
+    (own_dir / "k.pem").write_bytes(k)
+    with pytest.raises(local_tls.TlsError, match="encrypted"):
+        local_tls.use_own(str(own_dir / "c.pem"), str(own_dir / "k.pem"))
+    local_tls.use_own(str(own_dir / "c.pem"), str(own_dir / "k.pem"), password=b"s3cret")
+    assert b"ENCRYPTED" not in (own_dir / "own" / "key.pem").read_bytes()   # the server can read it
+
+
+def test_use_a_pfx_bundle(own_dir):
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.serialization import pkcs12
+
+    cert, key = _own_cert(own_dir, names=("scopeguard.corp.example", "10.1.2.3"))
+    pfx = pkcs12.serialize_key_and_certificates(b"scopeguard", key, cert, None,
+                                                serialization.BestAvailableEncryption(b"pfxpass"))
+    (own_dir / "mine.pfx").write_bytes(pfx)
+    with pytest.raises(local_tls.TlsError, match="password"):
+        local_tls.use_own(str(own_dir / "mine.pfx"), password=b"wrong")
+    local_tls.use_own(str(own_dir / "mine.pfx"), password=b"pfxpass")
+    info = local_tls.check_certificate(own_dir / "own" / "cert.pem", own_dir / "own" / "key.pem")
+    assert info["names"] == ["scopeguard.corp.example", "10.1.2.3"]
+
+
+def test_a_key_that_does_not_match_is_refused(own_dir):
+    cert, _key = _own_cert(own_dir)
+    _other, other_key = _own_cert(own_dir)
+    c, _ = _pem(cert, _key)
+    _, k = _pem(cert, other_key)
+    (own_dir / "c.pem").write_bytes(c)
+    (own_dir / "k.pem").write_bytes(k)
+    with pytest.raises(local_tls.TlsError, match="does not belong"):
+        local_tls.use_own(str(own_dir / "c.pem"), str(own_dir / "k.pem"))
+    assert not (own_dir / "own" / "cert.pem").exists()                  # nothing half-installed
+
+
+def test_own_certificate_gives_https_even_on_a_managed_device(own_dir, monkeypatch):
+    cert, key = _own_cert(own_dir)
+    c, k = _pem(cert, key)
+    (own_dir / "c.pem").write_bytes(c)
+    (own_dir / "k.pem").write_bytes(k)
+    monkeypatch.setattr(settings, "tls_mode", "auto")
+    monkeypatch.setattr(settings, "tls_cert_file", str(own_dir / "c.pem"))
+    monkeypatch.setattr(settings, "tls_key_file", str(own_dir / "k.pem"))
+    monkeypatch.setattr(local_tls, "managed_signals", lambda: ["joined to Microsoft Entra ID (Azure AD)"])
+    monkeypatch.setattr(local_tls, "auto_trust", _no_install)
+    use_tls, notes = local_tls.decide("127.0.0.1")
+    assert use_tls is True and "scopeguard.corp.example" in notes[0]
+    monkeypatch.setattr(settings, "tls_enabled", True)
+    assert local_tls.browser_host("127.0.0.1") == "scopeguard.corp.example"  # open it by its name

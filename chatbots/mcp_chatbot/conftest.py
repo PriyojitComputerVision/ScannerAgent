@@ -3,6 +3,9 @@ settings are read only from that file, so the environment cannot override them).
 from __future__ import annotations
 
 import dataclasses
+import os
+
+os.environ.setdefault("SYSTEM_TRUST_STORE", "false")  # tests never depend on this machine's trust store
 
 import pytest
 

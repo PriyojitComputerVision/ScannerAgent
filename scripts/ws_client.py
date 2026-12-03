@@ -218,8 +218,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     conn = p.add_argument_group("connection")
     conn.add_argument("--host", default="127.0.0.1")
     conn.add_argument("--port", type=int, default=settings.ws_port)
-    conn.add_argument("--tls", action=argparse.BooleanOptionalAction, default=settings.tls_enabled,
-                      help="https/wss with the local CA (default TLS_ENABLED)")
+    conn.add_argument("--tls", action=argparse.BooleanOptionalAction, default=None,
+                      help="https/wss with the local CA (default: whatever the running server speaks)")
     conn.add_argument("--origin", help="send this Origin header (browser-like; must be same-origin "
                                        "or on CORS_ALLOWED_ORIGINS, else close 4403)")
     conn.add_argument("--token", help="access token to use as-is (e.g. from scripts/get_token.py)")
@@ -737,6 +737,8 @@ async def _converse(ws, send, out, args: argparse.Namespace, tm) -> int | None:
 
 
 async def _run(args: argparse.Namespace, target_url: str | None) -> int:
+    if args.tls is None:  # TLS_MODE=auto is decided by the server: ask its port
+        args.tls = local_tls.server_speaks_tls(args.host, args.port)
     base = f"{'https' if args.tls else 'http'}://{args.host}:{args.port}"
     _check_health(base)
     session_id = args.session_id or f"ws-{int(time.time())}"
