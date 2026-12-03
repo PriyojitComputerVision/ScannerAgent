@@ -42,11 +42,12 @@ def _zip(entries) -> bytes:
 @pytest.fixture
 def tools_on(monkeypatch, tmp_path):
     monkeypatch.setattr(settings, "code_tools_enabled", True)
-    monkeypatch.setattr(settings, "code_tools", "ruff,mypy,bandit,radon,semgrep,pip-audit")
+    monkeypatch.setattr(settings, "code_tools", "ruff,mypy,bandit,radon,semgrep,codeql,pip-audit")
     monkeypatch.setattr(settings, "code_upload_dir", str(tmp_path / "uploads"))
     monkeypatch.setattr(settings, "reports_dir", str(tmp_path / "reports"))
     monkeypatch.setattr(settings, "sandbox_backend", "process")
     monkeypatch.setattr(settings, "semgrep_bin", str(tmp_path / "no-semgrep"))  # never a real semgrep
+    monkeypatch.setattr(settings, "codeql_bin", str(tmp_path / "no-codeql"))  # never a real CodeQL
     real = code_tools._run_python_tool
     calls = []
 
@@ -152,7 +153,8 @@ def test_tools_find_issues_and_pip_audit_audits_only_pins(tools_on):
     out = code_tools.run_for_archive(data)
     tools = out["tools"]
     assert {n: tools[n]["status"] for n in code_tools.TOOLS} == {
-        "ruff": "ok", "mypy": "ok", "bandit": "ok", "radon": "ok", "semgrep": "not_installed", "pip-audit": "ok"}
+        "ruff": "ok", "mypy": "ok", "bandit": "ok", "radon": "ok", "semgrep": "not_installed",
+        "codeql": "not_installed", "pip-audit": "ok"}
     # an enabled tool that is not installed (semgrep on Windows) is a note, never a red flag
     note = next(f for f in out["red_flags"] if "semgrep" in f)
     assert note.startswith("Code SAST tool semgrep could not run: semgrep is not installed")
@@ -325,6 +327,7 @@ def test_every_tool_that_cannot_run_gets_the_same_note(monkeypatch, tools_on):
 
     monkeypatch.setattr(code_tools, "_version", lambda tool: None)  # pretend no tool is installed
     monkeypatch.setattr(code_tools, "semgrep_binary", lambda: None)
+    monkeypatch.setattr(code_tools, "codeql_binary", lambda: None)
     import ruff.__main__ as ruff_main
     monkeypatch.setattr(ruff_main, "find_ruff_bin", lambda: (_ for _ in ()).throw(FileNotFoundError()))
     out = code_tools.run_for_archive(_zip([("a.py", "x = 1\n"), ("requirements.txt", "a==1\n")]))
@@ -337,3 +340,89 @@ def test_every_tool_that_cannot_run_gets_the_same_note(monkeypatch, tools_on):
     monkeypatch.setattr(code_tools.os, "name", "nt")
     assert "no native Windows build" in code_tools._not_installed("semgrep").detail
     assert "Windows" not in code_tools._not_installed("bandit").detail
+
+
+# ------------------------------------------------------------------ CodeQL (opt-in)
+_SARIF = {
+    "runs": [{
+        "tool": {"driver": {"name": "CodeQL", "semanticVersion": "2.20.0"},
+                 "extensions": [{"name": "codeql/python-queries", "rules": [
+                     {"id": "py/sql-injection", "shortDescription": {"text": "SQL query built from user-controlled sources"},
+                      "fullDescription": {"text": "Use a parameterized query."},
+                      "properties": {"security-severity": "8.8", "tags": ["security", "external/cwe/cwe-089"]}},
+                     {"id": "py/code-injection", "properties": {"security-severity": "9.3",
+                                                                "tags": ["external/cwe/cwe-094"]}}]}]},
+        "results": [
+            {"ruleId": "py/sql-injection", "level": "error", "message": {"text": "This query depends on a user value."},
+             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/db%20layer.py"},
+                                                 "region": {"startLine": 7}}}]},
+            {"ruleId": "py/code-injection", "message": {"text": "eval of user input"},
+             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "app/run.py"}, "region": {"startLine": 3}}}]},
+            {"ruleId": "py/code-injection", "message": {"text": "outside the upload"},
+             "locations": [{"physicalLocation": {"artifactLocation": {"uri": "../../etc/passwd"}}}]},
+        ]}]}
+
+
+def test_codeql_is_opt_in_and_off_by_default():
+    """The CodeQL CLI is free only for open-source code: never on unless CODE_TOOLS names it."""
+    from pentest_agent.config import Settings
+
+    assert "codeql" in code_tools.TOOLS
+    assert "codeql" not in Settings.model_fields["code_tools"].default.split(",")
+
+
+def test_codeql_sarif_becomes_findings_inside_the_upload_only(monkeypatch, tmp_path):
+    work = tmp_path / "work"
+    (work / "src").mkdir(parents=True)
+    ws = code_tools.Workspace(work=work, src=work / "src", py_files=2, dependencies={})
+    found = code_tools.codeql_findings(_SARIF, ws)
+    assert [f["title"].split(":", 1)[0] for f in found] == ["CODEQL_PY_SQL_INJECTION", "CODEQL_PY_CODE_INJECTION"]
+    sql, code = found
+    assert sql["severity"] == "high" and sql["cwe"] == "CWE-89" and sql["category"] == code_tools.A03
+    assert sql["affected_url"] == "source/app/db layer.py#L7" and sql["recommendation"] == "Use a parameterized query."
+    assert code["severity"] == "critical" and code["cwe"] == "CWE-94"
+    assert all("passwd" not in (f["affected_url"] or "") for f in found)  # outside the upload: dropped
+
+
+def test_codeql_runs_create_then_analyze_without_downloads(monkeypatch, tools_on, tmp_path):
+    fake_bin = tmp_path / "codeql.exe"
+    fake_bin.write_text("", encoding="utf-8")
+    monkeypatch.setattr(settings, "codeql_bin", str(fake_bin))
+    calls = []
+    real = code_tools.run_limited
+
+    def fake(cmd, **kw):
+        if cmd[0] != str(fake_bin):
+            return real(cmd, **kw)
+        calls.append((cmd, kw))
+        if cmd[1:3] == ["database", "analyze"]:
+            out = next(a.split("=", 1)[1] for a in cmd if a.startswith("--output="))
+            sarif = json.loads(json.dumps(_SARIF))
+            sarif["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] = "app/main.py"
+            Path(out).write_text(json.dumps(sarif), encoding="utf-8")
+        return RunResult(0, "", "")
+
+    monkeypatch.setattr(code_tools, "run_limited", fake)
+    monkeypatch.setattr(settings, "code_tools", "codeql")
+    out = code_tools.run_for_archive(_zip([("app/main.py", VULN_PY), ("app/run.py", "x = 1\n")]))
+    assert out["tools"]["codeql"]["status"] == "ok" and out["tools"]["codeql"]["version"] == "2.20.0"
+    assert [c[0][1:3] for c in calls] == [["database", "create"], ["database", "analyze"]]
+    create, analyze = calls[0][0], calls[1][0]
+    assert "--language=python" in create and code_tools.CODEQL_SUITE in analyze
+    assert not any("download" in a for a in create + analyze)  # the bundle's packs only
+    assert all(kw["memory_mb"] is None and kw["open_files"] == code_tools.CODEQL_OPEN_FILES for _, kw in calls)
+    assert {f["title"].split(":", 1)[0] for f in out["findings"]} == {"CODEQL_PY_SQL_INJECTION", "CODEQL_PY_CODE_INJECTION"}
+
+
+def test_codeql_that_fails_is_a_note_never_clean(monkeypatch, tools_on, tmp_path):
+    fake_bin = tmp_path / "codeql.exe"
+    fake_bin.write_text("", encoding="utf-8")
+    monkeypatch.setattr(settings, "codeql_bin", str(fake_bin))
+    real = code_tools.run_limited
+    monkeypatch.setattr(code_tools, "run_limited", lambda cmd, **kw: RunResult(2, "", "A fatal error occurred: no JVM")
+                        if cmd[0] == str(fake_bin) else real(cmd, **kw))
+    monkeypatch.setattr(settings, "code_tools", "codeql")
+    out = code_tools.run_for_archive(_zip([("app/main.py", VULN_PY)]))
+    assert out["tools"]["codeql"]["status"] == "failed" and "no JVM" in out["tools"]["codeql"]["detail"]
+    note = next(f for f in out["red_flags"] if "codeql" in f)
+    assert note.startswith("Code SAST tool codeql could not run") and flag_levels.level(note) == "note"

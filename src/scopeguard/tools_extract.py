@@ -1,4 +1,4 @@
-"""Unpack an uploaded archive for the code SAST step's tools (ruff, mypy, bandit, radon, semgrep,
+"""Unpack an uploaded archive for the code SAST step's tools (ruff, mypy, bandit, radon, semgrep, codeql,
 pip-audit). Stdlib only; runs as an isolated child interpreter on the server (``python -I``,
 scrubbed env, memory cap, ``pentest_agent.code_tools``), never in the server process.
 

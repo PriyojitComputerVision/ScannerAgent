@@ -861,8 +861,8 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
 * **Code tools** in the same code SAST step (`pentest_agent/code_tools.py`), after the sandbox analysis
   and before the upload is deleted: **ruff** (pyflakes, pycodestyle errors, flake8-bugbear), **mypy**
   (type errors), **bandit** (Python security issues), **radon** (cyclomatic complexity, rank C or worse),
-  **semgrep** (the local rules in `src/pentest_agent/semgrep/python.yml`) and **pip-audit** (known
-  vulnerabilities in the dependency versions). They need third-party packages that the code sandbox (stock
+  **semgrep** (the local rules in `src/pentest_agent/semgrep/python.yml`), **CodeQL** (opt-in, the
+  `python-security-extended` queries) and **pip-audit** (known vulnerabilities in the dependency versions). They need third-party packages that the code sandbox (stock
   image, no network) cannot hold, so each runs as a child process on the server: the upload is unpacked
   by an isolated child with the sandbox's archive checks (`scopeguard/tools_extract.py`); the Python
   tools start under an audit hook (no subprocesses, writes only in their temp folder, no network); every
@@ -887,6 +887,15 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     own (`uv tool install semgrep`, the Docker image does) or set `SEMGREP_BIN`; otherwise it is reported as
     "not installed" with a note, e.g. on Windows: "Code SAST tool semgrep could not run: semgrep is not
     installed (uv tool install semgrep; no native Windows build); its 8 local rules (...) were not checked."
+  - **CodeQL** is **opt-in**: add `codeql` to `CODE_TOOLS`. The CodeQL CLI is free only for open-source code
+    and academic research; analysing private or commercial code needs a GitHub Advanced Security licence, so
+    turn it on only for code you may analyse with it. Unpack the CodeQL bundle (CLI + query packs, from
+    github.com/github/codeql-action/releases) and put `codeql` on PATH or set `CODEQL_BIN`. The step runs
+    `codeql database create --language=python` on the unpacked upload (static extraction: nothing is built,
+    installed or run) and `database analyze` with the bundled `python-security-extended` suite, with no pack
+    downloads. Each result is one `CODEQL_PY_<query>` finding at its file and line, with the query's CWE and
+    a severity from its security-severity score (9+ critical, 7+ high, 4+ medium, else low). Its JVM is
+    bounded by `CODEQL_RAM_MB` (`--ram`), not by an OS memory cap; `CODEQL_TIMEOUT_SECONDS` per command.
   - Tool findings go through the same post-guardrail as the sandbox output (`code_guardrails.post_tools`)
     and land in the scan's one report, with a **Code tools** table (version, status, findings per tool)
     and the requirements files pip-audit read. `get_scan.code_sast.tools` / `.dependencies`, the console
@@ -894,7 +903,7 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     for this OS, like semgrep on Windows), fails or times out is listed with its status and a **note** ("Code SAST tool pip-audit could not run ..."), not a red
     flag: the rest of the scan is complete. Vulnerable dependencies stay a warning. Settings: `CODE_TOOLS_ENABLED`, `CODE_TOOLS`,
     `CODE_TOOLS_TIMEOUT_SECONDS`, `CODE_TOOLS_MEMORY_MB`, `CODE_TOOLS_MAX_FINDINGS`, `PIP_AUDIT_SERVICE`,
-    `SEMGREP_BIN`.
+    `SEMGREP_BIN`, `CODEQL_BIN`, `CODEQL_TIMEOUT_SECONDS`, `CODEQL_RAM_MB`.
 * **This repository's own code quality** is held to the same tools: a scan of this repo's code
   (website-less, scope `code`) reports no ruff, mypy or bandit finding and no function at radon
   rank E/F. Where bandit is wrong by design (fixed-argument `subprocess` calls, UI labels that contain

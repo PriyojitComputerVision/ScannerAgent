@@ -14,7 +14,7 @@ Every check is read-only towards the target: GET, HEAD, OPTIONS and TRACE only (
 | Source-code SAST | your uploaded / git code | `src/scopeguard/codecheck.py` (`BACKEND_RULES`, `scan_routes`, `scan_file_level`) | Kubernetes Job (or the process sandbox); code is never run |
 | Coding standard + ruff lint | Python files of your code | `src/scopeguard/codestyle.py` | same sandbox, parsed with `ast` / `tokenize`, never executed |
 | Archive safety | the uploaded .zip itself | `src/scopeguard/archive.py` | inside the sandbox |
-| Code tools (ruff, mypy, bandit, radon, semgrep, pip-audit) | Python files of your code; versions pinned in its requirements-type files | `src/pentest_agent/code_tools.py`, `src/scopeguard/deps.py` | child processes on the server in the same code SAST step (audit hook: no processes, writes only in a temp folder, network only for pip-audit's vulnerability database); code is never run |
+| Code tools (ruff, mypy, bandit, radon, semgrep, codeql, pip-audit) | Python files of your code; versions pinned in its requirements-type files | `src/pentest_agent/code_tools.py`, `src/scopeguard/deps.py` | child processes on the server in the same code SAST step (audit hook: no processes, writes only in a temp folder, network only for pip-audit's vulnerability database); code is never run |
 
 Profiles (`engine.PROFILES`): `quick` = crawl + passive checks only; `standard` adds safe active checks; `aggressive` / `auth_deep` add payload variants, time-based checks and upload tests.
 
@@ -253,6 +253,7 @@ Run in the graph's `code_sast` step after the sandbox analysis, on the same uplo
 | bandit | Python security issues | `BANDIT_<test id>` | bandit's own (high / medium / low) | defaults, from a neutral working folder |
 | radon | cyclomatic complexity, rank C or worse | `RADON_COMPLEXITY` | info (C), low (D-F) | `cc -n C` |
 | semgrep | the local rules in `src/pentest_agent/semgrep/python.yml` | `SEMGREP_<rule>` | ERROR high, WARNING medium | `--config <local file> --metrics=off`; optional install |
+| codeql | the bundled `python-security-extended` query suite (data flow: injection, XSS, path traversal, SSRF, unsafe deserialization, weak crypto, ...) | `CODEQL_PY_<query>` | the query's security-severity (9+ critical, 7+ high, 4+ medium, else low) | opt-in (`CODE_TOOLS` must name `codeql`; the CLI is free only for open-source code), `CODEQL_BIN`, `--ram=CODEQL_RAM_MB`, no pack downloads |
 | pip-audit | known vulnerabilities (OSV or PyPI) in exactly pinned versions | `VULNERABLE_DEPENDENCY` (one per package version) | medium (pip-audit gives no CVSS) | `--disable-pip --no-deps`, our own `name==version` files (a package pinned at two versions: one run per batch); `PIP_AUDIT_SERVICE` |
 
 Requirements-type files (`scopeguard.deps.is_requirements_file`): `requirements*.txt` / `*.in` (also in a `requirements/` folder), `constraints*.txt`, `pyproject.toml` (PEP 621, PEP 735 groups, Poetry), `setup.cfg`, `Pipfile`, `Pipfile.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `pylock*.toml`. Only entries pinned to one version (`==` / `===`, Poetry's bare version, lock files) are audited; the rest is listed as not audited. Packages from git, a path or a URL and the project itself are skipped.

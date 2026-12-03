@@ -103,12 +103,12 @@ def oom_message(memory_mb: int | None) -> str:
     return (f"ran out of memory (limit {memory_mb} MB)" if memory_mb else "ran out of memory")
 
 
-def posix_limits(cpu_seconds: int, mem_bytes: int | None, fsize_bytes: int = 20 * MIB):
+def posix_limits(cpu_seconds: int, mem_bytes: int | None, fsize_bytes: int = 20 * MIB, open_files: int = 256):
     """preexec_fn for POSIX children: rlimits + own session (whole group killable)."""
     def apply():  # runs in the child between fork and exec
         import resource
         limits = [("RLIMIT_CPU", cpu_seconds), ("RLIMIT_FSIZE", fsize_bytes),
-                  ("RLIMIT_NOFILE", 256), ("RLIMIT_CORE", 0)]
+                  ("RLIMIT_NOFILE", open_files), ("RLIMIT_CORE", 0)]
         if mem_bytes:
             limits.append(("RLIMIT_AS", mem_bytes))
         for name, val in limits:
@@ -179,7 +179,7 @@ class _WindowsJob:
 def run_limited(cmd: list[str], *, stdin: bytes | None = None, cwd: str | None = None,
                 env: dict[str, str] | None = None, timeout: float, memory_mb: int | None,
                 cpu_seconds: int | None = None, max_output: int = DEFAULT_MAX_OUTPUT,
-                fsize_bytes: int = 20 * MIB) -> RunResult:
+                fsize_bytes: int = 20 * MIB, open_files: int = 256) -> RunResult:
     """Run ``cmd`` with a hard memory cap (``memory_mb``; None = no cap, e.g. Docker/K8s
     enforce it themselves). Never raises on a non-zero exit; ``timed_out`` is set on expiry
     (the child, and on POSIX its whole session, is killed)."""
@@ -187,7 +187,7 @@ def run_limited(cmd: list[str], *, stdin: bytes | None = None, cwd: str | None =
     job: _WindowsJob | None = None
     mem_bytes = memory_mb * MIB if memory_mb else None
     if os.name == "posix":
-        kwargs["preexec_fn"] = posix_limits(int(cpu_seconds or timeout + 30), mem_bytes, fsize_bytes)
+        kwargs["preexec_fn"] = posix_limits(int(cpu_seconds or timeout + 30), mem_bytes, fsize_bytes, open_files)
     else:
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         if mem_bytes:
