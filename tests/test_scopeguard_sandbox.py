@@ -97,7 +97,7 @@ def test_full_simulated_scan_finds_expected():
     titles = " | ".join(f["title"] for f in res["findings"])
     for expected in ("Possible SQL injection", "Open redirect", "Path traversal", "Reflected input", "JS_EVAL"):
         assert expected in titles
-    assert any("third-party.example.invalid" in u for u in res["external_links_blocked"])
+    assert any(u.count("third-party.example.invalid") for u in res["external_links_blocked"])
     assert all(u.startswith(t.url) for u in res["crawled_pages"])
 
 

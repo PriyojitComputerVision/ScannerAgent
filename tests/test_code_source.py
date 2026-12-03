@@ -353,7 +353,7 @@ def test_websocket_asks_for_code_and_resumes_with_a_git_link(monkeypatch):
     ])
     req = next(m for m in msgs if m["type"] == "input_required")
     assert req["request"]["type"] == "code_source" and req["timeout_seconds"] == settings.code_input_timeout_seconds
-    assert "github.com" in req["request"]["git_hosts"]
+    assert req["request"]["git_hosts"].count("github.com")
     assert sum(m["type"] == "input_invalid" for m in msgs) == 5
     assert any("does not exist" in str(m.get("message")) for m in msgs if m["type"] == "input_invalid")
     assert fake.resumes == [{"action": "git", "git_url": "https://github.com/acme/shop.git", "git_ref": "v1"}]

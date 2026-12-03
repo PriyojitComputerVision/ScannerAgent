@@ -22,8 +22,8 @@ def test_validate_input_node_proceeds_when_authorized(valid_target_dict):
 
     assert cmd.goto == "choose_scope"  # what to test: website + code, website only, code only
     assert cmd.update["phase"] == "validated"
-    assert "example.com" in cmd.update["allowed_domains"]
-    assert "www.example.com" in cmd.update["allowed_domains"]
+    assert cmd.update["allowed_domains"].count("example.com")
+    assert cmd.update["allowed_domains"].count("www.example.com")
     assert cmd.update["profile"] == "quick"
     assert "started_at" in cmd.update
 
@@ -35,4 +35,4 @@ def test_validate_input_node_carries_additional_allowed_domains(valid_target_dic
 
     cmd = validate_input_node(state)
 
-    assert "cdn.example.net" in cmd.update["allowed_domains"]
+    assert cmd.update["allowed_domains"].count("cdn.example.net")

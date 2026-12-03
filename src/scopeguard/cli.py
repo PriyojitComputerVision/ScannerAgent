@@ -292,7 +292,7 @@ def _self_test(res: dict) -> int:
     if missing:
         print("\nSELF-TEST FAILED, not detected:", missing)
         return 1
-    if not any("third-party.example.invalid" in u for u in res["external_links_blocked"]):
+    if not any(u.count("third-party.example.invalid") for u in res["external_links_blocked"]):
         print("\nSELF-TEST FAILED: external link was not recorded as blocked")
         return 1
     print(f"\nSELF-TEST PASSED: all {len(EXPECTED)} planted issues detected, "

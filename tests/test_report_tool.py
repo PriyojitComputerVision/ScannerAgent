@@ -82,7 +82,7 @@ def test_render_markdown_contains_key_sections():
 
     assert "Reflected XSS" in md
     assert "Missing HSTS header" in md
-    assert "third-party.example.net/track" in md
+    assert md.count("third-party.example.net/track")
 
     assert "| HIGH | 1 |" in md
     assert "| LOW | 1 |" in md

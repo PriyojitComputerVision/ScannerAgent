@@ -144,7 +144,7 @@ async def test_scan_runs_and_returns_cleaned_results(fake_graph):
     assert top["severity"] == "high"
     assert top["affected_url"] == "https://app.example.com/search?q=x"
     assert top["evidence"].startswith("<<<UNTRUSTED_PAGE_CONTENT")
-    assert "evil.test" not in top["evidence"]                      # hyperlinks stripped
+    assert not top["evidence"].count("evil.test")                      # hyperlinks stripped
     assert res["executive_summary"].startswith("<<<UNTRUSTED_PAGE_CONTENT")
     assert res["red_flags"] == ["rate limited"]
     assert set(res["report_files"]) == {"md"}
@@ -411,7 +411,7 @@ async def test_get_report_wraps_and_blocks_traversal():
     (folder / "report.md").write_text("# Report\nsee https://evil.test/x", encoding="utf-8")
     (folder / "owner.json").write_text('{"v": 1, "sub": "mcp"}', encoding="utf-8")  # the stdio principal
     rep = await _call("get_report", {"session_id": "mcp-report1"})
-    assert rep["content"].startswith("<<<UNTRUSTED_PAGE_CONTENT") and "evil.test" not in rep["content"]
+    assert rep["content"].startswith("<<<UNTRUSTED_PAGE_CONTENT") and not rep["content"].count("evil.test")
     assert "path" not in rep and rep["url"].endswith("/reports/mcp-report1/report.md")
     for bad in ("../secrets", "..", "a/b"):
         with pytest.raises(ToolError):

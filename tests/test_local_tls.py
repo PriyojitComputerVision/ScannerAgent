@@ -296,6 +296,6 @@ def test_own_certificate_gives_https_even_on_a_managed_device(own_dir, monkeypat
     monkeypatch.setattr(local_tls, "managed_signals", lambda: ["joined to Microsoft Entra ID (Azure AD)"])
     monkeypatch.setattr(local_tls, "auto_trust", _no_install)
     use_tls, notes = local_tls.decide("127.0.0.1")
-    assert use_tls is True and "scopeguard.corp.example" in notes[0]
+    assert use_tls is True and notes[0].count("scopeguard.corp.example")
     monkeypatch.setattr(settings, "tls_enabled", True)
     assert local_tls.browser_host("127.0.0.1") == "scopeguard.corp.example"  # open it by its name

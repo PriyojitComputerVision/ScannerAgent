@@ -132,10 +132,10 @@ def test_sent_frames_mask_secrets_and_keep_shape(ws_client):
 
 
 def test_mfa_code_masked_only_in_auth_response(ws_client):
-    answer = ws_client.mask_secrets({"type": "auth_response", "action": "mfa_code", "code": "123456"},
+    answer = ws_client.redact_secrets({"type": "auth_response", "action": "mfa_code", "code": "123456"},
                                     frame_type="auth_response")
     assert answer["code"].startswith("***")
-    error = ws_client.mask_secrets({"type": "error", "code": 422}, frame_type="error")
+    error = ws_client.redact_secrets({"type": "error", "code": 422}, frame_type="error")
     assert error["code"] == 422
 
 

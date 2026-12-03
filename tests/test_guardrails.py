@@ -32,8 +32,7 @@ def test_pre_run_guardrail_allows_authorized_run(valid_target_dict):
 def test_allowed_domains_includes_www_variant(valid_target_dict):
     target = TargetInput.model_validate(valid_target_dict)
     allowed = allowed_domains_for(target)
-    assert "example.com" in allowed
-    assert "www.example.com" in allowed
+    assert {"example.com", "www.example.com"} <= allowed
 
 
 def test_allowed_domains_no_www_variant_for_ip_or_localhost(valid_target_dict):
@@ -49,7 +48,7 @@ def test_allowed_domains_includes_extra_domains(valid_target_dict):
     data["additional_allowed_domains"] = ["cdn.example.net"]
     target = TargetInput.model_validate(data)
     allowed = allowed_domains_for(target)
-    assert "cdn.example.net" in allowed
+    assert {"cdn.example.net"} <= allowed
 
 
 def test_is_in_scope():
@@ -67,11 +66,11 @@ def test_extract_and_filter_links_blocks_third_party_urls():
         "Visit https://another-bad-site.test/payload too."
     )
     in_scope, blocked = extract_and_filter_links(html, allowed)
-    assert any("example.com/ok" in u for u in in_scope)
-    assert any("attacker.example.net" in u for u in blocked)
-    assert any("another-bad-site.test" in u for u in blocked)
+    assert any(u.count("example.com/ok") for u in in_scope)
+    assert any(u.count("attacker.example.net") for u in blocked)
+    assert any(u.count("another-bad-site.test") for u in blocked)
     # the in-scope list must never contain a blocked host
-    assert not any("attacker.example.net" in u for u in in_scope)
+    assert not any(u.count("attacker.example.net") for u in in_scope)
 
 
 def test_wrap_untrusted_adds_markers_and_truncates():

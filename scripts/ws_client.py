@@ -113,14 +113,14 @@ def make_style(no_color: bool) -> Style:
     return Style(enabled)
 
 
-def mask_secrets(value, *, frame_type: str | None = None):
+def redact_secrets(value, *, frame_type: str | None = None):
     """Copy of ``value`` with secret values replaced by '***' (length kept as a hint)."""
     masked_keys = SECRET_KEYS | (_SECRET_IN_AUTH_RESPONSE if frame_type == "auth_response" else frozenset())
     if isinstance(value, dict):
         return {k: (f"*** ({len(str(v))} chars)" if k in masked_keys and v not in (None, "")
-                    else mask_secrets(v, frame_type=frame_type)) for k, v in value.items()}
+                    else redact_secrets(v, frame_type=frame_type)) for k, v in value.items()}
     if isinstance(value, list):
-        return [mask_secrets(v, frame_type=frame_type) for v in value]
+        return [redact_secrets(v, frame_type=frame_type) for v in value]
     return value
 
 
@@ -170,7 +170,7 @@ def _frame_label(payload: dict) -> str:
 def format_frame(direction: str, payload: dict, style: Style, *, max_str: int | None = 400) -> str:
     """A framed, indented JSON block: header (direction, time, type, size), body, rule."""
     size = len(json.dumps(payload, default=str).encode("utf-8"))
-    shown = shorten(mask_secrets(payload, frame_type=payload.get("type")), max_str)
+    shown = shorten(redact_secrets(payload, frame_type=payload.get("type")), max_str)
     body = colorize_json(json.dumps(shown, indent=2, ensure_ascii=False, default=str), style)
     arrow, colour = (">>> SENT", "1;34") if direction == "sent" else ("<<< RECV", "1;35")
     stamp = dt.datetime.now().strftime("%H:%M:%S.%f")[:-3]
@@ -648,7 +648,7 @@ def summary_line(msg: dict) -> str | None:
         return f"[error]  {msg.get('code', '')} {msg.get('message', msg)}"
     if kind == "complete":
         return None
-    return f"[{kind}] {json.dumps(mask_secrets(msg), default=str)[:300]}"
+    return f"[{kind}] {json.dumps(redact_secrets(msg), default=str)[:300]}"
 
 
 class Printer:
@@ -662,7 +662,7 @@ class Printer:
 
     def received(self, msg: dict) -> None:
         if self.args.raw:
-            print(json.dumps(mask_secrets(msg, frame_type=msg.get("type")), indent=2, default=str))
+            print(json.dumps(redact_secrets(msg, frame_type=msg.get("type")), indent=2, default=str))
         elif self.args.frames:
             print(format_frame("received", msg, self.style, max_str=self.max_str))
         else:

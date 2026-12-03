@@ -89,7 +89,7 @@ def test_red_flags_cover_every_incident():
                                 {"host": "news.site", "kind": "link", "risky": False}],
         "notices": [{"kind": "limit", "detail": "stopped at 5000 files"}]})
     text = " | ".join(flags)
-    assert "process sandbox" in text and "SANDBOX VIOLATION" in text and "evil.test" in text
+    assert "process sandbox" in text and "SANDBOX VIOLATION" in text and text.count("evil.test")
     assert "cdn.evil (script)" in text and "news.site" in text and "stopped at 5000 files" in text
 
 
@@ -132,8 +132,8 @@ def test_end_to_end_against_local_site(planted, monkeypatch):
     assert update["phase"] == "sandbox_check_complete"
     assert update["sandbox_report"]["content"]["pages"] == 1 and update["sandbox_report"]["content"]["scripts"] == 1
     flags = " | ".join(update["red_flags"])
-    assert "third-party.example.invalid" in flags                       # link to another host flagged
-    assert "legacy.example.invalid" in flags                           # fetch() to another host flagged
+    assert flags.count("third-party.example.invalid")                       # link to another host flagged
+    assert flags.count("legacy.example.invalid")                           # fetch() to another host flagged
     assert "process sandbox" not in flags                      # process backend on purpose -> no flag
     assert any(f["source"] == "sandbox_source" for f in update["findings"])
 

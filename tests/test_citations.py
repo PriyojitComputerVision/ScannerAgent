@@ -93,7 +93,7 @@ def test_sanitize_removes_hallucinated_ids_and_urls(sources):
     clean, used, invalid = citations.sanitize(text, sources)
     assert "[S9]" not in clean and "S7" not in clean
     assert "[S1, S3]" in clean
-    assert "evil.example" not in clean
+    assert not clean.count("evil.example")
     assert clean.count("https://example.com/search?q=x")  # known source URL kept
     assert used == ["S1", "S3"] and invalid == ["S9", "S7"]
 

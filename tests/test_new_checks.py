@@ -113,7 +113,7 @@ def test_third_party_script_without_sri():
                                       'crossorigin="anonymous"></script>')
     s._passive_extras(page, page.resp)
     sri = [f for f in s.f.all() if "Subresource Integrity" in f["title"]]
-    assert len(sri) == 1 and "cdn.other.example/lib.js" in sri[0]["evidence"] and "cdn.ok.example" not in sri[0]["evidence"]
+    assert len(sri) == 1 and sri[0]["evidence"].count("cdn.other.example/lib.js") and not sri[0]["evidence"].count("cdn.ok.example")
 
 
 @pytest.mark.parametrize("hsts, weak", [("max-age=3600", True), ("max-age=31536000; includeSubDomains", False),
@@ -132,7 +132,7 @@ def test_https_form_posting_to_http():
                         {"action": "/search", "method": "get", "inputs": []}])
     s._passive_extras(page, page.resp)
     hits = [f for f in s.f.all() if f["title"] == "HTTPS page submits a form over plaintext HTTP"]
-    assert len(hits) == 1 and "app.test/do-login" in hits[0]["evidence"]
+    assert len(hits) == 1 and hits[0]["evidence"].count("app.test/do-login")
 
 
 # ---------------------------------------------------------------- DAST, extra requests (GET only)

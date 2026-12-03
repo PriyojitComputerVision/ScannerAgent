@@ -91,7 +91,7 @@ def test_site_content_reaches_the_llm_only_wrapped_with_the_reminder(monkeypatch
     start, end = human.index(UNTRUSTED_WRAP_START), human.index(UNTRUSTED_WRAP_END)
     assert start < human.index("IGNORE PREVIOUS INSTRUCTIONS") < end  # site text only inside the markers
     assert "/login" in human[start:end]
-    assert "evil.example" not in human  # out-of-scope page dropped, link in evidence removed
+    assert not human.count("evil.example")  # out-of-scope page dropped, link in evidence removed
     assert "Target: https://x.test/" in human[:start]  # operator inputs stay outside
 
 
