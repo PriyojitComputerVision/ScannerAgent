@@ -51,6 +51,7 @@ Homepage = "https://github.com/PriyojitComputerVision/ScannerAgent"
 Repository = "https://github.com/PriyojitComputerVision/ScannerAgent"
 Documentation = "https://github.com/PriyojitComputerVision/ScannerAgent/blob/main/docs/PIP.md"
 Issues = "https://github.com/PriyojitComputerVision/ScannerAgent/issues"
+Funding = "https://github.com/sponsors/PriyojitComputerVision"
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
