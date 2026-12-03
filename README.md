@@ -1499,6 +1499,12 @@ callers), `mcp_server/` and `a2a_server/` (each with a `CLAUDE.md` usage guide),
 `scripts/render_docs.py` (docs diagrams from `docs/src/`), `Dockerfile`, `.mcp.json`.
 `prompts/` holds the LLM prompt texts; see [LLM prompts](#llm-prompts-prompts).
 
+## Support the project
+
+ScopeGuard is free and open source. If it helps you, you can support its development through
+[GitHub Sponsors](https://github.com/sponsors/PriyojitComputerVision) (the **Sponsor** button at the top of the
+repository lists every funding link, from `.github/FUNDING.yml`).
+
 ## Contributing: no direct pushes to main
 
 `main` changes only through a pull request that the owner approved. Work on a branch and open a pull

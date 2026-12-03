@@ -1,0 +1,18 @@
+# Funding links: GitHub shows them behind the repository's "Sponsor" button
+# (Settings > General > Features > Sponsorships must be ticked).
+# Uncomment a platform and put your account name there to add it. Docs:
+# https://docs.github.com/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/displaying-a-sponsor-button-in-your-repository
+
+github: [PriyojitComputerVision]   # GitHub Sponsors (live once the Sponsors profile is approved)
+# patreon:            # Patreon user name
+# open_collective:    # Open Collective project slug
+# ko_fi:              # Ko-fi user name
+# buy_me_a_coffee:    # Buy Me a Coffee user name
+# liberapay:          # Liberapay user name
+# polar:              # Polar organisation / user name
+# thanks_dev:         # thanks.dev user, e.g. u/gh/PriyojitComputerVision
+# tidelift:           # Tidelift package, e.g. pypi/pentest-agent
+# issuehunt:          # IssueHunt user name
+# community_bridge:   # LFX Mentorship project name
+# lfx_crowdfunding:   # LFX Crowdfunding project name
+# custom: ["https://example.com/your-payment-page"]   # up to 4 own links (UPI, PayPal, bank page, ...)
