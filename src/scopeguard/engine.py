@@ -287,8 +287,11 @@ class ScopedClient:
     def __init__(self, allowed_domains, *, max_requests=500, timeout=8.0,
                  max_bytes=1_000_000, delay=0.05, bearer=None, cookie=None,
                  max_retries=ratelimit.DEFAULT_MAX_RETRIES, max_wait=ratelimit.DEFAULT_MAX_WAIT,
-                 sleep=time.sleep):
+                 sleep=time.sleep, https_only_credentials=True):
         self.allowed = {d.strip().lower() for d in allowed_domains if d and d.strip()}
+        # CWE-319: with an https target the bearer / session cookie go only to https:// URLs; a plain-http
+        # page of the same host is fetched without them. Only an http:// target gets them over http.
+        self.https_only_credentials = https_only_credentials
         self.max_requests = max_requests
         self.timeout = timeout
         self.max_bytes = max_bytes
@@ -305,6 +308,20 @@ class ScopedClient:
         # Responses whose body was discarded unread (contentpolicy): (url, reason).
         self.dropped: list[tuple[str, str]] = []
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
+
+    def _plain_http_blocked(self, url: str) -> bool:
+        return bool(self.https_only_credentials) and not str(url).lower().startswith("https://")
+
+    def _credentials(self, url: str) -> dict:
+        """Authorization / Cookie for ``url``: none over plain http while the target is https."""
+        if self._plain_http_blocked(url):
+            return {}
+        out = {}
+        if self.bearer and "\n" not in self.bearer and "\r" not in self.bearer:
+            out["Authorization"] = f"Bearer {self.bearer}"
+        if self.cookie:
+            out["Cookie"] = self.cookie
+        return out
 
     def in_scope(self, url: str) -> bool:
         try:
@@ -352,11 +369,11 @@ class ScopedClient:
             time.sleep(self.delay)
 
         hdrs = {"User-Agent": USER_AGENT, "Accept": "text/html,application/json,*/*"}
-        if self.bearer and "\n" not in self.bearer and "\r" not in self.bearer:
-            hdrs["Authorization"] = f"Bearer {self.bearer}"
-        if self.cookie:
-            hdrs["Cookie"] = self.cookie
-        hdrs.update(headers or {})
+        hdrs.update(self._credentials(url))
+        for k, v in (headers or {}).items():
+            if k.lower() in ("authorization", "cookie") and self._plain_http_blocked(url):
+                continue  # never a credential over plain http while the target is https
+            hdrs[k] = v
         req = urllib.request.Request(url, method=method, headers=hdrs)
         resp_obj = None
         try:
@@ -429,10 +446,7 @@ class ScopedClient:
                       f'filename="{safe_name}"\r\nContent-Type: {content_type}\r\n\r\n').encode())
         body = b"".join(parts) + content + f"\r\n--{boundary}--\r\n".encode()
         hdrs = {"User-Agent": USER_AGENT, "Content-Type": f"multipart/form-data; boundary={boundary}"}
-        if self.bearer and "\n" not in self.bearer and "\r" not in self.bearer:
-            hdrs["Authorization"] = f"Bearer {self.bearer}"
-        if self.cookie:
-            hdrs["Cookie"] = self.cookie
+        hdrs.update(self._credentials(url))
         req = urllib.request.Request(url, data=body, method="POST", headers=hdrs)
         resp_obj = None
         try:
@@ -572,7 +586,8 @@ class Scanner:
         self.target = target_url
         self.profile = profile
         self.client = ScopedClient(allowed_domains, max_requests=self.cfg["max_requests"],
-                                   delay=delay, bearer=bearer, cookie=cookie)
+                                   delay=delay, bearer=bearer, cookie=cookie,
+                                   https_only_credentials=not str(target_url).lower().startswith("http://"))
         self.f = Findings()
         self.pages: list[Page] = []
         self.blocked: set[str] = set()

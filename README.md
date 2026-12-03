@@ -1411,6 +1411,20 @@ target can be scanned. The policy is enforced in four places:
 `scopeguard.cli --url` applies the same check (exit code `5`) and reads `BLOCK_PRIVATE_TARGETS` from the
 environment.
 
+**No target credentials in cleartext (CWE-319).** When the target is `https://`, no request over plain
+`http://` carries its credentials, whatever sends it:
+
+| Where | What happens on a plain-http request |
+| --- | --- |
+| Every agent-side request (`http_retry` transport: recon, sign-in, session checks, probes such as the `insecure_transport` downgrade check) | `Authorization` and `Cookie` are removed before sending; a request with a body (a login form) is refused unsent |
+| MFA form that submits over http | the one-time code is not sent (red flag instead) |
+| DAST engine in the sandbox (`ScopedClient`) | the bearer token and session cookie go only to `https://` URLs |
+
+Only a target that is itself `http://` gets its credentials over http, since that is the only way to test it
+signed in. Graph tools run inside `http_retry.cleartext_target(<target>)` (`tool_authz.invoke_tool`); a
+client created outside a scan defaults to https-only. `tests/test_cleartext_credentials.py` asserts that no
+http request carries `Authorization` or `Cookie` for an https target.
+
 ## Scans never download files (`src/scopeguard/contentpolicy.py`)
 
 - **No file links are crawled.** Links to executables, installers, archives, disk images, office/PDF
