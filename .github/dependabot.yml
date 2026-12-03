@@ -1,0 +1,52 @@
+# Dependabot version updates: weekly pull requests for the scanner, the MCP chatbot and both
+# Docker images. Options: https://docs.github.com/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+#
+# Minor and patch updates are grouped into one pull request per project, majors come one by one
+# (they can break: MCP 2.x, a2a-sdk 1.x and LangGraph are new majors). Security updates are
+# separate and not limited by these settings.
+
+version: 2
+updates:
+  # The scanner and agent (pentest-agent on PyPI): pyproject.toml + uv.lock
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    labels: ["dependencies"]
+    groups:
+      scanner-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  # The MCP chatbot: its own uv project (MCP 1.x client, separate from the scanner)
+  - package-ecosystem: "uv"
+    directory: "/chatbots/mcp_chatbot"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps(chatbot)"
+    labels: ["dependencies"]
+    groups:
+      chatbot-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  # Docker images: the scanner (Dockerfile) and the chatbot (chatbots/Dockerfile).
+  # The project supports Python 3.12 only, so only 3.12.x patch images are proposed.
+  - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/chatbots"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "deps(docker)"
+    labels: ["dependencies"]
+    ignore:
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
