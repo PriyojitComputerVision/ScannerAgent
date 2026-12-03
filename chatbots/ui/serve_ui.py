@@ -302,7 +302,7 @@ def make_handler(state: State):
             for k, v in {"Content-Type": ctype, "Content-Length": str(length), "Content-Security-Policy": CSP,
                          "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
                          "X-Frame-Options": "DENY", "Cache-Control": "no-store", **(extra or {})}.items():
-                self.send_header(k, v)
+                self.send_header(k, str(v).replace("\r", "").replace("\n", ""))  # no header splitting
             self.end_headers()
 
         def _json(self, code: int, body: dict) -> None:

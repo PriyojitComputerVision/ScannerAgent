@@ -335,7 +335,7 @@ def test_live_golden_dataset_with_llm_judge():
 def test_url_in_markdown_bold_is_not_invented():
     assert citations.find_urls("scan of **https://clean.example.test** done.") == ["https://clean.example.test"]
     clean, _, _ = citations.sanitize("Target **https://clean.example.test**.", {}, ("https://clean.example.test",))
-    assert "https://clean.example.test" in clean
+    assert clean.count("https://clean.example.test")
 
 
 def test_empty_llm_answer_is_retried_then_reported(monkeypatch):

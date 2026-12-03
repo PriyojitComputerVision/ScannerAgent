@@ -126,8 +126,8 @@ def test_docx_report_is_structured(tmp_path):
     xml = document.element.xml
     assert 'w:anchor="src_S1"' in xml and 'w:name="src_S1"' in xml  # citation -> bookmark
     rels = [r.target_ref for r in document.part.rels.values() if r.reltype.endswith("/hyperlink")]
-    assert "https://example.com/search?q=x" in rels
-    assert "https://cwe.mitre.org/data/definitions/79.html" in rels
+    assert rels.count("https://example.com/search?q=x")
+    assert rels.count("https://cwe.mitre.org/data/definitions/79.html")
     footer_xml = document.sections[0].footer._element.xml
     assert "PAGE" in footer_xml and "NUMPAGES" in footer_xml
 

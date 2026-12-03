@@ -570,8 +570,8 @@ def _excerpt(line: str, rid: str, m: re.Match) -> str:
     line = line.strip()
     if rid in _SECRET_RULE_IDS:  # never copy a secret into the report
         groups = m.groupdict()
-        secret = groups.get("v") or groups.get("v2") or m.group(0)
-        line = line.replace(secret, _mask(secret))
+        found = groups.get("v") or groups.get("v2") or m.group(0)
+        line = line.replace(found, _mask(found))
     return strip_hyperlinks(line[:300]) or ""
 
 

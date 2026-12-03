@@ -53,6 +53,7 @@ def test_pem_blocks_are_read_and_bad_files_skipped(tmp_path):
 def test_the_sandboxed_engine_trusts_the_extra_ca(tmp_path):
     ca = _ca_and_server(tmp_path)
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(tmp_path / "leaf.pem", tmp_path / "leaf-key.pem")
     srv = socket.create_server(("127.0.0.1", 0))
     port = srv.getsockname()[1]

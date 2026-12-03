@@ -77,6 +77,7 @@ def _use_system_trust_store() -> bool:
             if purpose != ssl.Purpose.SERVER_AUTH:
                 return base(purpose, cafile=cafile, capath=capath, cadata=cadata)
             ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             if cafile or capath or cadata:
                 ctx.load_verify_locations(cafile, capath, cadata)
             return ctx

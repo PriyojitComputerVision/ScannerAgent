@@ -49,7 +49,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         for k, v in (extra or {}).items():
-            self.send_header(k, v)
+            # The open redirect stays (a planted issue), but no value may add or split headers.
+            self.send_header(k, str(v).replace("\r", "").replace("\n", ""))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(data)

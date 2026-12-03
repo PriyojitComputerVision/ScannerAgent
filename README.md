@@ -453,6 +453,10 @@ user's report answers 404 like a missing one. `admin` (`reports:any`) sees every
 no known owner (e.g. CLI scans) are admin-only. A new scan cannot reuse another user's `session_id`.
 Reports are rendered with every target-controlled value HTML-escaped and served with a strict
 `Content-Security-Policy` (no scripts), so a hostile page cannot inject markup into the viewer.
+A report is looked up in the reports folder's own listing (names `A-Z a-z 0-9 . _ -`, symlinked folders refused)
+and only the four `report.*` files are served; the path is never built from the URL. `/reports/<name>` (no
+trailing slash) redirects only to a report you may read, anything else is 404. The console fetches only local
+paths and builds report links itself from the folder name, never from a URL in a server message.
 
 ## API authentication (JWT) and roles (RBAC)
 
@@ -640,6 +644,8 @@ uv run pentest-auth tls untrust    # remove the CA from this user's trusted root
 
   The launcher then prints the URL by the certificate's host name (it must resolve to this machine: DNS or the
   hosts file), and the MCP endpoint accepts that host name too.
+- Every TLS connection this project makes or accepts in its own code (local clients, the protocol probe, the
+  OS trust-store contexts, `TRUSTED_CA_FILES`, the sandboxed engine) requires TLS 1.2 or newer.
 - On a loopback-only setup plain http never leaves the machine; when you bind to a network interface, use a
   certificate (the launcher warns when auto chooses http on a non-loopback address).
 

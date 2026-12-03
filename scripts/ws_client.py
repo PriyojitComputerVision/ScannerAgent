@@ -115,9 +115,9 @@ def make_style(no_color: bool) -> Style:
 
 def mask_secrets(value, *, frame_type: str | None = None):
     """Copy of ``value`` with secret values replaced by '***' (length kept as a hint)."""
-    secret = SECRET_KEYS | (_SECRET_IN_AUTH_RESPONSE if frame_type == "auth_response" else frozenset())
+    masked_keys = SECRET_KEYS | (_SECRET_IN_AUTH_RESPONSE if frame_type == "auth_response" else frozenset())
     if isinstance(value, dict):
-        return {k: (f"*** ({len(str(v))} chars)" if k in secret and v not in (None, "")
+        return {k: (f"*** ({len(str(v))} chars)" if k in masked_keys and v not in (None, "")
                     else mask_secrets(v, frame_type=frame_type)) for k, v in value.items()}
     if isinstance(value, list):
         return [mask_secrets(v, frame_type=frame_type) for v in value]

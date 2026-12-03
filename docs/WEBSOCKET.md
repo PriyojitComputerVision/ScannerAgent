@@ -321,6 +321,12 @@ The recon, auth, DAST and probe steps report `<step>_code_only` and pass straigh
 | `1011` | – | Server error / the run crashed | Reconnect with the same `session_id` and send `{"resume": true}`. |
 | `1006` / drop | – | Network drop | The run is checkpointed: resume. |
 
+Error texts are written for clients: a refusal (`4401`, `4403`, `input_invalid`, upload errors) says why in our
+own words, and internal failures never echo an exception. A crash says `Run crashed (internal error, see the
+server log)`, a failed engine start `The scan engine could not start (see the server log)`, and a bad first
+message `Invalid initial message: not valid JSON` / `expected a JSON object` / `could not be read`. The details
+are in the server log (`LOG_FILE`) and the scan's audit record.
+
 ## 8. Resume, cache, queue, token renewal
 
 - **Resume**: every graph step is checkpointed under `session_id`. After a drop, reconnect with the same

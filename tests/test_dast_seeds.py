@@ -54,7 +54,7 @@ def test_seeds_from_recon_are_crawled_in_scope_only_and_once(site):
                                                     f"{site}/setup.exe"]
     out = engine.run_scan(f"{site}/", [host], profile="quick", delay=0, seed_urls=seeds)
     assert _pages(out) == [f"{site}/"] + [f"{site}/page{i}" for i in range(5)]   # no #faq copy, no file
-    assert "https://elsewhere.test/x" in out["external_links_blocked"]               # recorded, never fetched
+    assert out["external_links_blocked"].count("https://elsewhere.test/x")               # recorded, never fetched
 
 
 def test_the_page_cap_still_holds(site):

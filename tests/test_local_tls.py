@@ -61,6 +61,7 @@ def test_own_certificate_is_used_as_is(tmp_path, monkeypatch):
 def _handshake(cert, key, client_ctx) -> str:
     """One TLS handshake against a throwaway loopback server using the generated certificate."""
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert, key)
     srv = socket.create_server(("127.0.0.1", 0))
 
@@ -88,8 +89,10 @@ def test_a_client_trusting_the_local_ca_completes_a_handshake(tls_dir):
     assert _handshake(cert, key, local_tls.client_context()) in ("TLSv1.2", "TLSv1.3")
     # a client that verifies but does not know the local CA refuses the certificate
     # (not the system store: once the CA is trusted for this user, Windows would accept it)
+    stranger = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    stranger.minimum_version = ssl.TLSVersion.TLSv1_2
     with pytest.raises(ssl.SSLCertVerificationError):
-        _handshake(cert, key, ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
+        _handshake(cert, key, stranger)
 
 
 def test_base_url_and_schemes_follow_tls_enabled(monkeypatch):
@@ -164,6 +167,7 @@ def test_the_managed_check_is_read_only(monkeypatch):
 def test_clients_detect_whether_the_server_speaks_tls(tls_dir):
     cert, key, _ = local_tls.ensure()
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert, key)
     tls_srv, plain_srv = socket.create_server(("127.0.0.1", 0)), socket.create_server(("127.0.0.1", 0))
 

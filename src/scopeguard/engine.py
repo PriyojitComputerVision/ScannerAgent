@@ -313,6 +313,7 @@ class ScopedClient:
     def trust_extra_cas(self, pem: str) -> None:
         """Verify HTTPS against the default trust store plus these CA certificates (PEM text)."""
         ctx = ssl.create_default_context()
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_verify_locations(cadata=pem)
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect,
                                                    urllib.request.HTTPSHandler(context=ctx))

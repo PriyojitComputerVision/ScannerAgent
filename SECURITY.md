@@ -25,3 +25,11 @@ dependencies (report them upstream; tell us if ScopeGuard is affected).
 ## Using ScopeGuard safely
 
 Scan only systems you own or are authorized to test; see [LEGAL.md](LEGAL.md).
+
+## Code scanning
+
+The repository runs GitHub code scanning (CodeQL) and secret scanning. Findings are fixed in the code, not
+dismissed: client-facing errors carry only text written for the client (never an exception's own text),
+report files are resolved from the reports folder's listing (never from a path in the request), every TLS
+context requires TLS 1.2 or newer, header values cannot carry line breaks, and test fixtures that look like
+real keys are built at runtime.

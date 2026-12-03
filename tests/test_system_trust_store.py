@@ -44,6 +44,7 @@ def test_server_side_tls_is_left_alone(restore_ssl, tmp_path, monkeypatch):
     monkeypatch.setattr(local_tls, "DEFAULT_KEY", str(tmp_path / "localhost-key.pem"))
     cert, key, _ = local_tls.ensure()
     server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)  # as uvicorn does
+    server_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     server_ctx.load_cert_chain(cert, key)
     srv = socket.create_server(("127.0.0.1", 0))
 
@@ -55,6 +56,7 @@ def test_server_side_tls_is_left_alone(restore_ssl, tmp_path, monkeypatch):
     t = threading.Thread(target=serve, daemon=True)
     t.start()
     client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client.minimum_version = ssl.TLSVersion.TLSv1_2
     client.load_verify_locations(cafile=str(local_tls.ca_path()))
     with socket.create_connection(srv.getsockname()[:2]) as raw, \
             client.wrap_socket(raw, server_hostname="127.0.0.1") as s:
