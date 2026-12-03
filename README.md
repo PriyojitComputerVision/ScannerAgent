@@ -1499,6 +1499,21 @@ callers), `mcp_server/` and `a2a_server/` (each with a `CLAUDE.md` usage guide),
 `scripts/render_docs.py` (docs diagrams from `docs/src/`), `Dockerfile`, `.mcp.json`.
 `prompts/` holds the LLM prompt texts; see [LLM prompts](#llm-prompts-prompts).
 
+## Contributing: no direct pushes to main
+
+`main` changes only through a pull request that the owner approved. Work on a branch and open a pull
+request:
+
+```bash
+git config core.hooksPath .githooks          # once per clone: enables .githooks/pre-push
+git switch -c fix/something
+git push -u origin fix/something             # then open the pull request on GitHub
+```
+
+The `pre-push` hook refuses `git push origin main`. A push the owner has approved (for example a release)
+is allowed once with `ALLOW_MAIN_PUSH=1 git push origin main`. On GitHub, a branch ruleset on `main`
+enforces the same rule for everyone: pull request required, no force pushes, no deletion.
+
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
