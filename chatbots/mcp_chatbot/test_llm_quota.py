@@ -17,7 +17,7 @@ def test_caps_per_provider(tmp_path):
 
 
 def test_settings_from_env(tmp_path):
-    assert llm_quota.limit_from({}, "groq") == 200 and llm_quota.limit_from({}, "openrouter") == 50
+    assert llm_quota.limit_from({}, "groq") == 100 and llm_quota.limit_from({}, "openrouter") == 50
     assert llm_quota.limit_from({"GROQ_DAILY_MAX_CALLS": "7"}, "groq") == 7
     assert llm_quota.path_from({"LLM_CALLS_DB": "x/y.sqlite"}, tmp_path) == (tmp_path / "x" / "y.sqlite").resolve()
 

@@ -3,7 +3,7 @@ imports pentest_agent, so the same rules live here, on the same SQLite file and 
 
 LLM_CALLS_DB (the repo's main .env, default ./data/llm/llm_calls.sqlite from the repo root) holds
 one row per (UTC day, provider); every write deletes earlier days. The caps are
-GROQ_DAILY_MAX_CALLS (default 200) and OPENROUTER_DAILY_MAX_CALLS (default 50); 0 = no cap. The
+GROQ_DAILY_MAX_CALLS (default 100) and OPENROUTER_DAILY_MAX_CALLS (default 50); 0 = no cap. The
 chat model's httpx clients count every request in a request hook, SDK retries included, before it
 is sent; past the cap the hook raises QuotaExhausted and nothing is sent.
 """
@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
-DEFAULT_LIMITS = {"groq": 200, "openrouter": 50}
+DEFAULT_LIMITS = {"groq": 100, "openrouter": 50}
 SETTING = {"groq": "GROQ_DAILY_MAX_CALLS", "openrouter": "OPENROUTER_DAILY_MAX_CALLS"}
 LABELS = {"groq": "Groq", "openrouter": "OpenRouter"}
 DEFAULT_DB = "./data/llm/llm_calls.sqlite"

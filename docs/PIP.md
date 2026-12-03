@@ -94,7 +94,7 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `LLM_PROVIDER` | `groq` | `groq` or `openrouter`: which provider every LLM call uses (the console and chatbot page can switch it until restart). |
 | `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Empty = deterministic offline mode. |
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
-| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `200` / `50` | Hard daily caps per provider, retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
+| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider, retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
 | `LLM_CALLS_DB` | `./data/llm/llm_calls.sqlite` | Today's call counts, shared by every process in this working folder. |
 | `GOLDEN_JUDGE_PROVIDER` | empty | Provider of the golden check's judge (`groq` keeps its calls off OpenRouter's daily cap). |
 | `MCP_ALLOWED_TARGETS` | empty | Hosts MCP callers may scan (empty = the demo target only). |

@@ -321,7 +321,7 @@ would not fit waits for the reset instead of getting a 429, a 429 waits exactly 
 reserve only the output they need. Two summary calls (chunk summaries, the run summary, the executive summary)
 are at least `LLM_SUMMARY_DELAY_SECONDS` (default 60) apart, so they spread over Groq's per-minute budget (OpenRouter: `OPENROUTER_SUMMARY_DELAY_SECONDS`, default 3, since its free models limit requests, not tokens); a
 large context therefore takes minutes longer (0 = no gap). Every provider has a hard daily cap:
-`GROQ_DAILY_MAX_CALLS` (default 200) and `OPENROUTER_DAILY_MAX_CALLS` (default 50, the free models' daily
+`GROQ_DAILY_MAX_CALLS` (default 100) and `OPENROUTER_DAILY_MAX_CALLS` (default 50, the free models' daily
 request limit without credits); 0 = no cap. Every request counts, retries included (`OPENROUTER_MAX_RETRIES`,
 default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day and provider in one small SQLite file
 (`LLM_CALLS_DB`, only today's rows are kept) shared by the server, stdio MCP, the golden check and the chatbot;
