@@ -276,8 +276,24 @@ python3.12 -m venv /tmp/sg && /tmp/sg/bin/pip install dist/*.whl
 cd "$(mktemp -d)" && /tmp/sg/bin/scopeguard --simulate && /tmp/sg/bin/scopeguard-files list
 ```
 
-Publish to TestPyPI first, then PyPI. Each upload needs a new `version` in `pyproject.toml`;
-PyPI never accepts the same version twice.
+Releases are published by GitHub Actions (`.github/workflows/publish.yml`), not from a laptop. Each
+release needs a new `version` in `pyproject.toml`; PyPI never accepts the same version twice.
+
+1. On a branch, set the new `version` (and `__version__`), update the version lists (LEGAL, NOTICE,
+   README) and `THIRD_PARTY_NOTICES.md`, run the tests, open a pull request and merge it into `main`.
+2. On GitHub: **Releases → Draft a new release**, tag `v<version>` on `main` (e.g. `v0.3.3`), write the
+   notes, **Publish release**.
+3. The workflow checks that the tag matches `pyproject.toml`, builds the wheel and sdist, refuses files
+   that must not ship (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel), installs the
+   wheel in a clean environment and runs `scopeguard --simulate`, then uploads to PyPI.
+
+The upload uses **PyPI Trusted Publishing** (OIDC): no API token is stored in GitHub or on a machine.
+One-time setup: on pypi.org, project `pentest-agent` → **Publishing** → **Add a trusted publisher**
+(GitHub): owner `PriyojitComputerVision`, repository `ScannerAgent`, workflow `publish.yml`,
+environment `pypi`. On GitHub, **Settings → Environments → New environment** `pypi`; add yourself as a
+**required reviewer** so every upload waits for your approval.
+
+Manual upload (only if the workflow cannot be used), TestPyPI first:
 
 ```bash
 uv publish --publish-url https://test.pypi.org/legacy/ --token <testpypi-token>
