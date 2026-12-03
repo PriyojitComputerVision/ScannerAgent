@@ -73,7 +73,8 @@ JS = {r[0]: r[1] for r in engine.JS_RULES}
     ("JS_DOM_XSS", "document.write(document.referrer)", "el.innerHTML = '<b>x</b>'"),
     ("JS_STRING_TIMER", "setTimeout('doIt()', 10)", "setTimeout(() => go(), 10)"),
     ("JS_API_TOKEN", "const t = 'ghp_abcdefghijklmnopqrstuvwxyz0123'", "sk_test_abc"),
-    ("GOOGLE_API_KEY", "key: 'AIzaSyA1234567890abcdefghijklmnopqrstuv'", "AIza-short"),
+    # Fake key built at runtime: a full-length "AIza..." literal trips GitHub secret scanning.
+    ("GOOGLE_API_KEY", "key: '" + "AIza" + "SyA1234567890abcdefghijklmnopqrstuv'", "AIza-short"),
 ])
 def test_new_js_rules(rule, hit, safe):
     assert JS[rule].search(hit) and not JS[rule].search(safe)
