@@ -38,6 +38,7 @@ from scopeguard_common import (
     load_settings,
     log,
     mcp_json,
+    quiet_connection_resets,
     run_api,
     scan_result_markdown,
     scanner_llm,
@@ -203,6 +204,7 @@ async def make_engine(base: str, roles: list[str], disabled: set[str] | None = N
 
 
 def main(argv: list[str] | None = None) -> int:
+    quiet_connection_resets()  # a peer dropping its connection is not an error (Windows asyncio)
     for stream in (sys.stdout, sys.stderr):
         if isinstance(stream, io.TextIOWrapper):
             with contextlib.suppress(ValueError):

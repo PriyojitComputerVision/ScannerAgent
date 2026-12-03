@@ -6,6 +6,7 @@ fake data: nothing reads real files, runs a database, or executes input.
 from __future__ import annotations
 
 import html
+import sys
 import threading
 import urllib.parse as up
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -136,11 +137,21 @@ class Handler(BaseHTTPRequestHandler):
             self.do_GET()  # wrong credentials: the login form comes back
 
 
+class QuietThreadingHTTPServer(ThreadingHTTPServer):
+    """ThreadingHTTPServer without a traceback when the client drops its connection mid-request
+    (a browser or scanner closing early is not an error)."""
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
+
+
 class SimulatedTarget:
     """Context manager: starts the vulnerable app on a free loopback port."""
 
     def __init__(self):
-        self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.httpd = QuietThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self.httpd.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
         self.netloc = f"127.0.0.1:{self.port}"
