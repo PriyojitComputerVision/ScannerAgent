@@ -244,6 +244,8 @@ def _main(argv, ctx: dict) -> int:
         p = up.urlparse(a.url)
         if p.scheme not in ("http", "https") or not p.hostname:
             ap.error("--url must be http(s)://host[:port]")
+        if git_reason := netpolicy.git_link_reason(a.url):
+            ap.error(f"--url: {git_reason.split(': ', 1)[0]}; scan the site's own address instead")
         port = p.port or (443 if p.scheme == "https" else 80)
         block_private = os.environ.get("BLOCK_PRIVATE_TARGETS", "").strip().lower() in ("1", "true", "yes")
         ctx["block_private"] = block_private

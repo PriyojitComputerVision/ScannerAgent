@@ -197,7 +197,8 @@ the admin role (`scan:source`) and covers **Python projects only for now** (tell
    - a **git repository**: its `.git` clone link on `scan_policy.code_uploads.git.hosts` (default GitHub,
      GitLab, Bitbucket): `start_scan(..., git_url="https://github.com/owner/repo.git")`, plus
      `git_ref="<branch or tag>"` only if the user names one (default branch otherwise). A link without
-     `.git` is refused: ask the user for the clone link. Private repositories are not supported, and the
+     `.git` is refused: ask the user for the clone link. Never pass the `.git` link as `target_url`:
+     a website scan refuses it (it is code); `target_url` is the site's own address, or left out for `code`. Private repositories are not supported, and the
      scan refuses links that are not reachable or a branch/tag that does not exist (the red flag names
      the failed pre-guardrail, e.g. `git_reachable`); or
    - an upload: `upload_code(filename="src.zip", content_base64=...)` for a `.zip` (build it from the repo

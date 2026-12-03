@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import urllib.parse
 
 _net = ipaddress.ip_network
 
@@ -70,6 +71,25 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> ipaddress.IPv4Address | None:
         return ip.sixtofour
     if ip.teredo:
         return ip.teredo[1]
+    return None
+
+
+GIT_LINK_MESSAGE = ("this is a git repository link (.git), not a website: a website scan needs the site's "
+                    "own address. To analyse the code, pass the link as the source code (git_url), with "
+                    "scan_scope 'code' or 'website_and_code'")
+
+
+def git_link_reason(url: str) -> str | None:
+    """Why ``url`` cannot be a website scan target: a git clone link (path ending in ``.git``, e.g.
+    https://github.com/owner/repo.git) or a path into a ``.git/`` folder. None for a normal URL.
+    (Checking a site for an exposed /.git/ folder is a DAST check of its own, not a target.)"""
+    try:
+        path = urllib.parse.urlsplit(str(url or "").strip()).path
+    except ValueError:
+        return None
+    segments = [s for s in urllib.parse.unquote(path).lower().split("/") if s]
+    if segments and (segments[-1].endswith(".git") or ".git" in segments):
+        return GIT_LINK_MESSAGE
     return None
 
 
