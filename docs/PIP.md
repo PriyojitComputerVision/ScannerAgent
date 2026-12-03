@@ -23,16 +23,16 @@ without that confirmation (`--i-have-authorization`, `authorization_confirmed: t
 
 ## Install
 
-The package needs **Python 3.12** (not 3.11, not 3.13) and **pip**. uv is not needed: the
+The package needs **Python 3.12, 3.13 or 3.14** (not 3.11; 3.15 once its dependencies ship wheels) and **pip**. uv is not needed: the
 commands are normal executables that pip creates, every child process the agent starts uses the
 same Python, and the code tools (ruff, mypy, bandit, radon, pip-audit) come as dependencies. Use a
 virtual environment:
 
 ```bash
-python3.12 -m venv .venv
+python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
-pip install dist/pentest_agent-0.3.3-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.4-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -283,9 +283,12 @@ release needs a new `version` in `pyproject.toml`; PyPI never accepts the same v
    README) and `THIRD_PARTY_NOTICES.md`, run the tests, open a pull request and merge it into `main`.
 2. On GitHub: **Releases → Draft a new release**, tag `v<version>` on `main` (e.g. `v0.3.3`), write the
    notes, **Publish release**.
-3. The workflow checks that the tag matches `pyproject.toml`, builds the wheel and sdist, refuses files
+3. The workflow first runs the **Tests** workflow (`.github/workflows/tests.yml`: ruff, the full pytest
+   suite and the self-test on Python 3.12, 3.13 and 3.14, and the MCP chatbot's tests); nothing is
+   built or uploaded unless they pass. It then checks that the tag matches `pyproject.toml`, builds the wheel and sdist, refuses files
    that must not ship (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel), installs the
-   wheel in a clean environment and runs `scopeguard --simulate`, then uploads to PyPI.
+   wheel in a clean environment on **each supported Python (3.12, 3.13, 3.14)** and runs
+   `scopeguard --simulate`, then uploads to PyPI.
 
 The upload uses **PyPI Trusted Publishing** (OIDC): no API token is stored in GitHub or on a machine.
 One-time setup: on pypi.org, project `pentest-agent` → **Publishing** → **Add a trusted publisher**

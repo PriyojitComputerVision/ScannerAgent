@@ -2,7 +2,7 @@
 name = "scopeguard-mcp-chatbot"
 version = "0.1.0"
 description = "LangChain create_agent chatbot that uses the ScopeGuard MCP server (Streamable HTTP) as its tools"
-requires-python = ">=3.11,<3.14"
+requires-python = ">=3.12,<3.15"
 dependencies = [
     "langchain>=1.5",
     "langchain-groq>=1.2",

@@ -1,6 +1,6 @@
 [project]
 name = "pentest-agent"
-version = "0.3.3"
+version = "0.3.4"
 description = "Autonomous, guard-railed web security scanner agent (pure-Python DAST/SAST, Docker-free sandbox) orchestrated with LangGraph + Groq or OpenRouter. For use ONLY against targets you own or are explicitly authorized to test."
 # The PyPI page is README.md with its repo-relative links pointed at GitHub
 # ([tool.hatch.metadata.hooks.fancy-pypi-readme] below); the README in the repo keeps relative links.
@@ -8,7 +8,22 @@ dynamic = ["readme"]
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "LEGAL.md", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "Priyojit Chakraborty" }]
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.12,<3.15"
+# 3.15: added once its dependencies publish wheels (zstandard, via langsmith, has none for 3.15 yet).
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Operating System :: OS Independent",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Information Technology",
+    "Topic :: Security",
+    "Topic :: Software Development :: Quality Assurance",
+    "Topic :: Software Development :: Testing",
+]
 dependencies = [
     "langchain>=0.3.7",
     "langchain-groq>=0.2.1",

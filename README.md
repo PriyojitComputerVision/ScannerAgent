@@ -86,7 +86,7 @@ after changing the graph with `uv run python scripts/draw_graph.py` (writes
 [docs/agent-graph.mmd](docs/agent-graph.mmd) and the PNG; rendered locally, nothing is sent to a
 diagram service).
 
-## Quick start (no setup beyond Python 3.12)
+## Quick start (no setup beyond Python 3.12, 3.13 or 3.14)
 
 Check this machine first: `uv run python scripts/system_check.py` (Python, dependencies, settings, keys,
 audit trails, the Python sandbox's memory cap and analyzer, Docker/kubectl and where code scans will run;
@@ -1395,7 +1395,7 @@ Full guide: **[docs/PIP.md](docs/PIP.md)** (working folder, every command, MCP a
 files, the Kubernetes and Python sandboxes, building and publishing).
 
 ```bash
-pip install pentest-agent                  # or: pip install dist/pentest_agent-*.whl  (Python 3.12)
+pip install pentest-agent                  # or: pip install dist/pentest_agent-*.whl  (Python 3.12-3.14)
 mkdir ~/scopeguard && cd ~/scopeguard      # .env, keys/ and data/ live here (or set SCOPEGUARD_HOME)
 scopeguard --simulate                      # self-test (exit 0 = all 14 planted issues found)
 pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
@@ -1521,6 +1521,9 @@ git switch -c fix/something
 git push -u origin fix/something             # then open the pull request on GitHub
 ```
 
+Every pull request and push to `main` runs the **Tests** workflow (ruff, pytest and the self-test on
+Python 3.12, 3.13 and 3.14, plus the MCP chatbot's tests); a release uploads to PyPI only after it passes.
+
 The `pre-push` hook refuses `git push origin main`. A push the owner has approved (for example a release)
 is allowed once with `ALLOW_MAIN_PUSH=1 git push origin main`. On GitHub, a branch ruleset on `main`
 enforces the same rule for everyone: pull request required, no force pushes, no deletion.
@@ -1528,7 +1531,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

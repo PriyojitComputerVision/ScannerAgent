@@ -36,7 +36,7 @@ updates:
         update-types: ["minor", "patch"]
 
   # Docker images: the scanner (Dockerfile) and the chatbot (chatbots/Dockerfile).
-  # The project supports Python 3.12 only, so only 3.12.x patch images are proposed.
+  # The images stay on python:3.12 (the oldest supported version, tested in CI): only 3.12.x patches.
   - package-ecosystem: "docker"
     directories:
       - "/"
