@@ -802,6 +802,11 @@ Store code first with `POST /api/uploads?filename=src.zip` (raw `.zip`) or `POST
 with `{"files": [{"name": "app/main.py", "content": "..."}]}` (relative paths of source/text files the
 analyzer reads, plus `.bat`/`.cmd`, at most `CODE_FILES_MAX_COUNT`, 1 MB each).
 
+A git link is code, never a website: a `.git` clone link (or a path into a `.git/` folder) given as the
+**website** URL is refused by every entry point (console, WebSocket, MCP, A2A, `scopeguard --url`) with a
+pointer to the code field (`scopeguard.netpolicy.git_link_reason`); only a code-only scan may use it as the
+report label. Checking a site for an exposed `/.git/` folder stays a DAST check.
+
 Git links are checked step by step, each a **pre-guardrail** verdict in the report: only the
 repository's **`.git` clone link** is accepted (`https://github.com/owner/repo.git`, validated by the
 Pydantic `GitLink` model: https, no credentials, port, query or fragment), the host must be on

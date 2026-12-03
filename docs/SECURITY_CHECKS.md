@@ -293,6 +293,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dedupe.py` | Findings from recon, DAST and probes that describe the same issue are merged. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
 | `tests/test_flag_levels.py` | Red-flag levels (scopeguard/flag_levels.py): errors, warnings and scope notes, the same in the reports, get_scan and the browser console (its FLAG_RULES mirror). |
+| `tests/test_git_link_target.py` | A git clone link is source code, not a website: it is refused as a website scan target everywhere. |
 | `tests/test_gitignore.py` | The project's .gitignore decides what the code SAST leaves out (scopeguard/gitignore.py). |
 | `tests/test_golden_dataset.py` | Golden dataset: schema, deterministic data checks, model checks, judge gate, drift verdict. |
 | `tests/test_graph_structure.py` | Graph wiring: the SAST sub-agent as a subgraph node, edges declared for drawing, and message compaction with LangChain's SummarizationMiddleware. |
