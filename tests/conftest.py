@@ -143,6 +143,9 @@ def _clear_ttl_caches():
     ttl_cache.clear_all()
     report_access.clear_cache()
     abac.clear_cache()
+    from pentest_agent import http_retry
+
+    http_retry.clear_scan_pins()  # no scan's pinned DNS answers leak into another test
     yield
     ttl_cache.clear_all()
     report_access.clear_cache()

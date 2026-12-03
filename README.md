@@ -1448,8 +1448,8 @@ target can be scanned. The policy is enforced in four places:
 | --- | --- |
 | Browser console | An obviously blocked URL (e.g. `http://169.254.169.254/`, `http://0xA9FEA9FE/`) disables Launch with the reason. |
 | Pre-scan guardrail | The target and every extra allowed host are resolved. If any address is blocked, the scan is refused (`validate → blocked`, shown as REFUSED); an unresolvable target is refused too. |
-| Every agent-side connection (`http_retry.PinnedNetworkBackend`) | The host is resolved and every address checked, then the socket opens to exactly the checked IP (TLS still verifies the real host name). A DNS answer that changes mid-scan (DNS rebinding) is refused before any socket is opened. Environment proxies are ignored. |
-| Sandbox worker | Blocked addresses never enter the egress allowlist and are never probed; a blocked target ends the scan with an error. |
+| Every agent-side connection (`http_retry.PinnedNetworkBackend`) | The host is resolved and every address checked, then the socket opens to exactly the checked IP (TLS still verifies the real host name). **One endpoint per host for the whole scan**: the first connection to a host resolves and checks it, and the address that answered becomes that host's endpoint; every later connection of that scan (recon, sign-in, probes, the sandbox check's fetches) goes only there, with no new lookup and no other address. An in-scope name rebound mid-scan to `127.0.0.1`, `10.x` or a metadata address is never reached, whatever `BLOCK_PRIVATE_TARGETS` says; if the endpoint goes down, requests fail instead of moving elsewhere. Pins end with the run (a new scan or resume resolves again). Environment proxies are ignored. |
+| Sandbox worker | Every in-scope host is resolved once, before the worker locks itself down; one blocked address refuses the whole name, and afterwards connections go only to those addresses for the whole run (a later DNS answer cannot add one). A blocked target ends the scan with an error. |
 
 `scopeguard.cli --url` applies the same check (exit code `5`) and reads `BLOCK_PRIVATE_TARGETS` from the
 environment.
