@@ -433,7 +433,7 @@ def zip_code(path: Path) -> tuple[bytes, str]:
     from scopeguard.gitignore import GitIgnore
 
     if path.is_file():
-        return path.read_bytes(), path.name
+        return path.read_bytes(), zip_name(path)
     ignore = GitIgnore()
     for gi in sorted(path.rglob(".gitignore")):
         if gi.is_file() and not gi.is_symlink():
@@ -449,14 +449,22 @@ def zip_code(path: Path) -> tuple[bytes, str]:
             if ignore.ignored(rel.as_posix()) or item.name.lower().endswith(not_sent) or is_model_weight(item.name):
                 continue
             zf.write(item, rel.as_posix())
-    name = re.sub(r"[^A-Za-z0-9._-]", "_", path.resolve().name) or "code"
-    return buf.getvalue(), f"{name}.zip"
+    return buf.getvalue(), zip_name(path)
+
+
+def zip_name(path: Path) -> str:
+    """The upload's file name: the .zip's own name, or <folder>.zip (safe characters only)."""
+    if path.is_file():
+        return path.name
+    return f"{re.sub(r'[^A-Za-z0-9._-]', '_', path.resolve().name) or 'code'}.zip"
 
 
 def upload_code(base: str, token: str | None, path: Path) -> str:
     """POST /api/uploads with the raw zip body (not base64); returns the upload_id."""
-    data, name = zip_code(path)
-    print(f"[upload] {path} -> POST {base}/api/uploads?filename={name} ({len(data):,} bytes, application/zip)")
+    # Printed from the path only, never from the zip (it holds the project's file contents).
+    name = zip_name(path)
+    print(f"[upload] {path} -> POST {base}/api/uploads?filename={name} (application/zip)")
+    data, _ = zip_code(path)
     headers = {"Content-Type": "application/zip", **({"Authorization": f"Bearer {token}"} if token else {})}
     req = urllib.request.Request(f"{base}/api/uploads?{urlencode({'filename': name})}", data=data,
                                  headers=headers, method="POST")
@@ -473,7 +481,8 @@ def upload_code(base: str, token: str | None, path: Path) -> str:
     upload_id = str(body.get("upload_id") or "")
     if not UPLOAD_ID_RE.fullmatch(upload_id):
         raise SystemExit(_fail(1, f"unexpected upload reply: {json.dumps(body)[:300]}"))
-    print(f"[upload] stored as upload_id {upload_id}")
+    size = body.get("size")
+    print(f"[upload] stored as upload_id {upload_id}" + (f" ({size:,} bytes)" if isinstance(size, int) else ""))
     return upload_id
 
 
