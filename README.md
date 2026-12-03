@@ -1484,7 +1484,17 @@ callers), `mcp_server/` and `a2a_server/` (each with a `CLAUDE.md` usage guide),
 `scripts/render_docs.py` (docs diagrams from `docs/src/`), `Dockerfile`, `.mcp.json`.
 `prompts/` holds the LLM prompt texts; see [LLM prompts](#llm-prompts-prompts).
 
-## License
+## License and legal
 
-Licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 Priyojit Chakraborty; see
-[NOTICE](NOTICE). Use ScopeGuard only against systems you own or are explicitly authorized to test.
+Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
+0.3.0) and every later version, on GitHub and on PyPI, is licensed under the
+[Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
+"ScopeGuard" or "pentest-agent".
+
+| Document | What it covers |
+| --- | --- |
+| [LEGAL.md](LEGAL.md) | Terms of use: authorized testing only (with the relevant computer-misuse laws), your responsibility, no warranty, limitation of liability, what data goes to LLM providers, trademarks |
+| [SECURITY.md](SECURITY.md) | Reporting a vulnerability in ScopeGuard privately; supported versions |
+| [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | The licenses of the packages ScopeGuard depends on (no GPL / LGPL / AGPL) |
+
+Use ScopeGuard only against systems you own or are explicitly authorized to test.
