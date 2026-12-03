@@ -61,7 +61,7 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
   budget (`CHATBOT_MAX_TOKENS`) scales the same way, capped at `OPENROUTER_MAX_TOKENS` (65536), and summary
   calls are spaced `OPENROUTER_SUMMARY_DELAY_SECONDS` (3 s) apart instead of `LLM_SUMMARY_DELAY_SECONDS`.
   Every Groq / OpenRouter request (SDK retries too) counts against the scanner's daily caps
-  `GROQ_DAILY_MAX_CALLS` (200) / `OPENROUTER_DAILY_MAX_CALLS` (50) (same SQLite counter,
+  `GROQ_DAILY_MAX_CALLS` (100) / `OPENROUTER_DAILY_MAX_CALLS` (50) (same SQLite counter,
   `mcp_chatbot/llm_quota.py`); past a cap the chat shows "call cap used up" until 00:00 UTC.
 - **Groq | OpenRouter switch:** the page header has the same switch as the console, with the active
   provider's calls left today. One click switches the chat model (rebuilt on the other provider; the
