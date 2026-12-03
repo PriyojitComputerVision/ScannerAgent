@@ -32,7 +32,7 @@ virtual environment:
 python3.12 -m venv .venv
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
-pip install dist/pentest_agent-0.2.0-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.0-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -103,6 +103,9 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `SANDBOX_BACKEND` | `kubernetes` | `process` = always the Python process sandbox. |
 | `PROMPTS_DIR` | `./prompts` | Your own prompts folder; when it does not exist, the bundled prompts are used. |
 | `WS_HOST` / `WS_PORT` | `127.0.0.1` / `8765` | Where `pentest-agent` listens. |
+| `SYSTEM_TRUST_STORE` | `true` | Verify TLS against the operating system's trust store, so a company's SSL-inspection root certificate is trusted (LLM calls work on managed laptops). |
+| `TRUSTED_CA_FILES` | empty | Your own CA certificates (PEM files, comma-separated) trusted in addition: an internal site with a private CA, an inspection root given to you as a file. |
+| `TLS_MODE` | `auto` | `auto`: a read-only check at start: a managed (company) device -> plain http on loopback, nothing installed; otherwise https with a local CA made in `keys/tls/` and trusted for your user (Windows asks once). `on` / `off` force it. Your own certificate (`pentest-auth tls use cert.pem key.pem`, a combined PEM or a `.pfx`) gives https on any machine. |
 
 Every tool call is authorized (RBAC + ABAC, `keys/abac_subjects.json`), not only the start of a scan;
 switching the LLM provider in the console needs the admin role (`llm:configure`).
@@ -193,7 +196,7 @@ The A2A (Agent2Agent) server runs inside `pentest-agent`, next to the console:
 
 | What | Where |
 | --- | --- |
-| Agent card (public) | `http://127.0.0.1:8765/.well-known/agent-card.json` |
+| Agent card (public) | `http://127.0.0.1:8765/.well-known/agent-card.json` (`https://` when the server serves https, `TLS_MODE`) |
 | JSON-RPC endpoint | `http://127.0.0.1:8765/a2a` |
 | Auth | `Authorization: Bearer <JWT>` from `pentest-auth token --sub <name> --roles scanner` |
 | Allowlist | `A2A_ALLOWED_TARGETS` in `.env` (empty = the demo target only) |

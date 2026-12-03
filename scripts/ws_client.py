@@ -65,7 +65,7 @@ from urllib.parse import urlencode, urlsplit
 
 import websockets
 
-from pentest_agent import api_auth, rbac
+from pentest_agent import api_auth, local_tls, rbac
 from pentest_agent.auth_client import AuthenticationFailed, TokenManager
 from pentest_agent.config import settings
 
@@ -218,6 +218,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     conn = p.add_argument_group("connection")
     conn.add_argument("--host", default="127.0.0.1")
     conn.add_argument("--port", type=int, default=settings.ws_port)
+    conn.add_argument("--tls", action=argparse.BooleanOptionalAction, default=None,
+                      help="https/wss with the local CA (default: whatever the running server speaks)")
     conn.add_argument("--origin", help="send this Origin header (browser-like; must be same-origin "
                                        "or on CORS_ALLOWED_ORIGINS, else close 4403)")
     conn.add_argument("--token", help="access token to use as-is (e.g. from scripts/get_token.py)")
@@ -699,7 +701,7 @@ def _connection(args: argparse.Namespace, token: str | None, session_id: str,
         payload = {"access_token": token, **payload}
     if args.origin:
         headers["Origin"] = args.origin
-    return f"ws://{args.host}:{args.port}/ws?{urlencode(query)}", headers, payload
+    return f"{'wss' if args.tls else 'ws'}://{args.host}:{args.port}/ws?{urlencode(query)}", headers, payload
 
 
 async def _converse(ws, send, out, args: argparse.Namespace, tm) -> int | None:
@@ -735,17 +737,20 @@ async def _converse(ws, send, out, args: argparse.Namespace, tm) -> int | None:
 
 
 async def _run(args: argparse.Namespace, target_url: str | None) -> int:
-    base = f"http://{args.host}:{args.port}"
+    if args.tls is None:  # TLS_MODE=auto is decided by the server: ask its port
+        args.tls = local_tls.server_speaks_tls(args.host, args.port)
+    base = f"{'https' if args.tls else 'http'}://{args.host}:{args.port}"
     _check_health(base)
     session_id = args.session_id or f"ws-{int(time.time())}"
     token, tm, payload = _request(args, base, target_url)
     uri, headers, payload = _connection(args, token, session_id, payload)
     out = Printer(args)
-    print(f"[ws]     connect ws://{args.host}:{args.port}/ws?session_id={session_id} (token in {args.token_in}"
+    print(f"[ws]     connect {'wss' if args.tls else 'ws'}://{args.host}:{args.port}/ws?session_id={session_id} (token in {args.token_in}"
           + (f", Origin {args.origin}" if args.origin else "") + ")")
 
     try:
-        ws = await websockets.connect(uri, max_size=None, additional_headers=headers or None)
+        ws = await websockets.connect(uri, max_size=None, additional_headers=headers or None,
+                                      ssl=local_tls.client_context() if args.tls else None)
     except (OSError, websockets.exceptions.InvalidHandshake) as exc:
         return _fail(3, f"WebSocket connect failed: {exc}")
 

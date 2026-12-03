@@ -151,7 +151,8 @@ uv run --project chatbots/mcp_chatbot python chatbots/mcp_chatbot/chatbot.py --a
 
 At the approval prompt, answer `a` (approve), `e` (edit the arguments as JSON) or `r`
 (reject). `/new` starts a new conversation; `/quit` exits. Without `--allow`, it uses the
-pentest-agent at `SCOPEGUARD_URL` (default `http://127.0.0.1:8765`).
+pentest-agent at `SCOPEGUARD_URL` (default `http://127.0.0.1:8765`). The scanner the UI starts itself
+always runs on loopback `http`, whatever `TLS_MODE` the repo's `.env` sets.
 
 ### With a pip-installed scanner
 

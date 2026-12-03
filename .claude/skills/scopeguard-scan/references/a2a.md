@@ -11,6 +11,9 @@ differs.
 | Agent card (public) | `GET http://127.0.0.1:8765/.well-known/agent-card.json` |
 | JSON-RPC (A2A 1.0) | `POST http://127.0.0.1:8765/a2a` |
 
+When the server serves https (`TLS_MODE` auto on an unmanaged machine, or on) both are `https://` (the agent card's interface URL says which); trust the
+operator's local CA (`keys/tls/ca.pem`) in your HTTP client.
+
 Every JSON-RPC call needs two headers:
 
 - `A2A-Version: 1.0`. Without it the server assumes 0.3 and rejects the call.

@@ -18,6 +18,8 @@ from pathlib import Path
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="pentest-agent-test-"))
 
 os.environ.setdefault("GROQ_API_KEY", "test-key-not-a-real-credential")
+os.environ["TLS_MODE"] = "off"  # a local .env with HTTPS on must not change the tests
+os.environ["SYSTEM_TRUST_STORE"] = "false"  # tests never depend on this machine's trust store
 os.environ["LLM_PROVIDER"] = "groq"  # a local .env set to openrouter must not change the tests
 os.environ["OPENROUTER_API_KEY"] = ""
 os.environ["LLM_CALLS_DB"] = str(_TMP_ROOT / "llm" / "llm_calls.sqlite")  # never the real counter

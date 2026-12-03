@@ -354,8 +354,11 @@ def test_session_cookie_reaches_dast_and_probes():
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         netloc = f"127.0.0.1:{httpd.server_address[1]}"
-        engine.ScopedClient([netloc], delay=0, cookie="sid=full").get(f"http://{netloc}/")
-        engine.ScopedClient([netloc], delay=0, cookie="sid=a\r\nX: y").get(f"http://{netloc}/")
+        # a plain-http target (Scanner sets this from the target's scheme; the bare default is https-only)
+        engine.ScopedClient([netloc], delay=0, cookie="sid=full", https_only_credentials=False).get(
+            f"http://{netloc}/")
+        engine.ScopedClient([netloc], delay=0, cookie="sid=a\r\nX: y", https_only_credentials=False).get(
+            f"http://{netloc}/")
     finally:
         httpd.shutdown()
         httpd.server_close()

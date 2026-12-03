@@ -13,17 +13,20 @@ import time
 
 import websockets
 
+from pentest_agent import local_tls
 from pentest_agent.auth_client import TokenManager
 from pentest_agent.config import settings
 
-BASE = f"http://127.0.0.1:{settings.ws_port}"
+BASE = local_tls.local_base_url()  # https when the running server speaks TLS (TLS_MODE=auto decides there)
 
 
 async def main(url: str, profile: str) -> None:
     tm = TokenManager(BASE, settings.auth_client_id, settings.auth_client_secret)
-    uri = f"ws://127.0.0.1:{settings.ws_port}/ws?session_id=scan-{int(time.time())}"
+    wss = BASE.startswith("https://")
+    uri = f"{'wss' if wss else 'ws'}://127.0.0.1:{settings.ws_port}/ws?session_id=scan-{int(time.time())}"
     token = tm.get_token()
-    async with websockets.connect(uri, max_size=None) as ws:
+    async with websockets.connect(uri, max_size=None,
+                                  ssl=local_tls.client_context() if wss else None) as ws:
         print("signed in with roles:", ", ".join(tm.roles))
         await ws.send(json.dumps({
             "access_token": token,            # token travels in the first JSON message

@@ -49,6 +49,49 @@ log = logging.getLogger("scopeguard.chatbot")
 HERE = Path(__file__).resolve().parent
 REPO = Path(os.environ.get("SCOPEGUARD_HOME") or HERE.parents[1]).resolve()
 
+
+def _use_system_trust_store() -> bool:
+    """Verify TLS (the LLM APIs) against the OS trust store, as the scanner does (SYSTEM_TRUST_STORE in the
+    environment or the repo's .env; default on), so a company's SSL-inspection root is trusted."""
+    value = os.environ.get("SYSTEM_TRUST_STORE")
+    if value is None:
+        try:
+            from dotenv import dotenv_values
+
+            value = dotenv_values(REPO / ".env").get("SYSTEM_TRUST_STORE")
+        except Exception:  # noqa: BLE001 - default on
+            value = None
+    if str(value or "true").strip().lower() in ("0", "false", "no", "off"):
+        return False
+    try:
+        import ssl
+
+        import truststore
+
+        base = ssl.create_default_context
+        if getattr(base, "_scopeguard_truststore", False):
+            return True
+
+        # client contexts only (not ssl.SSLContext itself, which server-side TLS would also use)
+        def create_default_context(purpose=ssl.Purpose.SERVER_AUTH, *, cafile=None, capath=None, cadata=None):
+            if purpose != ssl.Purpose.SERVER_AUTH:
+                return base(purpose, cafile=cafile, capath=capath, cadata=cadata)
+            ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            if cafile or capath or cadata:
+                ctx.load_verify_locations(cafile, capath, cadata)
+            return ctx
+
+        create_default_context._scopeguard_truststore = True  # type: ignore[attr-defined]
+        ssl.create_default_context = create_default_context  # type: ignore[assignment]
+        ssl._create_default_https_context = create_default_context
+        return True
+    except Exception as exc:  # noqa: BLE001 - certifi stays in use
+        logging.getLogger("scopeguard.chatbot").warning("System trust store not used (%s).", exc)
+        return False
+
+
+_use_system_trust_store()
+
 # Tools that start or stop real network activity: a human approves every call.
 APPROVAL_TOOLS = ("start_scan", "start_demo_scan", "cancel_scan")
 # Tools that create something on the scanner: every call carries an MCP idempotency_key, so a
@@ -410,6 +453,7 @@ def scanner_server(url: str, allow: list[str], start: bool, scanner_llm: bool = 
     base = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
     env["PYTHONIOENCODING"] = "utf-8"
+    env["TLS_MODE"] = "off"  # the chatbot's private scanner stays on loopback http (env beats .env)
     if not scanner_llm:
         env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scanner runs its deterministic fallbacks
     if allow:

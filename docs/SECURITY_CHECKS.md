@@ -273,6 +273,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
 | `tests/test_citations.py` | Source citations ([Sn]) — grounding of LLM prose and safe link rendering. |
+| `tests/test_cleartext_credentials.py` | CWE-319: with an https target, no request over plain http carries the target's credentials (bearer token, session cookie, login form data). Only a target that is itself http:// gets them over http. |
 | `tests/test_code_exec_scope_guard.py` | Custom probes stay in scope: URL building and host allowlist checks. |
 | `tests/test_code_guardrails.py` | Pre/post guardrails of uploaded-code scans, the separate code audit trail, and the structured remediations (IDOR, XSS, DOM, DoS). |
 | `tests/test_code_locations.py` | Per-rule file + line lists in code recommendations, and project paths without internal folders. |
@@ -301,6 +302,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
+| `tests/test_local_tls.py` | HTTPS for the local server (pentest_agent/local_tls.py): local CA, localhost certificate, clients. |
 | `tests/test_mcp_server.py` | MCP server + shared scan service: guardrails, run lifecycle, untrusted output. |
 | `tests/test_network_policy.py` | Network policy (scopeguard/netpolicy.py): metadata/link-local blocking, DNS rebinding protection at connect time, and enforcement in every layer. |
 | `tests/test_new_checks.py` | The extra SAST and DAST checks: code rules (archives, temp files, assert, ciphers, IVs, password hashing, timing-safe compare, SQLAlchemy text(), Django hosts, debug server), website JavaScript rules (DOM XSS, string timers, API tokens), and DAST checks (Subresource Integrity, weak HSTS, forms posting to HTTP, GraphQL introspection, more exposed files). Positive and safe variants; no network. |
@@ -321,9 +323,11 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_scan_scope.py` | What a scan tests (graph choose_scope step): website + code, the website only, or the code only. |
 | `tests/test_schemas.py` | Pydantic schemas: TargetInput, Finding, FinalReport, report links. |
 | `tests/test_scopeguard_sandbox.py` | Verifies the Docker-free sandbox really blocks escapes. Stdlib only (runs under pytest or directly). |
+| `tests/test_system_trust_store.py` | SYSTEM_TRUST_STORE: TLS client verification against the OS trust store (truststore), for company laptops whose SSL-inspection root certificate is only in the operating system's store. Server-side TLS (uvicorn's HTTPS) must keep working: only client contexts change. |
 | `tests/test_textsafe.py` | Hyperlinks are removed from all text read from scanned websites. |
 | `tests/test_tool_authz.py` | RBAC + ABAC at every tool invocation (pentest_agent/tool_authz.py): graph tools, MCP tools, A2A. |
 | `tests/test_tracing.py` | LangSmith tracing: enable/disable logic and secret redaction of uploaded runs. |
+| `tests/test_trusted_ca_files.py` | TRUSTED_CA_FILES: your own CA certificates trusted for outgoing TLS (agent and sandboxed engine). |
 | `tests/test_ttl_cache.py` | TTL caching of LLM calls and whole scans (5-minute default). |
 | `tests/test_upload_and_injection.py` | Active file-upload testing (benign disguised payloads) and prompt-injection/ jailbreak detection in page content. |
 | `tests/test_web_ui.py` | Browser console (pentest_agent/web_ui.py): static files, demo login, JSON routes, origin check. |

@@ -1115,6 +1115,7 @@ dependencies = [
     { name = "pyjwt", extra = ["crypto"] },
     { name = "python-dotenv" },
     { name = "tenacity" },
+    { name = "truststore" },
 ]
 
 [package.dev-dependencies]
@@ -1134,6 +1135,7 @@ requires-dist = [
     { name = "pyjwt", extras = ["crypto"], specifier = ">=2.9" },
     { name = "python-dotenv", specifier = ">=1.0" },
     { name = "tenacity", specifier = ">=8.2" },
+    { name = "truststore", specifier = ">=0.10" },
 ]
 
 [package.metadata.requires-dev]

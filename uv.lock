@@ -1145,7 +1145,7 @@ wheels = [
 
 [[package]]
 name = "pentest-agent"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
@@ -1177,6 +1177,7 @@ dependencies = [
     { name = "radon" },
     { name = "ruff" },
     { name = "tenacity" },
+    { name = "truststore" },
     { name = "typing-extensions" },
     { name = "uvicorn", extra = ["standard"] },
     { name = "websockets" },
@@ -1220,6 +1221,7 @@ requires-dist = [
     { name = "radon", specifier = ">=6.0" },
     { name = "ruff", specifier = ">=0.7.4" },
     { name = "tenacity", specifier = ">=9.0.0" },
+    { name = "truststore", specifier = ">=0.10" },
     { name = "typing-extensions", specifier = ">=4.12.2" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
     { name = "websockets", specifier = ">=13.1" },

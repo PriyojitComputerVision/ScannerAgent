@@ -169,9 +169,9 @@ startup banner and in the console's **Agent integrations** card:
 
 | Endpoint | Who uses it | Auth |
 | --- | --- | --- |
-| MCP over Streamable HTTP, `http://127.0.0.1:8765/mcp` | MCP clients that connect by URL | API JWT (`Authorization: Bearer`); tools run as the token's subject and roles |
+| MCP over Streamable HTTP, `http://127.0.0.1:8765/mcp` (`https://` when served over TLS, `TLS_MODE`) | MCP clients that connect by URL | API JWT (`Authorization: Bearer`); tools run as the token's subject and roles |
 | MCP over stdio, `uv run scopeguard-mcp` | coding assistants on this machine (Claude Code picks it up from `.mcp.json`) | none: it is the assistant's own child process; runs as `MCP_ROLE` |
-| A2A 1.0, `http://127.0.0.1:8765/a2a` (agent card: `/.well-known/agent-card.json`, public) | other agents | API JWT; tasks belong to the token's subject |
+| A2A 1.0, `http://127.0.0.1:8765/a2a` (`https://` when served over TLS, `TLS_MODE`; agent card: `/.well-known/agent-card.json`, public) | other agents | API JWT; tasks belong to the token's subject |
 
 Tokens: `uv run pentest-auth token --sub my-agent --roles scanner`.
 
@@ -594,6 +594,54 @@ audit record names the rule id. The graph's validate step checks the same rules 
 every tool call inside the graph (see above).
 `scan_policy` and `/api/info` show the caller's attributes (`access_attributes`).
 `ABAC_ENABLED=false` turns it off.
+
+### HTTPS on the local machine
+
+`TLS_MODE` decides at every start whether `pentest-agent` / `scopeguard-demo` serve HTTPS: the console at
+`https://127.0.0.1:8765/`, the WebSocket at `wss://…/ws`, MCP at `https://…/mcp`, A2A at `https://…/a2a` (the
+agent card advertises the scheme in use).
+
+| `TLS_MODE` | What happens |
+| --- | --- |
+| `auto` (default) | A **read-only** check of the machine first (registry values / files; no program is started, nothing is changed or sent). **Managed device** (joined to a domain or Microsoft Entra ID, enrolled in MDM such as Intune, a policy that blocks user root certificates; macOS MDM profiles; Linux and Docker) or any doubt: **plain http on loopback**, no certificate is installed. **Otherwise: https**: a local CA and a localhost certificate are made in `keys/tls/` and trusted for this user (Windows shows its confirmation dialog once); if that is declined, plain http. |
+| `on` | Always https. A managed device's trust store is never touched: the browser asks you to accept the certificate instead. |
+| `off` | Always plain http. |
+
+Clients in other processes (`ws_client.py`, `scan_client.py`, the MCP / A2A test clients) ask the server's port
+whether it speaks TLS (protocol detection only; the real connection verifies the certificate), so they follow
+whatever the server chose. Servers the tools start for themselves (`simulate_full.py`, the MCP chatbot's
+scanner, the test clients' private agents) use `TLS_MODE=off`.
+
+```bash
+uv run pentest-auth tls show       # mode, managed-device signals, certificate names and expiry, CA trusted?
+uv run pentest-auth tls create     # local CA + localhost certificate in keys/tls/ (also done at start)
+uv run pentest-auth tls trust      # trust the CA for this user (Windows: confirm the dialog)
+uv run pentest-auth tls untrust    # remove the CA from this user's trusted roots
+```
+
+- The certificate (`keys/tls/localhost.pem`, git-ignored with its key) names `localhost`, `127.0.0.1` and
+  `::1`, lasts 397 days and is renewed automatically 30 days before it expires.
+- The CA (`keys/tls/ca.pem`) carries name constraints: even a leaked CA key can only sign certificates for
+  `localhost` and loopback addresses, never for a real site.
+- Python clients in this repo trust the local CA themselves; Windows `curl.exe` also trusts it once it is in
+  the user store but cannot check revocation for a local CA: add `--ssl-no-revoke`.
+- **Your own certificate** (your organisation's PKI, Let's Encrypt, any CA): it needs no trust-store change, so
+  it gives https on any machine, managed or not. `pentest-auth tls use` takes it in whatever form you have it,
+  checks it (parses, the key belongs to it, valid now, which names it covers), writes it as PEM into
+  `keys/tls/own/` (the key readable by your user only) and prints the `.env` lines to add:
+
+  | You have | Command |
+  | --- | --- |
+  | certificate + key, two PEM files (a full chain is fine) | `pentest-auth tls use cert.pem key.pem` |
+  | one PEM file holding both | `pentest-auth tls use combined.pem` |
+  | a `.pfx` / `.p12` bundle (Windows / company portal export) | `pentest-auth tls use mine.pfx` |
+  | a password-protected key or bundle | asked for, or `--password-env VAR` |
+  | the CA that issued it (for local clients) | `--ca issuing-ca.pem` |
+
+  The launcher then prints the URL by the certificate's host name (it must resolve to this machine: DNS or the
+  hosts file), and the MCP endpoint accepts that host name too.
+- On a loopback-only setup plain http never leaves the machine; when you bind to a network interface, use a
+  certificate (the launcher warns when auto chooses http on a non-loopback address).
 
 `AUTH_ENABLED=false` turns all of this off (local testing only). In Docker,
 mount the keys (`-v "$PWD/keys:/app/keys"`); without them the container creates
@@ -1385,6 +1433,29 @@ target can be scanned. The policy is enforced in four places:
 
 `scopeguard.cli --url` applies the same check (exit code `5`) and reads `BLOCK_PRIVATE_TARGETS` from the
 environment.
+
+**No target credentials in cleartext (CWE-319).** When the target is `https://`, no request over plain
+`http://` carries its credentials, whatever sends it:
+
+| Where | What happens on a plain-http request |
+| --- | --- |
+| Every agent-side request (`http_retry` transport: recon, sign-in, session checks, probes such as the `insecure_transport` downgrade check) | `Authorization` and `Cookie` are removed before sending; a request with a body (a login form) is refused unsent |
+| MFA form that submits over http | the one-time code is not sent (red flag instead) |
+| DAST engine in the sandbox (`ScopedClient`) | the bearer token and session cookie go only to `https://` URLs |
+
+Only a target that is itself `http://` gets its credentials over http, since that is the only way to test it
+signed in. Graph tools run inside `http_retry.cleartext_target(<target>)` (`tool_authz.invoke_tool`); a
+client created outside a scan defaults to https-only. `tests/test_cleartext_credentials.py` asserts that no
+http request carries `Authorization` or `Cookie` for an https target.
+
+**Company laptops (SSL inspection).** Corporate proxies often re-sign HTTPS with a company root
+certificate that IT installs in the operating system's trust store. Python's `httpx` (Groq / OpenRouter,
+the agent's own requests) would only trust certifi's bundled list and fail with `CERTIFICATE_VERIFY_FAILED`;
+with `SYSTEM_TRUST_STORE=true` (default) the agent and the chatbot verify against the OS trust store
+(`truststore`), so it works there unchanged. The sandboxed DAST engine uses Python's `ssl`, which already
+reads the OS store. Nothing is installed or changed on the machine. Your own CA certificates (an internal
+site with a private CA, an inspection root IT gave you as a file) go in `TRUSTED_CA_FILES` (PEM files,
+comma-separated): trusted in addition by the agent, the LLM calls and the sandboxed DAST engine.
 
 ## Scans never download files (`src/scopeguard/contentpolicy.py`)
 
