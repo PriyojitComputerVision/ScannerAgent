@@ -582,6 +582,22 @@ def _ensure_calico(cfg: K8sConfig, cluster: str, cache_dir: str) -> str:
     return f"installed {CALICO_VERSION}" if rolled.returncode == 0 else f"installed {CALICO_VERSION}, not ready yet"
 
 
+# kind's errors when the Docker engine is not running (Docker Desktop stopped, no daemon).
+_DOCKER_DOWN = ("dockerdesktoplinuxengine", "docker daemon", "docker api", "error during connect",
+                "is the docker daemon running", "cannot connect to the docker")
+
+
+def kind_error(output: str) -> str:
+    """One readable line for a failed ``kind`` call: Docker not running is said plainly; otherwise the
+    last error line, whole (never cut mid-word), at most 200 characters."""
+    text = (output or "").strip()
+    if any(sign in text.lower() for sign in _DOCKER_DOWN):
+        return "Docker is not running (start Docker Desktop to use the Kubernetes sandbox)"
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    last = next((ln for ln in reversed(lines) if "error" in ln.lower()), lines[-1] if lines else "no output")
+    return last if len(last) <= 200 else last[:197].rsplit(" ", 1)[0] + "..."
+
+
 def _create_kind_cluster(cluster: str, kind_config: str | None, cfg: K8sConfig, wait_seconds: int) -> str:
     """Create the local kind cluster (default CNI off; Calico follows). Host only."""
     kind = _kind()
@@ -597,7 +613,7 @@ def _create_kind_cluster(cluster: str, kind_config: str | None, cfg: K8sConfig, 
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"kind create failed: {exc.__class__.__name__}"
     if made.returncode != 0:
-        return f"kind create failed: {(made.stderr or made.stdout).strip()[-200:]}"
+        return f"kind create failed: {kind_error(made.stderr or made.stdout)}"
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         if _api_ready(cfg):
