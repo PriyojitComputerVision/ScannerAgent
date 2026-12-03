@@ -11,7 +11,7 @@ def test_caps_per_provider(tmp_path):
     assert [llm_quota.reserve(db, "openrouter", 2) for _ in range(2)] == [1, 0]
     with pytest.raises(llm_quota.QuotaExhausted, match="OPENROUTER_DAILY_MAX_CALLS"):
         llm_quota.reserve(db, "openrouter", 2)
-    assert llm_quota.reserve(db, "groq", 200) == 199
+    assert llm_quota.reserve(db, "groq", 100) == 99
     assert llm_quota.used(db, "openrouter") == 2 and llm_quota.used(db, "groq") == 1
     assert llm_quota.reserve(db, "groq", 0) == -1  # 0 = no cap
 
@@ -55,14 +55,14 @@ def test_llm_view_shows_both_providers_and_todays_calls(tmp_path):
 
     import scopeguard_common as sc
 
-    s = dataclasses.replace(sc.load_settings(), llm_calls_db=tmp_path / "c.sqlite", groq_daily_max_calls=200,
+    s = dataclasses.replace(sc.load_settings(), llm_calls_db=tmp_path / "c.sqlite", groq_daily_max_calls=100,
                             openrouter_daily_max_calls=50, llm_provider="openrouter")
     llm_quota.reserve(s.llm_calls_db, "openrouter", 50)
     view = sc.llm_view(s)
     assert view["provider"] == "openrouter" and [p["id"] for p in view["providers"]] == ["groq", "openrouter"]
     assert view["quota"] == {"capped": True, "limit": 50, "used": 1, "remaining": 49,
                              "setting": "OPENROUTER_DAILY_MAX_CALLS"}
-    assert next(p for p in view["providers"] if p["id"] == "groq")["quota"]["remaining"] == 200
+    assert next(p for p in view["providers"] if p["id"] == "groq")["quota"]["remaining"] == 100
 
 
 def test_ui_launcher_forwards_the_llm_switch():
