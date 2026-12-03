@@ -106,7 +106,7 @@ else's site is an attack on it, whatever the intent.
 | `input_required` | Waits for a sign-in (see step 6). |
 | `completed` | The scan finished. `sign_in_result.outcome` says how signing in went, e.g. "SSO login failed: ...": report it. |
 | `refused` | A guardrail stopped it before any request was sent. Explain the reason. |
-| `failed` | The scan crashed. Show the error. |
+| `failed` | The scan crashed. `error` is a fixed text (internal details stay in the server log); tell the user and offer to start it again. |
 | `cancelled` | Stopped with `cancel_scan`. |
 
 When a refusal names a setting, pass it on to the user and don't retry with another host,

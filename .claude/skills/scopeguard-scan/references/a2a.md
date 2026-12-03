@@ -59,7 +59,7 @@ Idempotency keys are MCP only; A2A requests take none.
 | --- | --- |
 | `COMPLETED` | The scan finished. |
 | `REJECTED` | The allowlist, the authorization flag or RBAC refused it. Read the status message and don't retry with variants. |
-| `FAILED` | The scan crashed. |
+| `FAILED` | The scan crashed. The message is a fixed text (details stay in the server log); start a new task to retry. |
 | `CANCELED` | Stopped through `CancelTask`. |
 
 Use `SendStreamingMessage` (SSE) to get the updates live. With `SendMessage`, the call blocks
