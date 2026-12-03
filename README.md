@@ -55,8 +55,20 @@ their Retry-After waits. Red flags come in three levels (`scopeguard/flag_levels
 (something failed, e.g. "SSO login failed"), **warnings** (less coverage) and **notes** (scope information
 such as hosts outside the scan scope, which are recorded and never contacted). Reports, `get_scan`
 (`red_flags_by_level`), the console log and the chatbot label them so. Reports,
-SQLite checkpoints (AES-encrypted with `CHECKPOINT_ENCRYPTION_KEY`) and the audit log are written under `data/`.
-Checkpoints are written asynchronously (aiosqlite + LangGraph's `AsyncSqliteSaver`, no synchronous SQLite anywhere);
+checkpoints (AES-encrypted with `CHECKPOINT_ENCRYPTION_KEY`) and the audit log are written under `data/`.
+
+**Where checkpoints live** (`CHECKPOINT_BACKEND`): `auto` (default) uses **PostgreSQL** when
+`CHECKPOINT_POSTGRES_URL` is set and reachable (LangGraph's `AsyncPostgresSaver`;
+`pip install "pentest-agent[postgres]"`: one database for the server, the stdio MCP and several machines),
+else the **SQLite** file, else **memory** (scans run, but a restart loses paused and interrupted ones); each
+fallback is logged with its reason. After Postgres could not be reached, `auto` goes straight to the next store
+for 5 minutes (no 15-second connect wait per MCP / A2A scan), then tries Postgres again. `postgres`, `sqlite` or `memory` use exactly that store or fail with the
+reason, so a store chosen for durability never quietly becomes memory. Console, WebSocket, MCP and A2A scans
+all use the chosen store; the database password is never logged (status lines show host, port and database
+only). Encryption, redaction and retention work the same on all three. On Windows, Postgres needs a
+SelectorEventLoop: `pentest-agent` and `scopeguard-mcp` start on one by themselves.
+
+SQLite checkpoints are written asynchronously (aiosqlite + LangGraph's `AsyncSqliteSaver`, no synchronous SQLite anywhere);
 the server and every MCP / A2A scan share the file through WAL mode with a busy timeout
 (`CHECKPOINT_BUSY_TIMEOUT_SECONDS`, 30), so concurrent scans wait for each other instead of failing with "database is locked".
 Old checkpoints are deleted to keep the database small: scan threads whose newest checkpoint is older than

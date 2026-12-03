@@ -90,6 +90,8 @@ replacement = '](https://github.com/PriyojitComputerVision/ScannerAgent/blob/mai
 
 [dependency-groups]
 dev = [
+    "langgraph-checkpoint-postgres>=2.0",
+    "psycopg[binary,pool]>=3.2",
     "pytest>=8.3.3",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=6.0",
@@ -106,6 +108,12 @@ scopeguard-mcp = "pentest_agent.mcp_server.server:main"
 scopeguard-mcp-client = "pentest_agent.clients.mcp_client:main"
 scopeguard-a2a-client = "pentest_agent.clients.a2a_client:main"
 scopeguard-files = "pentest_agent.bundled:main"
+
+[project.optional-dependencies]
+postgres = [
+    "langgraph-checkpoint-postgres>=2.0",
+    "psycopg[binary,pool]>=3.2",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
