@@ -1,6 +1,20 @@
 ScopeGuard (pentest-agent)
-Copyright 2026 Priyojit Chakraborty
+Copyright 2026 Priyojit Chakraborty. All versions.
 
-This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+This notice covers every version of this software published so far and from now on: 0.1.0, 0.2.0,
+0.3.0 and every later version, in the source repository
+(https://github.com/PriyojitComputerVision/ScannerAgent) and on PyPI
+(https://pypi.org/project/pentest-agent/), together with its documentation, prompts, diagrams and
+other bundled files. Priyojit Chakraborty is its sole author and copyright holder.
 
-Use it only against systems you own or are explicitly authorized to test.
+It is licensed under the Apache License, Version 2.0 (see LICENSE). You may use, copy, modify and
+distribute it under those terms; when you redistribute it, keep this NOTICE file and the LICENSE.
+
+The license grants no rights to use the names "ScopeGuard", "pentest-agent" or "Priyojit Chakraborty"
+except as needed to describe where the software comes from (Apache License 2.0, section 6).
+
+Third-party packages this software depends on are not part of it and keep their own licenses; see
+THIRD_PARTY_NOTICES.md.
+
+Use this software only against systems you own or are explicitly authorized to test. See LEGAL.md for
+the terms of use, the disclaimer and the limitation of liability.
