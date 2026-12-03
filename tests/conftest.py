@@ -29,6 +29,10 @@ os.environ["LANGSMITH_TRACING"] = "false"
 os.environ["LANGSMITH_API_KEY"] = ""
 os.environ.setdefault("CHECKPOINT_DB_PATH", str(_TMP_ROOT / "checkpoints" / "main.sqlite"))
 os.environ.setdefault("SUBAGENT_CHECKPOINT_DB_PATH", str(_TMP_ROOT / "checkpoints" / "subagents.sqlite"))
+# Checkpoints in the temp SQLite files above: a local .env pointing at Postgres must not reach the tests
+# (tests/test_checkpointer_backends.py switches backends itself).
+os.environ["CHECKPOINT_BACKEND"] = "auto"
+os.environ["CHECKPOINT_POSTGRES_URL"] = ""
 os.environ.setdefault("REPORTS_DIR", str(_TMP_ROOT / "reports"))
 # Tests never touch the real audit log or use the real HMAC key from .env.
 os.environ["AUDIT_LOG_PATH"] = str(_TMP_ROOT / "audit" / "audit.jsonl")
@@ -146,6 +150,9 @@ def _clear_ttl_caches():
     from pentest_agent import http_retry
 
     http_retry.clear_scan_pins()  # no scan's pinned DNS answers leak into another test
+    from pentest_agent import checkpointer
+
+    checkpointer.reset_memory_saver()  # no in-memory checkpoint leaks into another test
     yield
     ttl_cache.clear_all()
     report_access.clear_cache()

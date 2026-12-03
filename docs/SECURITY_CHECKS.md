@@ -273,6 +273,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
+| `tests/test_checkpointer_backends.py` | Checkpoint stores: Postgres, SQLite or memory, with "auto" falling back in that order, never leaking the database password. A real Postgres round trip runs when SCOPEGUARD_TEST_POSTGRES_URL is set (CI). |
 | `tests/test_citations.py` | Source citations ([Sn]) — grounding of LLM prose and safe link rendering. |
 | `tests/test_cleartext_credentials.py` | CWE-319: with an https target, no request over plain http carries the target's credentials (bearer token, session cookie, login form data). Only a target that is itself http:// gets them over http. |
 | `tests/test_code_exec_scope_guard.py` | Custom probes stay in scope: URL building and host allowlist checks. |

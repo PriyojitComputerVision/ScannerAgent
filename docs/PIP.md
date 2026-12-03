@@ -32,6 +32,7 @@ virtual environment:
 python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
+pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
 pip install dist/pentest_agent-0.3.4-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
@@ -96,6 +97,8 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
 | `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider, retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
 | `LLM_CALLS_DB` | `./data/llm/llm_calls.sqlite` | Today's call counts, shared by every process in this working folder. |
+| `CHECKPOINT_BACKEND` | `auto` | Where scan checkpoints live (pause/resume, crash recovery). `auto`: Postgres when `CHECKPOINT_POSTGRES_URL` is set and reachable, else SQLite (`CHECKPOINT_DB_PATH`), else memory (lost on restart); each fallback is logged. `postgres`, `sqlite`, `memory`: exactly that store, or a clear error. |
+| `CHECKPOINT_POSTGRES_URL` / `CHECKPOINT_POSTGRES_POOL_SIZE` | empty / `5` | `postgresql://user:password@host:5432/db?sslmode=require` (needs `pentest-agent[postgres]`; a secret, never logged) and its connection pool size. |
 | `GOLDEN_JUDGE_PROVIDER` | empty | Provider of the golden check's judge (`groq` keeps its calls off OpenRouter's daily cap). |
 | `MCP_ALLOWED_TARGETS` | empty | Hosts MCP callers may scan (empty = the demo target only). |
 | `A2A_ALLOWED_TARGETS` | empty | Hosts A2A callers may scan (empty = the demo target only). |
