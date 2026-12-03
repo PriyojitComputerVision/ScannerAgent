@@ -30,15 +30,11 @@ jobs:
           python-version: "3.12"
       - name: Install uv
         run: python -m pip install --upgrade uv
-      - name: ruff (scanner, scripts, tests)
+      - name: ruff (scanner, scripts, tests, MCP chatbot)
+        # ruff comes with the scanner's dev dependencies; the chatbot's own [tool.ruff] settings still apply
         run: |
           uv sync --frozen
-          uv run ruff check src tests scripts chatbots/ui
-      - name: ruff (MCP chatbot)
-        working-directory: chatbots/mcp_chatbot
-        run: |
-          uv sync --frozen
-          uv run ruff check .
+          uv run ruff check src tests scripts chatbots/ui chatbots/mcp_chatbot
 
   pytest:
     name: pytest (Python ${{ matrix.python }})
