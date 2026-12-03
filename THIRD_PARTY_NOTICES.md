@@ -9,7 +9,7 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.2 (122 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.3 (122 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
 
@@ -46,7 +46,7 @@ separate project with its own dependencies and is not part of the PyPI package.
 | h11 | 0.16.0 | MIT |
 | httpcore | 1.0.9 | BSD-3-Clause |
 | httpcore2 | 2.16.2 | BSD-3-Clause |
-| httpx | 0.28.1 | BSD |
+| httpx | 0.29.0 | BSD |
 | httpx2 | 2.16.2 | BSD-3-Clause |
 | idna | 3.20 | BSD-3-Clause |
 | json-rpc | 1.15.0 | MIT |
@@ -66,10 +66,10 @@ separate project with its own dependencies and is not part of the PyPI package.
 | langgraph-checkpoint-sqlite | 3.1.3 | MIT |
 | langgraph-prebuilt | 1.1.3 | MIT |
 | langgraph-sdk | 0.4.14 | MIT |
-| langsmith | 0.16.0 | MIT |
+| langsmith | 0.16.3 | MIT |
 | librt | 0.17.0 | MIT |
 | license-expression | 30.4.4 | Apache-2.0 |
-| lxml | 6.1.3 | BSD-3-Clause |
+| lxml | 6.2.1 | BSD-3-Clause |
 | mando | 0.7.1 | MIT |
 | Markdown | 3.11.3 | BSD-3-Clause |
 | markdown-it-py | 4.3.0 | MIT |
