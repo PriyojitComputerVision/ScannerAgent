@@ -225,8 +225,8 @@ def build() -> str:
              "`cc -n C`"],
             ["semgrep", "the local rules in `src/pentest_agent/semgrep/python.yml`", "`SEMGREP_<rule>`",
              "ERROR high, WARNING medium", "`--config <local file> --metrics=off`; optional install"],
-            ["codeql", "the bundled `python-security-extended` query suite (data flow: injection, XSS, "
-             "path traversal, SSRF, unsafe deserialization, weak crypto, ...)", "`CODEQL_PY_<query>`",
+            ["codeql", ("the bundled `python-security-extended` query suite (data flow: injection, XSS, "
+                        "path traversal, SSRF, unsafe deserialization, weak crypto, ...)"), "`CODEQL_PY_<query>`",
              "the query's security-severity (9+ critical, 7+ high, 4+ medium, else low)",
              ("opt-in (`CODE_TOOLS` must name `codeql`; the CLI is free only for open-source code), "
              "`CODEQL_BIN`, `--ram=CODEQL_RAM_MB`, no pack downloads")],

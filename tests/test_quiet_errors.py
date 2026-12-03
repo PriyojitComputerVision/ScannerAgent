@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 from pentest_agent import logging_setup
 from scopeguard import k8s
@@ -47,3 +48,32 @@ def test_kind_error_keeps_the_last_error_line_whole():
     short = k8s.kind_error(long)
     assert len(short) <= 200 and short.endswith("...") and not short[:-3].endswith("wor")
     assert k8s.kind_error("") == "no output"
+
+
+def test_demo_target_and_report_viewer_ignore_a_client_that_hung_up(capsys):
+    """socketserver prints a traceback for any handler error; a dropped client is not one."""
+    from scopeguard.simulated_target import QuietThreadingHTTPServer
+
+    server = QuietThreadingHTTPServer(("127.0.0.1", 0), object)  # never serves: handle_error only
+    try:
+        try:
+            raise ConnectionResetError(10054, "forcibly closed by the remote host")
+        except ConnectionResetError:
+            server.handle_error(None, ("127.0.0.1", 1))
+        assert "Traceback" not in capsys.readouterr().err
+        try:
+            raise ValueError("a real handler bug")
+        except ValueError:
+            server.handle_error(None, ("127.0.0.1", 1))
+        assert "ValueError" in capsys.readouterr().err  # real errors still show
+    finally:
+        server.server_close()
+
+
+def test_mcp_and_a2a_test_clients_install_the_filter(monkeypatch):
+    import pentest_agent.clients.a2a_client as a2a
+    import pentest_agent.clients.mcp_client as mcp
+
+    for mod in (a2a, mcp):
+        src = Path(mod.__file__).read_text(encoding="utf-8")
+        assert "quiet_connection_resets()" in src, mod.__name__

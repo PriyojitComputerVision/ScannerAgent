@@ -1372,6 +1372,27 @@ async def console_loop(engine: Engine, title: str) -> None:
 # =============================================================================
 # JSON API for chatbots/ui (loopback only, shared secret from the UI launcher)
 # =============================================================================
+# A client (browser, the UI launcher, the scanner) that drops its connection is not an error.
+DISCONNECTS = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+
+class QuietConnectionReset(logging.Filter):
+    """Drops asyncio's traceback for a peer that closed its connection abruptly (Windows Proactor:
+    ``_call_connection_lost`` fails with WinError 10054/10053; a known CPython issue). Every other
+    asyncio error is still logged. Same rule as the scanner's ``logging_setup.QuietConnectionReset``."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        exc = record.exc_info[1] if record.exc_info else None
+        return not (isinstance(exc, DISCONNECTS) and "_call_connection_lost" in record.getMessage())
+
+
+def quiet_connection_resets() -> None:
+    """Install QuietConnectionReset on the asyncio logger (once)."""
+    asyncio_logger = logging.getLogger("asyncio")
+    if not any(isinstance(f, QuietConnectionReset) for f in asyncio_logger.filters):
+        asyncio_logger.addFilter(QuietConnectionReset())
+
+
 class ApiServer:
     """POST /api/send {thread_id, message}, POST /api/decide {thread_id, answers},
     POST /api/upload?thread_id=..&filename=x.zip (raw .zip body; attached to the thread's next
@@ -1648,6 +1669,12 @@ class ApiServer:
                 if os.name == "nt":
                     self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
                 super().server_bind()
+
+            def handle_error(self, request, client_address):
+                # A browser that closed its connection mid-request is not an error: no traceback.
+                if isinstance(sys.exc_info()[1], (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+                    return
+                super().handle_error(request, client_address)
 
         server = _Server(("127.0.0.1", port), Handler)
         print(f"{self.info.get('name')} API on http://127.0.0.1:{port}", file=sys.stderr, flush=True)

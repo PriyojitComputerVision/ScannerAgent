@@ -82,8 +82,9 @@ def make_report_server(reports_dir: str, port: int):
         def log_message(self, *args):
             pass
 
-    return http.server.ThreadingHTTPServer(
-        ("127.0.0.1", port), functools.partial(Handler, directory=str(root)))
+    from scopeguard.simulated_target import QuietThreadingHTTPServer
+
+    return QuietThreadingHTTPServer(("127.0.0.1", port), functools.partial(Handler, directory=str(root)))
 
 
 def serve_reports(reports_dir: str, port: int, open_path: str = "") -> None:

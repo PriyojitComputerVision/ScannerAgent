@@ -313,6 +313,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_probe_checks.py` | Hand-written probe checks and the probe result cache. No real network: responses are built in memory or served by httpx.MockTransport. |
 | `tests/test_probe_context.py` | Probe planner context: chunked and summarized when too large, then the plan runs (no network). |
 | `tests/test_prompts.py` | Prompts live in a gitignored folder; a missing prompt must degrade to the deterministic fallbacks instead of crashing. |
+| `tests/test_quiet_errors.py` | Expected failures are reported in plain words, not as tracebacks or cut-off tool output. |
 | `tests/test_rate_limit.py` | HTTP 429 handling: target links (engine + httpx transport), LLM retries, backend limits. |
 | `tests/test_recon_helpers.py` | Recon / crawl helpers: link extraction, scope filtering, discovery. |
 | `tests/test_report_access.py` | Who may read a saved report (pentest_agent/report_access.py). |
