@@ -173,10 +173,11 @@ PG_URL = os.environ.get("SCOPEGUARD_TEST_POSTGRES_URL", "")
 
 
 @pytest.mark.skipif(not PG_URL, reason="set SCOPEGUARD_TEST_POSTGRES_URL for the real Postgres round trip")
-def test_real_postgres_round_trip_and_retention(backend):
+def test_real_postgres_round_trip_and_retention(backend, monkeypatch):
     from langgraph.types import Command
 
     backend("postgres", PG_URL)
+    monkeypatch.setattr(checkpointer, "POSTGRES_CONNECT_TIMEOUT_SECONDS", 30.0)  # a hosted DB may be waking up
     config = {"configurable": {"thread_id": f"pg-{time.time_ns()}"}}
 
     async def run():
