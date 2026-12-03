@@ -66,7 +66,7 @@ def main() -> int:
     tmp = tempfile.mkdtemp(prefix="pentest-sim-")
     # Auth is on, with throwaway keys and credentials, so the full JWT + RBAC flow runs too.
     secret = secrets.token_urlsafe(32)
-    env = {**os.environ, "GROQ_API_KEY": "", "OPENROUTER_API_KEY": "", "WS_HOST": "127.0.0.1", "WS_PORT": str(WS_PORT),
+    env = {**os.environ, "GROQ_API_KEY": "", "OPENROUTER_API_KEY": "", "TLS_ENABLED": "false", "WS_HOST": "127.0.0.1", "WS_PORT": str(WS_PORT),
            "CHECKPOINT_DB_PATH": f"{tmp}/main.sqlite", "SUBAGENT_CHECKPOINT_DB_PATH": f"{tmp}/sub.sqlite",
            "REPORTS_DIR": str(ROOT / "data" / "reports"), "LANGCHAIN_TRACING_V2": "false",
            "AUTH_ENABLED": "true", "JWT_PRIVATE_KEY_PATH": f"{tmp}/keys/jwt_private.pem",

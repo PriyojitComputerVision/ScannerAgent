@@ -169,9 +169,9 @@ startup banner and in the console's **Agent integrations** card:
 
 | Endpoint | Who uses it | Auth |
 | --- | --- | --- |
-| MCP over Streamable HTTP, `http://127.0.0.1:8765/mcp` | MCP clients that connect by URL | API JWT (`Authorization: Bearer`); tools run as the token's subject and roles |
+| MCP over Streamable HTTP, `http://127.0.0.1:8765/mcp` (`https://` with `TLS_ENABLED`) | MCP clients that connect by URL | API JWT (`Authorization: Bearer`); tools run as the token's subject and roles |
 | MCP over stdio, `uv run scopeguard-mcp` | coding assistants on this machine (Claude Code picks it up from `.mcp.json`) | none: it is the assistant's own child process; runs as `MCP_ROLE` |
-| A2A 1.0, `http://127.0.0.1:8765/a2a` (agent card: `/.well-known/agent-card.json`, public) | other agents | API JWT; tasks belong to the token's subject |
+| A2A 1.0, `http://127.0.0.1:8765/a2a` (`https://` with `TLS_ENABLED`; agent card: `/.well-known/agent-card.json`, public) | other agents | API JWT; tasks belong to the token's subject |
 
 Tokens: `uv run pentest-auth token --sub my-agent --roles scanner`.
 
@@ -594,6 +594,31 @@ audit record names the rule id. The graph's validate step checks the same rules 
 every tool call inside the graph (see above).
 `scan_policy` and `/api/info` show the caller's attributes (`access_attributes`).
 `ABAC_ENABLED=false` turns it off.
+
+### HTTPS on the local machine
+
+With `TLS_ENABLED=true` (`.env`), `pentest-agent` and `scopeguard-demo` serve everything over TLS on the
+same port: the console at `https://127.0.0.1:8765/`, the WebSocket at `wss://…/ws`, MCP at `https://…/mcp`
+and A2A at `https://…/a2a` (the agent card advertises the `https://` URL). Plain `http://` on that port is
+refused.
+
+```bash
+uv run pentest-auth tls create     # local CA + localhost certificate in keys/tls/ (also done at start)
+uv run pentest-auth tls trust      # trust the CA for this user (Windows: confirm the dialog), once
+uv run pentest-auth tls show       # names and expiry
+uv run pentest-auth tls untrust    # remove the CA from this user's trusted roots
+```
+
+- The certificate (`keys/tls/localhost.pem`, git-ignored with its key) names `localhost`, `127.0.0.1` and
+  `::1`, lasts 397 days and is renewed automatically 30 days before it expires.
+- The CA (`keys/tls/ca.pem`) carries name constraints: even a leaked CA key can only sign certificates for
+  `localhost` and loopback addresses, never for a real site.
+- After `trust`, Edge and Chrome show the console as secure. Python clients in this repo (MCP / A2A test
+  clients, `scripts/ws_client.py`, `scripts/scan_client.py`, `TokenManager`) trust the local CA themselves.
+  Windows `curl.exe` also trusts it but cannot check revocation for a local CA: add `--ssl-no-revoke`.
+- Your own certificate: set `TLS_CERT_FILE` / `TLS_KEY_FILE` (used as is, never replaced) and `TLS_CA_FILE`.
+- Servers the tools start for themselves (`scripts/simulate_full.py`, the MCP chatbot's private scanner) stay on
+  loopback `http`.
 
 `AUTH_ENABLED=false` turns all of this off (local testing only). In Docker,
 mount the keys (`-v "$PWD/keys:/app/keys"`); without them the container creates

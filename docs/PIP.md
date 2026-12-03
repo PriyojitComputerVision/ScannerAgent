@@ -103,6 +103,7 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `SANDBOX_BACKEND` | `kubernetes` | `process` = always the Python process sandbox. |
 | `PROMPTS_DIR` | `./prompts` | Your own prompts folder; when it does not exist, the bundled prompts are used. |
 | `WS_HOST` / `WS_PORT` | `127.0.0.1` / `8765` | Where `pentest-agent` listens. |
+| `TLS_ENABLED` | `false` | HTTPS / `wss://` for the console, MCP and A2A with a local CA made in `keys/tls/`; run `pentest-auth tls trust` once so the browser trusts it. |
 
 Every tool call is authorized (RBAC + ABAC, `keys/abac_subjects.json`), not only the start of a scan;
 switching the LLM provider in the console needs the admin role (`llm:configure`).
@@ -193,7 +194,7 @@ The A2A (Agent2Agent) server runs inside `pentest-agent`, next to the console:
 
 | What | Where |
 | --- | --- |
-| Agent card (public) | `http://127.0.0.1:8765/.well-known/agent-card.json` |
+| Agent card (public) | `http://127.0.0.1:8765/.well-known/agent-card.json` (`https://` with `TLS_ENABLED=true`) |
 | JSON-RPC endpoint | `http://127.0.0.1:8765/a2a` |
 | Auth | `Authorization: Bearer <JWT>` from `pentest-auth token --sub <name> --roles scanner` |
 | Allowlist | `A2A_ALLOWED_TARGETS` in `.env` (empty = the demo target only) |

@@ -410,6 +410,7 @@ def scanner_server(url: str, allow: list[str], start: bool, scanner_llm: bool = 
     base = f"http://127.0.0.1:{port}"
     env = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
     env["PYTHONIOENCODING"] = "utf-8"
+    env["TLS_ENABLED"] = "false"  # the chatbot's private scanner stays on loopback http (env beats .env)
     if not scanner_llm:
         env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scanner runs its deterministic fallbacks
     if allow:
