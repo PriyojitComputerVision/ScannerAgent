@@ -63,7 +63,7 @@ jobs:
           /tmp/smoke/bin/python -c "import pentest_agent; print('version', pentest_agent.__version__)"
           SCOPEGUARD_HOME=/tmp/smoke-home /tmp/smoke/bin/scopeguard --simulate
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
