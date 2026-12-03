@@ -291,6 +291,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dast_native.py` | Native DAST end to end against the built-in vulnerable target, unknown profiles, unreachable targets. |
 | `tests/test_dast_seeds.py` | DAST covers the pages recon found (up to MAX_CRAWL_PAGES), also when the site's links are built by JavaScript and the engine alone would find only the home page. Local server only. |
 | `tests/test_dedupe.py` | Findings from recon, DAST and probes that describe the same issue are merged. |
+| `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
 | `tests/test_flag_levels.py` | Red-flag levels (scopeguard/flag_levels.py): errors, warnings and scope notes, the same in the reports, get_scan and the browser console (its FLAG_RULES mirror). |
 | `tests/test_git_link_target.py` | A git clone link is source code, not a website: it is refused as a website scan target everywhere. |
