@@ -19,8 +19,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  tests:
+    name: Tests (lint, pytest on 3.12-3.14, chatbot)
+    uses: ./.github/workflows/tests.yml
+
   build:
     name: Build and check
+    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -45,6 +50,8 @@ jobs:
         run: |
           python -m pip install --upgrade build
           python -m build
+          ls dist/*.whl dist/*.tar.gz   # exactly one of each: both are uploaded
+          [ "$(ls dist | wc -l)" -eq 2 ] || { echo "::error::expected one wheel and one sdist"; exit 1; }
 
       - name: No secrets or local data in the package
         run: |
@@ -55,23 +62,41 @@ jobs:
             echo "::error::the sdist contains files that must not ship"; exit 1
           fi
 
-      - name: Smoke test (clean environment, built-in self-test)
-        run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/pip install dist/*.whl
-          mkdir /tmp/smoke-home && cd /tmp/smoke-home
-          /tmp/smoke/bin/python -c "import pentest_agent; print('version', pentest_agent.__version__)"
-          SCOPEGUARD_HOME=/tmp/smoke-home /tmp/smoke/bin/scopeguard --simulate
-
       - uses: actions/upload-artifact@v7
         with:
           name: dist
           path: dist/
           if-no-files-found: error
 
+  smoke:
+    name: Self-test on Python ${{ matrix.python }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13", "3.14"]   # requires-python = ">=3.12,<3.15"
+    steps:
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - name: Install the wheel in a clean environment and run the built-in self-test
+        run: |
+          python -m venv /tmp/smoke
+          /tmp/smoke/bin/pip install dist/*.whl
+          mkdir /tmp/smoke-home && cd /tmp/smoke-home
+          /tmp/smoke/bin/python -c "import sys, pentest_agent; print(sys.version.split()[0], 'version', pentest_agent.__version__)"
+          SCOPEGUARD_HOME=/tmp/smoke-home /tmp/smoke/bin/scopeguard --simulate
+
   publish:
     name: Upload to PyPI
-    needs: build
+    needs: [tests, build, smoke]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -85,3 +110,5 @@ jobs:
           path: dist/
 
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true   # a re-run uploads what is missing instead of failing on a file PyPI has

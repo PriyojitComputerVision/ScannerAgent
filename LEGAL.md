@@ -2,7 +2,7 @@
 
 ScopeGuard (`pentest-agent`) is Copyright 2026 Priyojit Chakraborty and licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). This applies to every version published
-so far (0.1.0, 0.2.0, 0.3.0, 0.3.1, 0.3.2, 0.3.3) and to every later version, on GitHub and on PyPI.
+so far (0.1.0, 0.2.0, 0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4) and to every later version, on GitHub and on PyPI.
 
 This page explains how the software may be used. It does not replace the license: where they differ,
 the license decides. It is not legal advice; ask a lawyer about your own situation.
