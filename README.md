@@ -733,7 +733,9 @@ source code and the website content it fetched from the target:
 well-known files are fetched on every in-scope origin. In-scope paths they reveal
 (including robots.txt Disallow entries and sitemap URLs) seed the crawl; other hosts
 they name are flagged and never visited. Sensitive robots paths, wildcard cross-domain
-policies and expired/missing security.txt become findings.
+policies and expired/missing security.txt become findings. "Missing" needs the site's own
+answer (404/410, or a page that is not a security.txt): a 403, a bot-protection challenge or a
+failed request proves nothing, so no "No security.txt" finding is reported then.
 
 **Attack coverage** (DAST): the live scan now also tests CORS bypasses (null / prefix /
 suffix origin, preflight), reflected / script-context / `javascript:`-URL XSS,

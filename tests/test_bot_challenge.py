@@ -67,6 +67,8 @@ def test_recon_reports_the_challenge_instead_of_findings_from_it(checkpoint_site
     monkeypatch.setattr(polite_fetch, "default_width", lambda: 1)
     update = recon.recon_and_crawl.invoke({"target_url": url, "allowed_domains": [host]}).update
     assert not [f for f in update["findings"] if f["affected_url"] == url]  # no header findings from it
+    # a challenged security.txt request proves nothing: no "No security.txt" claim
+    assert not [f for f in update["findings"] if f["title"] == "No security.txt"]
     flags = [f for f in update.get("red_flags", []) if "bot-protection challenge" in f]
     assert len(flags) == 1 and "Vercel Security Checkpoint" in flags[0]
     assert flag_levels.level(flags[0]) == flag_levels.ERROR
