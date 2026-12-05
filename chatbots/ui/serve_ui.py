@@ -9,8 +9,11 @@ Standard library only. It starts, all on 127.0.0.1:
 3. this page server, which forwards the page's API calls to the backend with a per-run
    secret the browser never sees.
 
-Adding or removing an allowed host in the UI restarts only the scanner (same port), so
-the chatbot and the conversation keep running. Every scan still needs your approval.
+The page and the chatbot start at once; the scanner starts in the background. Until its MCP
+answers, the page shows MCP red and the chat answers that it cannot process requests
+now; they turn green when the scanner is up. Adding or removing an allowed host in the UI restarts
+only the scanner (same port), so the chatbot and the conversation keep running (MCP is red
+meanwhile). Every scan still needs your approval.
 
     uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py
     uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --allow site-a.example --allow site-b.example
@@ -62,8 +65,8 @@ FILES = {  # whitelist: URL path -> (file, content type)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
-API_GET = ("info", "events", "policy", "llm")
-API_POST = ("send", "decide", "detach", "llm")
+API_GET = ("info", "events", "policy", "llm", "mcp")
+API_POST = ("send", "decide", "detach", "llm", "mcp")
 RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
@@ -144,17 +147,33 @@ def _taskkill() -> str:
     return os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "taskkill.exe")
 
 
-def stop(proc: subprocess.Popen | None) -> None:
+GRACEFUL_STOP_SECONDS = 45  # the scanner's own shutdown: Kubernetes Jobs, pods and the kind node
+
+
+def stop(proc: subprocess.Popen | None, graceful: float = GRACEFUL_STOP_SECONDS) -> None:
+    """Ask the process tree to stop (Ctrl+Break on Windows, SIGTERM elsewhere) so the scanner runs its
+    shutdown (it removes its Kubernetes Jobs/pods and may stop the kind node); force it after ``graceful``
+    seconds."""
     if not proc or proc.poll() is not None:
         return
+    import signal
+
+    with contextlib.suppress(OSError):
+        if sys.platform == "win32":
+            os.kill(proc.pid, signal.CTRL_BREAK_EVENT)  # the child has its own process group
+        else:
+            os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=graceful)
+        return
+    except subprocess.TimeoutExpired:
+        pass
     if sys.platform == "win32":
         subprocess.run([_taskkill(), "/PID", str(proc.pid), "/T", "/F"], capture_output=True,  # nosec B603
                        check=False)
     else:
-        import signal
-
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)
+            os.killpg(proc.pid, signal.SIGKILL)
     try:
         proc.wait(timeout=15)
     except subprocess.TimeoutExpired:
@@ -179,6 +198,27 @@ class ExclusiveServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+# The scanner stops the local kind node at exit when no other ScopeGuard server uses it
+# (scopeguard.k8s.shutdown, K8S_STOP_NODE_ON_EXIT). During an allowlist restart this launcher counts as
+# a user (same marker files as the scanner), so the node is not stopped and started again.
+K8S_USERS = Path(os.path.expanduser("~")) / ".cache" / "scopeguard" / "k8s-users"
+
+
+@contextlib.contextmanager
+def keep_kind_node():
+    marker = K8S_USERS / f"{socket.gethostname()}-{os.getpid()}"
+    try:
+        K8S_USERS.mkdir(parents=True, exist_ok=True)
+        marker.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            marker.unlink()
+
+
 # =============================================================================
 # The scanner (pentest-agent), restarted with a new allowlist when you change it
 # =============================================================================
@@ -191,9 +231,30 @@ class Scanner:
         self.base = f"http://127.0.0.1:{port}"
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.state = "stopped"  # stopped | starting | up | failed (shown on the page)
+        self.error = ""
+        self.started_hosts: list[str] = []  # the allowlist the running scanner was started with
+
+    def start_in_background(self) -> threading.Thread:
+        """start() in a thread: the page and the chatbot do not wait for the scanner."""
+        def run() -> None:
+            with self.lock, keep_kind_node():
+                try:
+                    self.start()
+                    # hosts added or removed on the page while it was starting: apply them now
+                    while self.state != "failed" and self.hosts != self.started_hosts:
+                        print("[ui] applying the allowlist changed during start-up", file=sys.stderr, flush=True)
+                        self._restart()
+                except RuntimeError as exc:
+                    print(f"[ui] {exc}", file=sys.stderr, flush=True)
+        thread = threading.Thread(target=run, name="scanner-start", daemon=True)
+        thread.start()
+        return thread
 
     def start(self) -> None:
-        env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts),
+        self.state, self.error = "starting", ""
+        self.started_hosts = list(self.hosts)
+        env = {"MCP_ALLOWED_TARGETS": ",".join(self.started_hosts), "A2A_ALLOWED_TARGETS": ",".join(self.started_hosts),
                "TLS_MODE": "off"}  # this private scanner stays on loopback http, whatever .env says (env beats .env)
         if not self.scanner_llm:
             env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
@@ -208,19 +269,31 @@ class Scanner:
         deadline = time.monotonic() + SCANNER_START_SECONDS
         while not healthy(self.base):
             if self.proc.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}")
+                self.state, self.error = "failed", f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}"
+                raise RuntimeError(self.error)
             time.sleep(0.5)
+        # an allowlist saved meanwhile still needs its restart: "up" only once the list is applied
+        self.state = "up" if self.hosts == self.started_hosts else "starting"
+        print(f"[ui] scanner up on {self.base}", file=sys.stderr, flush=True)
+
+    def queue_hosts(self, hosts: list[str]) -> None:
+        """While the scanner is starting: keep the new list; the start-up thread restarts with it once up."""
+        self.hosts = list(hosts)
 
     def set_hosts(self, hosts: list[str]) -> None:
-        with self.lock:
+        with self.lock, keep_kind_node():
             self.hosts = list(hosts)
-            stop(self.proc)
-            for _ in range(60):  # wait until the port is free again
-                with socket.socket() as sock:
-                    if sock.connect_ex(("127.0.0.1", self.port)) != 0:
-                        break
-                time.sleep(0.25)
-            self.start()
+            self._restart()
+
+    def _restart(self) -> None:
+        """Stop the scanner and start it again with self.hosts (caller holds self.lock)."""
+        stop(self.proc)
+        for _ in range(60):  # wait until the port is free again
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", self.port)) != 0:
+                    break
+            time.sleep(0.25)
+        self.start()
 
 
 # =============================================================================
@@ -261,7 +334,8 @@ class State:
             return {"editable": False, "hosts": hosts,
                     "note": f"Set by the running pentest-agent ({setting} in its .env; restart it to change)."
                             if status == 200 else "The chatbot is still starting..."}
-        return {"editable": True, "hosts": list(self.scanner.hosts), "restarting": self.restarting}
+        return {"editable": True, "hosts": list(self.scanner.hosts), "restarting": self.restarting,
+                "scanner": getattr(self.scanner, "state", "up")}
 
 
 def start_backend(state: State, scanner_url: str, roles: str | None,
@@ -478,6 +552,13 @@ def make_handler(state: State):
             if hosts == state.scanner.hosts:
                 self._json(200, state.allowlist())
                 return
+            if getattr(state.scanner, "state", "up") == "starting":
+                # accepted at once; the scanner picks the new list up as soon as it is up (one restart)
+                state.scanner.queue_hosts(hosts)
+                self._json(200, {**state.allowlist(), "pending": True,
+                                 "note": "Saved. The scanner is still starting; it restarts once with this "
+                                         "list as soon as it is up."})
+                return
             with state.lock:
                 if state.restarting:
                     self._json(409, {"error": RESTARTING_TEXT, "restarting": True})
@@ -523,10 +604,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.url:
             scanner_url = a.url.rstrip("/")
-            if not healthy(scanner_url):
-                print(f"[ui] no ScopeGuard server at {scanner_url}", file=sys.stderr)
+            if urlsplit(scanner_url).scheme not in ("http", "https"):
+                print(f"[ui] --url must be an http(s) URL: {scanner_url}", file=sys.stderr)
                 return 2
-            print(f"[ui] using the scanner at {scanner_url}", file=sys.stderr)
+            print(f"[ui] using the scanner at {scanner_url}"
+                  + ("" if healthy(scanner_url) else " (not answering yet: MCP shows red until it does)"),
+                  file=sys.stderr)
         else:
             initial = a.allow if a.allow is not None else (env.get("CHATBOT_ALLOW") or "").split(",")
             hosts = []
@@ -539,10 +622,9 @@ def main(argv: list[str] | None = None) -> int:
                         return 2
             scanner_llm = not (a.no_scanner_llm or env.get("CHATBOT_NO_SCANNER_LLM", "").lower() == "true")
             scanner = Scanner(a.scanner_port or free_port(), hosts, scanner_llm)
-            print(f"[ui] starting the scanner on {scanner.base} (allowed: {', '.join(hosts) or 'demo app only'}"
-                  f"{'' if scanner_llm else '; without its own LLM steps'}) - log: {LOGS / 'chatbot-scanner.log'}",
-                  file=sys.stderr, flush=True)
-            scanner.start()
+            print(f"[ui] starting the scanner on {scanner.base} in the background (allowed: "
+                  f"{', '.join(hosts) or 'demo app only'}{'' if scanner_llm else '; without its own LLM steps'}) - "
+                  f"log: {LOGS / 'chatbot-scanner.log'}; MCP shows red until it is up", file=sys.stderr, flush=True)
             scanner_url = scanner.base
         for port in (a.port, a.backend_port):
             with socket.socket() as sock:
@@ -554,6 +636,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ui] starting the chatbot backend on 127.0.0.1:{a.backend_port} - log: "
               f"{LOGS / 'chatbot-mcp-api.log'}", file=sys.stderr, flush=True)
         procs.append(start_backend(state, scanner_url, a.roles, a.disable_tool))
+        if scanner:  # after the port checks: nothing is left running when the launcher gives up early
+            scanner.start_in_background()
         try:
             server = ExclusiveServer((a.host, a.port), make_handler(state))
         except OSError:

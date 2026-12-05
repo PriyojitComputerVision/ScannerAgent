@@ -67,6 +67,29 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
 .llm-quota.warn { color: var(--amber); }
 .llm-quota.bad { color: var(--crit); }
 .conn.bad { border-color: rgba(255, 77, 109, 0.5); color: var(--crit); }
+/* MCP status: green = up, red = starting, down, a required tool not active, or switched off.
+   Click it for the panel: the MCP switch and every tool's state and switch. */
+.mcp-box { position: relative; }
+.link-pill { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid rgba(255, 77, 109, 0.5);
+  color: var(--crit); border-radius: 999px; padding: 3px 10px; font: 600 12px var(--mono); cursor: pointer; }
+.link-pill .dot, .tool-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--crit); box-shadow: 0 0 6px rgba(255, 77, 109, 0.7); flex: none; }
+.link-pill.up { border-color: rgba(60, 240, 180, 0.45); color: var(--accent); }
+.link-pill.up .dot, .tool-dot.up { background: var(--accent); box-shadow: 0 0 6px rgba(60, 240, 180, 0.7); }
+.tool-dot.off { background: var(--muted); box-shadow: none; }
+.link-pill.off { text-decoration: line-through; opacity: 0.8; }
+.mcp-panel { position: absolute; top: calc(100% + 8px); right: 0; z-index: 20; width: 380px; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; padding: 12px; box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45); }
+.mcp-head { display: flex; align-items: center; gap: 8px; }
+.mcp-status { font: 12px var(--mono); color: var(--crit); flex: 1; }
+.mcp-status.up { color: var(--accent); }
+.mcp-detail { margin: 6px 0 8px; color: var(--text-2); font-size: 12px; }
+.mcp-tools { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.mcp-tools li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.tool-name { font: 12px var(--mono); flex: 1; }
+.tool-why { display: block; color: var(--muted); font: 11px var(--sans); }
+.tool-req { font: 10px var(--mono); color: var(--amber); border: 1px solid rgba(255, 181, 71, 0.5); border-radius: 999px; padding: 0 6px; }
+.mcp-tools button, .mcp-toggle { padding: 2px 10px; font-size: 12px; }
+.mcp-help { margin: 8px 0 0; color: var(--muted); font-size: 11px; }
 
 button {
   font: inherit;

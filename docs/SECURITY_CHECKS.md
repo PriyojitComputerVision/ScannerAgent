@@ -306,6 +306,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
 | `tests/test_js_secret_precision.py` | A client-side secret is reported once and only when it looks like one: an event table entry such as access_token: "access_token" (Supabase realtime) is a name, not a secret; the DAST engine's JS check and the sandbox check name the same rule on the same line, which dedupe merges into one finding. |
 | `tests/test_k8s_sandbox.py` | Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally. |
+| `tests/test_k8s_shutdown.py` | Server exit closes the Kubernetes sandbox at once: running kubectl / kind / docker commands end, this server's Jobs and pods are deleted, a half-made kind cluster is removed, and the kind node is stopped when no other ScopeGuard server on this host uses it (no real cluster: commands are faked). |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
@@ -320,6 +321,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_probe_checks.py` | Hand-written probe checks and the probe result cache. No real network: responses are built in memory or served by httpx.MockTransport. |
 | `tests/test_probe_context.py` | Probe planner context: chunked and summarized when too large, then the plan runs (no network). |
 | `tests/test_prompts.py` | Prompts live in a gitignored folder; a missing prompt must degrade to the deterministic fallbacks instead of crashing. |
+| `tests/test_pyversion.py` | Python version policy: 3.12-3.14 supported, 3.15+ work in progress, 3.11 and older refused. |
 | `tests/test_quiet_errors.py` | Expected failures are reported in plain words, not as tracebacks or cut-off tool output. |
 | `tests/test_rate_limit.py` | HTTP 429 handling: target links (engine + httpx transport), LLM retries, backend limits. |
 | `tests/test_recon_helpers.py` | Recon / crawl helpers: link extraction, scope filtering, discovery. |

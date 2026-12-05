@@ -25,3 +25,11 @@ def _scanner_llm_default():
     sc.set_scanner_use_llm(False)
     yield
     sc.set_scanner_use_llm(False)
+
+
+@pytest.fixture(autouse=True)
+def _no_offline_model(monkeypatch):
+    """No real model behind the MCP-down chat: tests that need one put a fake in build_offline_agent."""
+    def refuse(**kw):
+        raise RuntimeError("no offline model in tests")
+    monkeypatch.setattr(sc, "build_offline_agent", refuse)

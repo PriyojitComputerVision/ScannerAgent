@@ -66,6 +66,27 @@ kind node (`K8S_KIND_CLUSTER=scopeguard`), applies `k8s/sandbox.yaml` if the nam
 missing, ships the analyzer and runs the probe (at most `K8S_STARTUP_WAIT_SECONDS`). The start-up
 banner's **Code sandbox** line says where scans run. By hand: `uv run python -m scopeguard.k8s --bootstrap`.
 
+Two things the bring-up repairs on its own:
+- **A new API port after a restart.** Docker gives a restarted kind node a new random host port
+  for its API server (`docker port scopeguard-control-plane` shows it), while `~/.kube/config`
+  keeps the old one, so the API looks unreachable. The bring-up points the kubeconfig entry
+  `kind-scopeguard` (and only that one) at the published loopback port.
+- **A half-made node.** A `kind create` cut short (Ctrl+C, the server stopping) can leave a node
+  container that runs but was never initialised (no `/var/lib/kubelet/config.yaml`): it can never
+  serve. The bring-up says so at once instead of waiting `K8S_STARTUP_WAIT_SECONDS`, and with
+  `K8S_AUTO_CREATE_CLUSTER=true` deletes it (`kind delete cluster --name scopeguard`) and creates
+  the cluster again. By hand: `kind delete cluster --name scopeguard`, then start the server.
+
+**Ctrl+C closes it again, at once** (`k8s.shutdown`, from the server's lifespan): every `kubectl` / `kind` /
+`docker` command still running is ended (they run in their own process group, so Ctrl+C no longer cuts a
+`kind create` half way: the server ends it and deletes the half-made cluster), no new one starts, this
+server's sandbox Jobs and pods are deleted (`--grace-period=0`), and with `K8S_STOP_NODE_ON_EXIT=true`
+(default) the kind node is stopped (`docker stop`) unless another ScopeGuard server on this machine still
+uses it (marker files in `~/.cache/scopeguard/k8s-users/`). The log says what happened: "Kubernetes sandbox
+closed: N command(s) stopped, N Job(s) deleted, node scopeguard-control-plane stopped". The next start starts
+the node again. The MCP chatbot stops its scanner politely (Ctrl+Break / SIGTERM) so this runs, and keeps the
+node up while it only restarts the scanner for a new allowlist.
+
 ## Looking at it
 
 - `kubectl -n scopeguard-sandbox get jobs,pods -w`: scan Jobs appearing and being removed

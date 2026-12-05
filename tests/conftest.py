@@ -171,6 +171,10 @@ def _reset_backend_rate_limits():
     websocket_server.ws_queue.reset()
     websocket_server.http_queue.reset()
     llm.reset_rate_limit_cooldown()
+    from scopeguard import k8s
+
+    k8s._STOPPING.clear()  # a TestClient lifespan's shutdown marks the k8s helpers as stopping
+    k8s._CREATING.clear()
 
 
 @pytest.fixture(autouse=True)

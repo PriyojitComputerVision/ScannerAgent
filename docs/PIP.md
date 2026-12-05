@@ -23,7 +23,17 @@ without that confirmation (`--i-have-authorization`, `authorization_confirmed: t
 
 ## Install
 
-The package needs **Python 3.12, 3.13 or 3.14** (not 3.11; 3.15 once its dependencies ship wheels) and **pip**. uv is not needed: the
+The package needs **Python 3.12, 3.13 or 3.14** and **pip**. pip refuses other versions
+(`requires-python`). Check an interpreter with `scopeguard-pycheck` (or `python -m scopeguard.pyversion`;
+exit 0 = supported, 1 = not); every command also prints a warning on stderr when run outside that range:
+
+| Python | Status |
+| --- | --- |
+| 3.12, 3.13, 3.14 | Supported. |
+| 3.15 and later | Does not meet the requirements yet. Work is in progress (some dependencies have no wheels for it yet); contributions are welcome. |
+| 3.11 and earlier | Does not meet the requirements, and is not accepted for further development. |
+
+ uv is not needed: the
 commands are normal executables that pip creates, every child process the agent starts uses the
 same Python, and the code tools (ruff, mypy, bandit, radon, pip-audit) come as dependencies. Use a
 virtual environment:
@@ -33,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.5-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.6-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -252,7 +262,8 @@ uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --url http:
 The chatbot signs its API token with the scanner's key, so point it at the same key pair:
 `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` in the repo's main `.env` = the scanner's
 `keys/jwt_private.pem` and `keys/jwt_public.pem`. With `--url` the scanner's `.env` decides the
-allowlist. See [`chatbots/README.md`](../chatbots/README.md).
+allowlist. The chat page opens even before the scanner is up: its MCP light stays red
+until it answers. See [`chatbots/README.md`](../chatbots/README.md).
 
 ## Upgrading and uninstalling
 

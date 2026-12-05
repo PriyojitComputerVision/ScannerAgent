@@ -45,7 +45,7 @@ def test_ctrl_c_ending_kubectl_is_an_interruption_not_a_cluster_fault(monkeypatc
     from scopeguard import k8s
 
     monkeypatch.setattr(k8s, "_kubectl", lambda: "kubectl")
-    monkeypatch.setattr(k8s.subprocess, "run",
+    monkeypatch.setattr(k8s, "_exec",
                         lambda args, **kw: subprocess.CompletedProcess(args, code, b"", b""))
     with pytest.raises(k8s.CommandInterrupted):
         k8s._run(["kubectl", "version"])

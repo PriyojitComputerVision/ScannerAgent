@@ -28,6 +28,19 @@
       </span>
       <small class="llm-quota" id="llm-quota"></small>
     </div>
+    <div class="mcp-box">
+      <button type="button" class="link-pill down" id="mcp-pill" aria-expanded="false" aria-controls="mcp-panel" title="MCP: checking&hellip;"><span class="dot" aria-hidden="true"></span>MCP</button>
+      <div class="mcp-panel" id="mcp-panel" role="dialog" aria-label="MCP and its tools" hidden>
+        <div class="mcp-head">
+          <strong>MCP</strong>
+          <span class="mcp-status" id="mcp-status"></span>
+          <button type="button" class="ghost mcp-toggle" id="mcp-toggle"></button>
+        </div>
+        <p class="mcp-detail" id="mcp-detail"></p>
+        <ul class="mcp-tools" id="mcp-tools"></ul>
+        <p class="mcp-help">A <b>required</b> tool that is off or down makes the whole MCP red. Switches last until the chatbot restarts (start values: CHATBOT_MCP_ENABLED, CHATBOT_DISABLED_TOOLS, CHATBOT_REQUIRED_TOOLS).</p>
+      </div>
+    </div>
     <div class="conn" id="conn">connecting&hellip;</div>
     <button type="button" id="new-chat" class="ghost">New chat</button>
   </header>

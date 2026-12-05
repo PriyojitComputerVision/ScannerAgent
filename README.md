@@ -1051,6 +1051,10 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   **Ctrl+C** also ends the `kubectl` a sandbox check is running at that moment: that is logged as
   "Kubernetes sandbox check stopped: kubectl was interrupted (Ctrl+C) while the server stops" (info), never as
   "sandbox not available". A failed `kubectl` that printed nothing is reported with its exit code.
+* **Closed at exit**: on Ctrl+C the server ends its running `kubectl` / `kind` / `docker` commands at once (a
+  bring-up never keeps a stopping server alive), deletes its own sandbox Jobs and pods, removes a kind cluster it
+  was still creating, and stops the kind node (`K8S_STOP_NODE_ON_EXIT=true`) when no other ScopeGuard server on
+  this machine uses it. Details: [k8s/README.md](k8s/README.md#every-day).
 * **Retried until ready**: while the cluster is down (Docker or the kind node started later), the server retries
   the bring-up every `K8S_RETRY_SECONDS` (60; 0 = start-up only) and switches new scans to Kubernetes Jobs once
   it is ready, without a restart. The console's Source code SAST card refreshes itself (10 s while not ready, 30 s
@@ -1427,9 +1431,14 @@ uses the scanner's MCP server as its tools:
 - **Streaming:** scan steps stream live.
 - **Results:** the scanner's own result block is shown, and the model explains it.
 - **Interfaces:** one command (`chatbots/ui/serve_ui.py`) starts the scanner, the
-  chatbot and a browser UI where you add any number of allowed targets. The page stays
-  locked until the chatbot is up, and again while the scanner restarts with a new
-  allowlist. A terminal version and a single Dockerfile are included.
+  chatbot and a browser UI where you add any number of allowed targets. The page opens at
+  once and the scanner starts in the background: the **MCP** light in the header is red until
+  the scanner's MCP answers with every required tool (`CHATBOT_REQUIRED_TOOLS`) and green once
+  it does. Click it for the MCP panel: switch MCP or any single chat tool off or on
+  (`CHATBOT_MCP_ENABLED`, `CHATBOT_DISABLED_TOOLS` set the start). While MCP is red the chat answers
+  that it cannot process the request now, without calling the model; a tool that is off is named
+  in the model's prompt as not active. The page is locked while the scanner
+  restarts with a new allowlist. A terminal version and a single Dockerfile are included.
 - **Separate project:** it has its own uv project and venv, because `langchain-mcp-adapters`
   needs the MCP 1.x client.
 - **Settings:** it uses the Groq key and model from this repo's `.env`.
@@ -1594,7 +1603,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

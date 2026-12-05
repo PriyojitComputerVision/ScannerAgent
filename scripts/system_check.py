@@ -57,11 +57,11 @@ def guarded(group: str, name: str):
 # ----------------------------------------------------------------------------- environment
 @guarded("environment", "python")
 def check_python():
-    v = sys.version_info
-    ok = v.major == 3 and 12 <= v.minor <= 14
-    record("environment", "python", PASS if ok else FAIL,
-           f"{sys.version.split()[0]} on {sys.platform}"
-           + ("" if ok else " (the project needs Python 3.12, 3.13 or 3.14: uv sync)"))
+    from scopeguard import pyversion
+
+    problem = pyversion.message()
+    record("environment", "python", FAIL if problem else PASS,
+           f"{sys.version.split()[0]} on {sys.platform}" + (f": {problem}" if problem else ""))
 
 
 @guarded("environment", "dependencies")

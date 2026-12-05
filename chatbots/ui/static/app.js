@@ -824,8 +824,11 @@ function setAllowStatus(text, isError) {
   allowStatus.className = 'allow-status' + (isError ? ' err' : '');
 }
 
+let scannerState = 'up'; // starting | up | failed | stopped (GET /api/allowlist "scanner")
+
 function renderAllowlist(data) {
   allowedHosts = data.hosts || [];
+  scannerState = data.scanner || 'up';
   const chips = [];
   (data.hosts || []).forEach((host) => {
     const chip = el('span', 'chip', host);
@@ -846,6 +849,16 @@ function renderAllowlist(data) {
 
 async function changeAllowlist(body) {
   const buttons = allowForm.querySelectorAll('button, input');
+  if (scannerState === 'starting') {
+    // nothing restarts yet: the server keeps the list and the scanner starts once with it, so the page
+    // (and the message box) stays usable
+    const r = await api('POST', 'allowlist', body);
+    if (!r.ok) { setAllowStatus(r.data.error || ('error ' + r.status), true); return; }
+    renderAllowlist(r.data);
+    setAllowStatus(r.data.note || 'saved', false);
+    allowInput.value = '';
+    return;
+  }
   buttons.forEach((b) => { b.disabled = true; });
   setAllowStatus('restarting the scanner with the new allowlist…', false);
   restartingHere = true;
@@ -854,7 +867,7 @@ async function changeAllowlist(body) {
     const r = await api('POST', 'allowlist', body);
     if (!r.ok) { setAllowStatus(r.data.error || ('error ' + r.status), true); return; }
     renderAllowlist(r.data);
-    setAllowStatus('scanner ready', false);
+    setAllowStatus(r.data.pending ? (r.data.note || 'saved') : 'scanner ready', false);
     allowInput.value = '';
   } finally {
     buttons.forEach((b) => { b.disabled = false; });
@@ -868,6 +881,12 @@ async function watchRestart() {
   if (document.hidden || restartingHere || notReady === 'starting') return;
   const r = await api('GET', 'allowlist');
   if (!r.ok) return;
+  const was = scannerState;
+  scannerState = r.data.scanner || scannerState;
+  if (was === 'starting' && scannerState === 'up') {
+    renderAllowlist(r.data);
+    setAllowStatus('scanner up with this list', false); // the list saved during start-up is applied
+  }
   if (r.data.restarting && notReady === null) {
     setReady('restarting');
     setAllowStatus('another tab is restarting the scanner with a new allowlist…', false);
@@ -901,19 +920,21 @@ async function info() {
     if (r.ok) {
       const d = r.data;
       conn.className = 'conn ok';
-      conn.textContent = 'MCP ' + d.endpoint + ' · roles ' + (d.roles || []).join(',');
+      // the chatbot backend answers; whether the scanner's MCP is up is the MCP light's job
+      conn.textContent = 'Chatbot ready · roles ' + (d.roles || []).join(',');
       chatRoles = Array.isArray(d.roles) ? d.roles.map(String) : [];
       attachBtn.disabled = !isAdmin();
       attachBtn.title = isAdmin() ? 'Attach source code (.zip, max 10 MB; analysed in the web scan; Python only for now, other files marked partial)'
         : 'Code uploads ' + ADMIN_HINT;
       const tools = d.tools || {};
-      conn.title = 'Allowlisted: ' + (Array.isArray(d.allowlisted) ? d.allowlisted.join(', ') : d.allowlisted)
+      conn.title = 'Scanner MCP endpoint: ' + d.endpoint + '\nAllowlisted: ' + (Array.isArray(d.allowlisted) ? d.allowlisted.join(', ') : d.allowlisted)
         + (d.scanner_llm === false ? ' · scanner without LLM steps' : '')
         + '\nTools on: ' + ((tools.enabled || []).join(', ') || 'none')
         + ((tools.disabled_here || []).length ? '\nSwitched off here: ' + tools.disabled_here.join(', ') : '')
         + ((tools.not_offered_by_server || []).length
           ? '\nNot offered by the server: ' + tools.not_offered_by_server.join(', ') : '');
       loadLlm(); // the backend answers now: show the LLM switch (the first try may come before it is up)
+      renderMcp(d.mcp);
       setReady(null);
       return;
     }
@@ -923,6 +944,100 @@ async function info() {
     await new Promise((res) => setTimeout(res, 2000));
   }
 }
+// ---------------------------------------------------------------- MCP status + tools
+// The page and the chatbot start before the scanner: MCP stays red until the scanner's MCP answers,
+// its tools are loaded and every REQUIRED tool is active; then it turns green. While it is red the
+// chat answers that it cannot process requests now (the backend does that without calling the
+// model). Click the light for the panel: switch MCP, or any single tool, off or on (until the chatbot
+// restarts). A required tool switched off makes MCP red; another tool switched off is only left out,
+// and the model is told it is not active (it then says it cannot process requests that need it).
+const MCP_STATE_TEXT = {
+  up: 'up', connecting: 'starting: waiting for the scanner', down: 'not available', off: 'switched off',
+};
+const mcpPill = document.getElementById('mcp-pill');
+const mcpPanel = document.getElementById('mcp-panel');
+const mcpStatus = document.getElementById('mcp-status');
+const mcpDetail = document.getElementById('mcp-detail');
+const mcpToggle = document.getElementById('mcp-toggle');
+const mcpTools = document.getElementById('mcp-tools');
+let mcpState = null; // the last /api/mcp answer
+
+function stateText(v) {
+  if (v.status === 'down' && (v.required_down || []).length) return 'down: required tool not active';
+  return MCP_STATE_TEXT[v.status] || v.status;
+}
+
+function toolRow(t) {
+  const li = el('li');
+  const dot = el('span', 'tool-dot ' + t.status);
+  dot.title = t.status;
+  const name = el('span', 'tool-name', t.name);
+  if (t.why) name.appendChild(el('span', 'tool-why', t.why));
+  li.appendChild(dot);
+  li.appendChild(name);
+  if (t.required) {
+    const req = el('span', 'tool-req', 'required');
+    req.title = 'MCP is red while this tool is off or down';
+    li.appendChild(req);
+  }
+  const btn = el('button', 'ghost', t.enabled ? 'Turn off' : 'Turn on');
+  btn.type = 'button';
+  btn.addEventListener('click', () => switchMcp({ tool: t.name, enabled: !t.enabled }));
+  li.appendChild(btn);
+  return li;
+}
+
+function renderMcp(view) {
+  if (!view || !view.status) return;
+  const before = mcpState;
+  mcpState = view;
+  const text = stateText(view);
+  mcpPill.classList.toggle('up', !!view.ok);
+  mcpPill.classList.toggle('down', !view.ok);
+  mcpPill.classList.toggle('off', view.enabled === false);
+  mcpPill.title = 'MCP: ' + text + (view.detail ? ' (' + view.detail + ')' : '')
+    + (view.endpoint ? '\n' + view.endpoint : '') + '\nClick for MCP and its tools.';
+  mcpStatus.textContent = text;
+  mcpStatus.classList.toggle('up', !!view.ok);
+  mcpDetail.textContent = view.detail || '';
+  mcpToggle.textContent = view.enabled === false ? 'Turn MCP on' : 'Turn MCP off';
+  mcpTools.replaceChildren(...(view.tools || []).map(toolRow));
+  if (before && before.ok !== view.ok) {
+    add(el('div', view.ok ? 'line' : 'line err', view.ok
+      ? 'note: MCP is up: the chat can use the scanner now.'
+      : 'note: MCP is ' + text + (view.detail ? ' (' + view.detail + ')' : '')
+        + ': the chat cannot process requests until it is green again.'));
+  }
+}
+
+async function loadMcp() {
+  const r = await api('GET', 'mcp');
+  if (r.ok) renderMcp(r.data);
+}
+
+async function switchMcp(body) {
+  const buttons = mcpPanel.querySelectorAll('button');
+  buttons.forEach((b) => { b.disabled = true; });
+  const r = await api('POST', 'mcp', body);
+  buttons.forEach((b) => { b.disabled = false; });
+  if (r.ok) {
+    renderMcp(r.data); // adds the note when the light changes
+    const what = body.tool ? 'Tool ' + body.tool : 'MCP';
+    add(el('div', 'line', 'note: ' + what + ' switched ' + (body.enabled ? 'on.' : 'off.')));
+  } else {
+    add(el('div', 'line err', 'MCP switch refused: ' + String(r.data.error || ('error ' + r.status)).slice(0, 300)));
+  }
+}
+
+mcpPill.addEventListener('click', () => {
+  mcpPanel.hidden = !mcpPanel.hidden;
+  mcpPill.setAttribute('aria-expanded', String(!mcpPanel.hidden));
+});
+mcpToggle.addEventListener('click', () => switchMcp({ enabled: !(mcpState && mcpState.enabled !== false) }));
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !mcpPanel.hidden) { mcpPanel.hidden = true; mcpPill.setAttribute('aria-expanded', 'false'); }
+});
+
 // ---------------------------------------------------------------- LLM provider switch
 // Groq | OpenRouter for the chat model and the scanner (POST /api/llm; until the chatbot restarts,
 // the repo's .env is unchanged). The note shows the active provider's calls left today (daily cap,
@@ -1046,6 +1161,13 @@ signIn().then(() => {
   loadLlm();
   setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
   setInterval(watchRestart, 3000);
+  setInterval(() => { if (!document.hidden && notReady !== 'starting') loadMcp(); }, 3000);
+  // polling pauses while the tab is hidden: back in view, the MCP light and allowlist update at once
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden || notReady === 'starting') return;
+    loadMcp();
+    loadAllowlist();
+  });
 });
 
 setReady('starting'); // locked until info() hears from the chatbot
