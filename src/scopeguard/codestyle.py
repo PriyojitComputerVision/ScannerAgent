@@ -297,7 +297,9 @@ def _lint_checks(tree: ast.Module, hits: dict[str, list[int]]) -> None:
             _unused_variables(node, hits)
 
 
-_NOQA = re.compile(r"#\s*noqa(?::\s*(?P<codes>[A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*))?", re.IGNORECASE)
+# No nested quantifier (ReDoS rule): the codes are one run of letters, digits, commas and spaces, split below;
+# words after the codes (a reason such as "long URL") become tokens that match no code.
+_NOQA = re.compile(r"#\s*noqa(?::\s*(?P<codes>[A-Z]+[0-9]+[A-Z0-9\s,]*))?", re.IGNORECASE)
 
 
 def _suppressed(lines: list[str], line_no: int, code: str) -> bool:
