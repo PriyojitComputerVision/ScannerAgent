@@ -249,15 +249,25 @@ _PROBE_CACHE: dict[tuple, tuple[float, bool, str]] = {}
 # Some CNIs program a NetworkPolicy a moment after a pod starts, so a short-lived pod can get
 # out before enforcement: the probe tries every target from the first instant and again over a
 # few seconds, and ONE successful connection anywhere means "not enforced".
-_PROBE = ("import json,os,socket,time\n"
-          "t=(('api',(os.environ.get('KUBERNETES_SERVICE_HOST','10.96.0.1'),"
-          "int(os.environ.get('KUBERNETES_SERVICE_PORT','443')))),('internet',('1.1.1.1',443)))\n"
+# Every attempt runs in its own thread, started at 0 / 0.5 / 1.5 / 3.5 s (a NetworkPolicy applied a
+# moment ago gets the same few seconds to show a hole as before), each with a 3 s connect timeout:
+# about 6.5 s in all instead of the ~27 s the same attempts took one after another. One
+# "connected" anywhere = not isolated.
+_PROBE = ("import json,os,socket,threading,time\n"
+          "t=(('api',(os.environ.get('KUBERNETES_SERVICE_HOST','10.96.0.1'),int(os.environ.get('KUBERNETES_SERVICE_PORT','443')))),('internet',('1.1.1.1',443)))\n"
           "r={k:'untested' for k,_ in t}\n"
-          "for d in (0,0.5,1,2):\n"
-          " time.sleep(d)\n"
-          " for k,h in t:\n"
-          "  try:\n   socket.create_connection(h,timeout=3).close(); r[k]='connected'\n"
-          "  except OSError as e:\n   r[k]=r[k] if r[k]=='connected' else 'blocked:'+type(e).__name__\n"
+          "lock=threading.Lock()\n"
+          "def tryit(k,h,at):\n"
+          " time.sleep(at)\n"
+          " try:\n"
+          "  socket.create_connection(h,timeout=3).close(); v='connected'\n"
+          " except OSError as e:\n"
+          "  v='blocked:'+type(e).__name__\n"
+          " with lock:\n"
+          "  r[k]=r[k] if r[k]=='connected' else v\n"
+          "th=[threading.Thread(target=tryit,args=(k,h,at)) for at in (0,0.5,1.5,3.5) for k,h in t]\n"
+          "[x.start() for x in th]\n"
+          "[x.join() for x in th]\n"
           "print('SCOPEGUARD_PROBE '+json.dumps(r))")
 
 
