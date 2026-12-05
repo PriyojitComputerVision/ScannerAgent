@@ -73,3 +73,31 @@ def test_ui_launcher_forwards_the_llm_switch():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert "llm" in mod.API_GET and "llm" in mod.API_POST
+
+
+def test_the_ui_scanner_starts_on_plain_http_and_waits_past_the_sandbox_bring_up(monkeypatch):
+    """TLS_MODE=auto/on in the repo .env must not make the private scanner speak https while the
+    launcher polls http://127.0.0.1:<port>/healthz (it would never look healthy)."""
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location("serve_ui", pathlib.Path(__file__).parents[1] / "ui" / "serve_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    seen = {}
+
+    class Proc:
+        def poll(self):
+            return None
+
+    def popen(cmd, **kw):
+        seen["env"] = kw["env"]
+        return Proc()
+
+    monkeypatch.setattr(mod.subprocess, "Popen", popen)
+    monkeypatch.setattr(mod, "healthy", lambda base: True)
+    monkeypatch.setattr(mod, "LOGS", pathlib.Path(__import__("tempfile").mkdtemp()))
+    scanner = mod.Scanner(12345, ["demo"], scanner_llm=True)
+    scanner.start()
+    assert seen["env"]["TLS_MODE"] == "off" and scanner.base.startswith("http://")
+    assert mod.SCANNER_START_SECONDS > 180  # K8S_STARTUP_WAIT_SECONDS default

@@ -180,6 +180,9 @@ class ExclusiveServer(ThreadingHTTPServer):
 # =============================================================================
 # The scanner (pentest-agent), restarted with a new allowlist when you change it
 # =============================================================================
+SCANNER_START_SECONDS = 300
+
+
 class Scanner:
     def __init__(self, port: int, hosts: list[str], scanner_llm: bool):
         self.port, self.hosts, self.scanner_llm = port, list(hosts), scanner_llm
@@ -188,7 +191,8 @@ class Scanner:
         self.lock = threading.Lock()
 
     def start(self) -> None:
-        env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts)}
+        env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts),
+               "TLS_MODE": "off"}  # this private scanner stays on loopback http, whatever .env says (env beats .env)
         if not self.scanner_llm:
             env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
         LOGS.mkdir(parents=True, exist_ok=True)
@@ -197,7 +201,9 @@ class Scanner:
                "--no-browser", "--no-target", "--host", "127.0.0.1", "--port", str(self.port)]
         self.proc = subprocess.Popen(cmd, cwd=REPO, env=child_env(env), stdout=log, stderr=subprocess.STDOUT,  # nosec B603 - our own interpreter and module, no shell
                                      **POPEN_GROUP)
-        deadline = time.monotonic() + 180
+        # Longer than the scanner's own Kubernetes sandbox bring-up (K8S_STARTUP_WAIT_SECONDS, 180 s by
+        # default), which runs before it answers /healthz.
+        deadline = time.monotonic() + SCANNER_START_SECONDS
         while not healthy(self.base):
             if self.proc.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}")
