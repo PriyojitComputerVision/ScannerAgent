@@ -299,7 +299,7 @@ def fake_cluster(monkeypatch):
     fake = FakeKubectl()
     monkeypatch.setattr(k8s, "_run", fake)
     monkeypatch.setattr(k8s, "cluster_status", lambda cfg: (True, "ok"))
-    monkeypatch.setattr(k8s.subprocess, "run", lambda args, input=None, **kw: fake.stdins.append(input))
+    monkeypatch.setattr(k8s, "_exec", lambda args, input=None, **kw: fake.stdins.append(input))
     monkeypatch.setattr(k8s, "_kubectl", lambda: "kubectl")
     return fake
 
@@ -426,6 +426,12 @@ class FakeBringUp:
         if args[1] == "start":
             self.started = True
             return subprocess.CompletedProcess(args, 0, "", "")
+        if args[1] == "exec":  # the node was initialised (kubelet config present): not half-made
+            return subprocess.CompletedProcess(args, 0, "", "")
+        if args[1] == "port":  # published API port; the kubeconfig entry below already matches it
+            return subprocess.CompletedProcess(args, 0, "127.0.0.1:6443\n", "")
+        if args[:2] == ["kubectl", "config"]:
+            return subprocess.CompletedProcess(args, 0, "https://127.0.0.1:6443", "")
         raise AssertionError(args)
 
 
@@ -436,7 +442,7 @@ def test_bootstrap_starts_the_kind_node_applies_manifests_and_probes(monkeypatch
     monkeypatch.setattr(k8s, "_run", fake.run)
     monkeypatch.setattr(k8s, "_kubectl", lambda: "kubectl")
     monkeypatch.setattr(k8s.shutil, "which", lambda name: name)
-    monkeypatch.setattr(k8s.subprocess, "run", fake.docker)
+    monkeypatch.setattr(k8s, "_exec", fake.docker)
     monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
     monkeypatch.setattr(k8s, "cluster_status", lambda cfg: (True, "ok"))
     res = _REAL_BOOTSTRAP(k8s.K8sConfig(), kind_cluster="scopeguard", manifests=str(manifests), wait_seconds=5)
@@ -482,7 +488,7 @@ def test_bootstrap_creates_a_missing_kind_cluster_and_installs_checked_calico(mo
     monkeypatch.setattr(k8s, "_kubectl", lambda: "kubectl")
     monkeypatch.setattr(k8s, "_kind", lambda: "kind")
     monkeypatch.setattr(k8s.shutil, "which", lambda name: name)
-    monkeypatch.setattr(k8s.subprocess, "run", docker)
+    monkeypatch.setattr(k8s, "_exec", docker)
     monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
     monkeypatch.setattr(k8s, "cluster_status", lambda cfg: (True, "ok"))
     kind_cfg = tmp_path / "kind.yaml"

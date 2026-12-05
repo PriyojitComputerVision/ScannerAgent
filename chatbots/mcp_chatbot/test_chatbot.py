@@ -322,10 +322,12 @@ async def test_the_model_is_told_which_tools_are_on():
             seen.append(str(messages[0].content))  # the system prompt
             return super()._generate(messages, *a, **k)
 
-    eng = sc.Engine(sc.build_agent([start_scan], model=Recording(messages=iter([AIMessage(content="hi")]))))
+    eng = sc.Engine(sc.build_agent([start_scan], model=Recording(messages=iter([AIMessage(content="hi")])),
+                                   inactive={"list_reports": "switched off by the operator"}))
     await eng.send("t7", "what can you do?", lambda e: None)
-    assert seen and "Tools switched on in this session: start_scan." in seen[0]
-    assert "never call it" in seen[0]
+    assert seen and "Tools active now: start_scan." in seen[0]
+    assert "Not active now: list_reports (switched off by the operator)." in seen[0]
+    assert "must never be called" in seen[0] and "cannot process this request now" in seen[0]
 
 
 def test_result_block_shows_the_code_sast_step_and_marks_non_python_files():

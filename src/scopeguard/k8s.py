@@ -24,12 +24,16 @@ Job / pod hardening (see :func:`job_manifest`):
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess  # nosec B404 - fixed argument lists only, never a shell
+import sys
+import threading
 import time
 from dataclasses import dataclass
 
@@ -114,11 +118,95 @@ INTERRUPTED_EXIT_CODES = frozenset({0xC000013A, 0xC000013A - (1 << 32), 130, -2}
 
 
 class CommandInterrupted(OSError):
-    """kubectl / kind / docker was ended by Ctrl+C (the server is stopping)."""
+    """kubectl / kind / docker was ended by Ctrl+C or by the server stopping."""
+
+
+# --------------------------------------------------------------------------- tracked commands
+# Every kubectl / kind / docker command runs through _exec: it is tracked, so shutdown() can end the
+# ones still running at once (a `kind create cluster` takes minutes and would otherwise keep the
+# stopping server alive), and no new one starts once the server is stopping. The children get their
+# own process group: Ctrl+C in the server's console no longer cuts a kind create half way (that left a
+# half-made node behind); the server ends them itself, and removes a half-made cluster.
+_PROCS: set[subprocess.Popen] = set()
+_PROCS_LOCK = threading.Lock()
+_STOPPING = threading.Event()
+_CLEANUP = threading.local()  # shutdown()'s own cleanup commands may still run
+_CREATING: dict[str, bool] = {}  # kind cluster -> a `kind create` of this process is running
+
+
+def mark_stopping() -> None:
+    """The server is stopping (its signal handler calls this first): no new command starts and a
+    command that fails from now on is an interruption, not a cluster fault."""
+    _STOPPING.set()
+
+
+def stopping() -> bool:
+    return _STOPPING.is_set()
+
+
+def _group_kwargs() -> dict:
+    if sys.platform == "win32":
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+    return {"start_new_session": True}
+
+
+def _exec(args: list[str], *, input: bytes | str | None = None, timeout: float | None = None,
+          capture_output: bool = False, check: bool = False, **kw) -> subprocess.CompletedProcess:
+    """subprocess.run for kubectl / kind / docker, tracked so that shutdown() can stop it."""
+    name = os.path.basename(str(args[0]))
+    if _STOPPING.is_set() and not getattr(_CLEANUP, "active", False):
+        raise CommandInterrupted(f"{name} not started: the server is stopping")
+    if capture_output:
+        kw.setdefault("stdout", subprocess.PIPE)
+        kw.setdefault("stderr", subprocess.PIPE)
+    if input is not None:
+        kw["stdin"] = subprocess.PIPE
+    proc = subprocess.Popen(args, **_group_kwargs(), **kw)  # nosec B603 - kubectl/kind/docker argument lists built here, no shell
+    with _PROCS_LOCK:
+        _PROCS.add(proc)
+    try:
+        out, err = proc.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        proc.communicate()
+        raise
+    finally:
+        with _PROCS_LOCK:
+            _PROCS.discard(proc)
+    if proc.returncode != 0 and _STOPPING.is_set() and not getattr(_CLEANUP, "active", False):
+        raise CommandInterrupted(f"{name} was stopped: the server is stopping")
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """End a command and everything it started (kind runs docker, which runs more)."""
+    if proc.poll() is not None:
+        return
+    try:
+        if sys.platform == "win32":
+            taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+            subprocess.run([taskkill, "/PID", str(proc.pid), "/T", "/F"], capture_output=True,  # nosec B603 - fixed system binary, no shell
+                           timeout=15, check=False)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    with contextlib.suppress(OSError):
+        proc.kill()
+
+
+def stop_commands() -> int:
+    """mark_stopping() and end every command still running. Returns how many were ended."""
+    mark_stopping()
+    with _PROCS_LOCK:
+        running = [p for p in _PROCS if p.poll() is None]
+    for proc in running:
+        _kill_tree(proc)
+    return len(running)
 
 
 def _run(args: list[str], *, input_: bytes | None = None, timeout: float = 60.0) -> subprocess.CompletedProcess:
-    done = subprocess.run(args, input=input_, capture_output=True, timeout=timeout, check=False)  # nosec B603 - kubectl/kind/docker argument lists built here, no shell
+    done = _exec(args, input=input_, capture_output=True, timeout=timeout, check=False)
     if done.returncode in INTERRUPTED_EXIT_CODES:
         raise CommandInterrupted(f"{os.path.basename(str(args[0]))} was interrupted (Ctrl+C)")
     return done
@@ -493,9 +581,9 @@ def run_job(stdin: bytes, *, cfg: K8sConfig, memory_mb: int, timeout: int, args:
         pod_name = (pod.get("metadata") or {}).get("name", "")
         attach_timed_out = False
         try:
-            subprocess.run([*base, "attach", "-i", "-q", "-c", CONTAINER, f"pod/{pod_name}"], input=stdin,  # nosec B603 - resolved kubectl, no shell
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-                           timeout=max(5.0, deadline - time.monotonic()))
+            _exec([*base, "attach", "-i", "-q", "-c", CONTAINER, f"pod/{pod_name}"], input=stdin,
+                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                  timeout=max(5.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             attach_timed_out = True
         term = None
@@ -543,6 +631,8 @@ CALICO_MAX_BYTES = 4 * 1024 * 1024
 KIND_CREATE_TIMEOUT = 600
 CALICO_ROLLOUT_SECONDS = 420
 MISSING_NODE = "no kind node container"
+HALF_MADE_NODE = "half-made kind node"
+DEFAULT_CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cache", "scopeguard")
 
 
 def _kind() -> str | None:
@@ -638,9 +728,13 @@ def _create_kind_cluster(cluster: str, kind_config: str | None, cfg: K8sConfig, 
     args = [kind, "create", "cluster", "--name", cluster]
     if kind_config and os.path.isfile(kind_config):
         args += ["--config", kind_config]
+    _CREATING[cluster] = True  # a half-made cluster is removed if the server stops meanwhile
     try:
-        made = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KIND_CREATE_TIMEOUT, check=False)  # nosec B603 - resolved kind binary, no shell
-    except CommandInterrupted:  # Ctrl+C: bootstrap reports it as an interruption
+        made = _exec(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KIND_CREATE_TIMEOUT, check=False)
+        if made.returncode in INTERRUPTED_EXIT_CODES:
+            raise CommandInterrupted("kind was interrupted (Ctrl+C)")
+        _CREATING.pop(cluster, None)
+    except CommandInterrupted:  # Ctrl+C / server stopping: bootstrap reports it as an interruption
         raise
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"kind create failed: {exc.__class__.__name__}"
@@ -663,25 +757,74 @@ def _start_kind_node(cluster: str, wait_seconds: int, cfg: K8sConfig) -> str:
     if not _on_host():
         return "running inside a container: the local kind node is not started from here"
     try:
-        state = subprocess.run([docker, "inspect", "-f", "{{.State.Running}}", node], capture_output=True,  # nosec B603 - resolved docker binary, no shell
-                               text=True, timeout=20, check=False)
+        state = _exec([docker, "inspect", "-f", "{{.State.Running}}", node], capture_output=True,
+                      text=True, timeout=20, check=False)
         if state.returncode != 0:
             return f"{MISSING_NODE} {node!r} (create one: kind create cluster --name {cluster})"
         if state.stdout.strip() != "true":
-            started = subprocess.run([docker, "start", node], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,  # nosec B603 - resolved docker binary, no shell
-                                     check=False)
+            started = _exec([docker, "start", node], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=60, check=False)
             if started.returncode != 0:
                 return f"could not start {node}: {started.stderr.strip()[-200:]}"
     except CommandInterrupted:  # Ctrl+C: bootstrap reports it as an interruption
         raise
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"docker failed: {exc.__class__.__name__}"
+    if _half_made(node, docker):
+        return (f"{HALF_MADE_NODE} {node!r}: kind create was interrupted before kubeadm ran, so it can "
+                f"never serve (remove it: kind delete cluster --name {cluster})")
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
+        # a restarted node gets a new random host port for its API: point kind-<cluster> at it
+        _refresh_kind_server(cluster, docker)
         if _api_ready(cfg):
             return "started"
         time.sleep(2)
     return f"{node} started but the API server was not ready within {wait_seconds}s"
+
+
+def _half_made(node: str, docker: str) -> bool:
+    """True for a kind node whose ``kind create`` stopped before kubeadm wrote the kubelet config:
+    the container runs, but no API server will ever start in it. Unknown (exec failed) = False."""
+    try:
+        probe = _exec([docker, "exec", node, "test", "-f", "/var/lib/kubelet/config.yaml"],
+                      capture_output=True, text=True, timeout=20, check=False)
+    except CommandInterrupted:
+        raise
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return probe.returncode == 1  # test: 1 = file missing; anything else (exec error) = unknown
+
+
+def _refresh_kind_server(cluster: str, docker: str) -> str | None:
+    """Point the kubeconfig cluster ``kind-<cluster>`` at the API port Docker published for the node now.
+
+    Docker gives a restarted kind node a new random host port (127.0.0.1:63328 before, :60545 after),
+    while the kubeconfig keeps the old one, so the API looks unreachable. Only that kind entry is
+    changed, and only to a loopback address. Returns the new server URL when it changed, else None."""
+    node, entry = f"{cluster}-control-plane", f"kind-{cluster}"
+    kubectl = _kubectl()
+    if not kubectl:
+        return None
+    try:
+        port = _exec([docker, "port", node, "6443/tcp"], capture_output=True, text=True, timeout=20, check=False)
+        published = re.search(r"127\.0\.0\.1:(\d{1,5})\s*$", (port.stdout or "").strip().splitlines()[0]
+                              if (port.stdout or "").strip() else "")
+        if port.returncode != 0 or not published:
+            return None
+        server = f"https://127.0.0.1:{published.group(1)}"
+        current = _exec([kubectl, "config", "view", "-o",
+                         f"jsonpath={{.clusters[?(@.name==\"{entry}\")].cluster.server}}"],
+                        capture_output=True, text=True, timeout=20, check=False)
+        if current.returncode != 0 or not current.stdout.strip() or current.stdout.strip() == server:
+            return None  # no such entry (not our kind cluster) or already right
+        changed = _exec([kubectl, "config", "set-cluster", entry, f"--server={server}"],
+                        capture_output=True, text=True, timeout=20, check=False)
+        return server if changed.returncode == 0 else None
+    except CommandInterrupted:
+        raise
+    except (OSError, subprocess.TimeoutExpired):
+        return None
 
 
 def bootstrap(cfg: K8sConfig, *, kind_cluster: str = "", manifests: str | None = None,
@@ -704,6 +847,12 @@ def bootstrap(cfg: K8sConfig, *, kind_cluster: str = "", manifests: str | None =
             if auto_start and kind_cluster:
                 outcome = _start_kind_node(kind_cluster, wait_seconds, cfg)
                 actions.append(f"kind node {kind_cluster}-control-plane: {outcome}")
+                if outcome.startswith(HALF_MADE_NODE) and auto_create and _kind():
+                    # left by an interrupted create: nothing in it, it can never serve; create it again
+                    _exec([_kind() or "kind", "delete", "cluster", "--name", kind_cluster], capture_output=True,
+                          timeout=120, check=False)
+                    actions.append(f"kind cluster {kind_cluster}: half-made node deleted")
+                    outcome = MISSING_NODE
                 if outcome.startswith(MISSING_NODE) and auto_create:
                     outcome = _create_kind_cluster(kind_cluster, kind_config, cfg, wait_seconds)
                     actions.append(f"kind cluster {kind_cluster}: {outcome}")
@@ -714,8 +863,7 @@ def bootstrap(cfg: K8sConfig, *, kind_cluster: str = "", manifests: str | None =
             else:
                 return {"ready": False, "reason": "Kubernetes API not reachable", "actions": actions}
         if auto_create and kind_cluster:
-            calico = _ensure_calico(cfg, kind_cluster, cache_dir or os.path.join(
-                os.path.expanduser("~"), ".cache", "scopeguard"))
+            calico = _ensure_calico(cfg, kind_cluster, cache_dir or DEFAULT_CACHE_DIR)
             if calico != "present":
                 actions.append(f"Calico: {calico}")
         ns = _run([*base_cmd(cfg)[:-2], "get", "namespace", cfg.namespace, "-o", "name"],
@@ -746,6 +894,105 @@ def bootstrap(cfg: K8sConfig, *, kind_cluster: str = "", manifests: str | None =
         return {"ready": False, "interrupted": True, "reason": f"{exc} while the server stops", "actions": actions}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ready": False, "reason": f"kubectl failed ({exc.__class__.__name__})", "actions": actions}
+
+
+# --------------------------------------------------------------------------- shutdown
+# Every ScopeGuard server on this host that uses the local kind cluster leaves a marker file
+# (<cache>/k8s-users/<host>-<pid>); the last one to stop may stop the kind node.
+def _users_dir(cache_dir: str) -> str:
+    return os.path.join(cache_dir, "k8s-users")
+
+
+def register_user(cache_dir: str) -> None:
+    """This server uses the local cluster (removed again by shutdown())."""
+    import socket
+
+    with contextlib.suppress(OSError):
+        os.makedirs(_users_dir(cache_dir), exist_ok=True)
+        with open(os.path.join(_users_dir(cache_dir), f"{socket.gethostname()}-{os.getpid()}"), "w",
+                  encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+
+
+def other_users(cache_dir: str) -> list[str]:
+    """Other live ScopeGuard servers on this host that use the cluster (stale markers are removed)."""
+    import socket
+
+    from scopeguard.container import _pid_alive
+
+    me, live = f"{socket.gethostname()}-{os.getpid()}", []
+    try:
+        names = os.listdir(_users_dir(cache_dir))
+    except OSError:
+        return []
+    for name in names:
+        host, _, pid = name.rpartition("-")
+        if name == me or not pid.isdigit():
+            continue
+        if host == socket.gethostname() and not _pid_alive(int(pid)):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(_users_dir(cache_dir), name))
+            continue
+        live.append(name)
+    return live
+
+
+def _own_jobs(cfg: K8sConfig) -> list[str]:
+    from scopeguard.container import owner_id
+
+    r = _run([*base_cmd(cfg), "get", "jobs", "-l", f"{LABEL}=1", "-o", "json"], timeout=cfg.request_timeout + 5)
+    items = json.loads(r.stdout or b"{}").get("items", []) if r.returncode == 0 else []
+    me = owner_id()
+    return [str((i.get("metadata") or {}).get("name") or "") for i in items
+            if ((i.get("metadata") or {}).get("annotations") or {}).get(OWNER_ANNOTATION) == me
+            or str((i.get("metadata") or {}).get("name") or "").startswith("scopeguard-netprobe-")]
+
+
+def shutdown(cfg: K8sConfig, *, kind_cluster: str = "", stop_node: bool = False, cache_dir: str = "",
+             timeout: float = 30.0) -> dict:
+    """At server exit, right away: end every kubectl / kind / docker command still running, delete this
+    server's sandbox Jobs and their pods (owner annotation = this process; isolation probes too), remove
+    a kind cluster this process was still creating (half made), and with ``stop_node`` stop the local
+    kind node when no other ScopeGuard server on this host still uses it. Never raises."""
+    report: dict = {"commands_stopped": stop_commands(), "jobs_deleted": [], "node": "kept"}
+    if cache_dir:
+        with contextlib.suppress(OSError):
+            import socket
+
+            os.remove(os.path.join(_users_dir(cache_dir), f"{socket.gethostname()}-{os.getpid()}"))
+    if not _kubectl():
+        return report
+    _CLEANUP.active = True
+    deadline = time.monotonic() + timeout
+    try:
+        half_made = kind_cluster and _CREATING.pop(kind_cluster, False)
+        if half_made and _kind():
+            _exec([_kind() or "kind", "delete", "cluster", "--name", kind_cluster], capture_output=True,
+                  timeout=max(5.0, deadline - time.monotonic()))
+            report["node"] = "half-made cluster deleted"
+            return report
+        quick = K8sConfig(**{**cfg.__dict__, "request_timeout": 5})
+        if _api_ready(quick, timeout=3):
+            for name in _own_jobs(quick):
+                if time.monotonic() > deadline:
+                    break
+                if name and delete_job(quick, name):
+                    report["jobs_deleted"].append(name)
+        if stop_node and kind_cluster and _on_host():
+            others = other_users(cache_dir) if cache_dir else []
+            docker = shutil.which("docker")
+            if others:
+                report["node"] = f"kept: {len(others)} other ScopeGuard server(s) use it"
+            elif docker:
+                node = f"{kind_cluster}-control-plane"
+                done = _exec([docker, "stop", "-t", "2", node], capture_output=True,
+                             timeout=max(5.0, deadline - time.monotonic()))
+                report["node"] = f"{node} stopped" if done.returncode == 0 else f"{node} not stopped"
+    except (OSError, subprocess.TimeoutExpired, ValueError) as exc:
+        report["error"] = exc.__class__.__name__
+    finally:
+        _CLEANUP.active = False
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:

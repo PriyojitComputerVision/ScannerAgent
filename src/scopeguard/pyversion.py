@@ -26,7 +26,7 @@ ISSUES_URL = "https://github.com/PriyojitComputerVision/ScannerAgent/issues"
 
 def status(version: tuple[int, ...] | None = None) -> str:
     """'supported', 'future' (3.15 and later) or 'old' (3.11 and earlier)."""
-    major, minor = tuple(version or sys.version_info)[:2]
+    major, minor = (int(n) for n in tuple(version or sys.version_info)[:2])
     if (major, minor) in SUPPORTED:
         return "supported"
     return "future" if (major, minor) > LAST_SUPPORTED else "old"
@@ -34,7 +34,7 @@ def status(version: tuple[int, ...] | None = None) -> str:
 
 def message(version: tuple[int, ...] | None = None) -> str:
     """One plain sentence about this version; empty when it is supported."""
-    v = tuple(version or sys.version_info)
+    v = tuple(int(n) for n in tuple(version or sys.version_info)[:3])
     shown = ".".join(str(n) for n in v[:3])
     kind = status(v)
     if kind == "supported":

@@ -314,3 +314,35 @@ def check_output(text: str, prompts: list[str]) -> tuple[str, str | None]:
         redacted, n = pattern.subn("[redacted]", redacted)
         hits += n
     return redacted, ("secret_redacted" if hits else None)
+
+
+# ---------------------------------------------------------------------------- scan topics
+# While the scanner's MCP is down the model still answers ordinary questions, but nothing about a
+# security scan: links, hosts, code in any form, git / repository links and scan vocabulary get the
+# fixed "cannot process this request now" answer before the model is called (Engine.send). The
+# offline prompt says the same; this check does not depend on the model obeying it.
+_SCAN_TOPIC_RULES: list[tuple[str, list[re.Pattern]]] = [
+    ("link", _rx(r"\b[a-z][a-z0-9+.-]{1,20}://", r"\bwww\.", r"\bgit@", r"\.git\b",
+                 r"\b[a-z0-9-]{1,63}\.[a-z]{2,24}(?::\d{1,5})?(?:/|\b)", r"\blocalhost\b",
+                 r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b", r"\[[0-9a-f:]{2,39}\]")),
+    ("code", _rx(r"```", r"\bdef [a-z_]\w{0,60}\s?\(", r"\bimport [a-z_]", r"\bfrom [a-z_][\w.]{0,60} import\b",
+                 r"\bfunction\b", r"=>", r"<\s?script", r"<\?php", r"\bclass [a-z_]\w{0,60}\s?[:({]",
+                 r"\bconsole\.log\b", r"\brequire\s?\(", r"#include\b", r"\bpublic static\b",
+                 r"[;{}]\s*$", r"\b(?:source )?code\b", r"\bsnippet\b",
+                 r"\.(?:py|js|mjs|ts|tsx|jsx|php|java|go|rb|cs|cpp|rs|kt|swift|sh|bat|ps1|zip|tar|gz|tgz)\b")),
+    ("repository", _rx(r"\b(?:git|github|gitlab|bitbucket|repo|repos|repository|repositories|branch|commit)\b")),
+    ("scan", _rx(r"\b(?:scan|scans|scanned|scanning|scanner|rescan|pentest|pentests|pentesting)\b",
+                 r"\bpen(?:etration)?[ -]?test", r"\bvulnerab", r"\bexploit", r"\bsecurity\b",
+                 r"\b(?:owasp|cve|cwe|xss|sqli|csrf|ssrf|idor|rce|sast|dast|ssl|tls|cors|csp)\b",
+                 r"\b(?:website|websites|web app|webapp|web site|url|urls|domain|domains|host|hosts|link|links)\b",
+                 r"\b(?:finding|findings|report|reports|allowlist|whitelist|upload)\b")),
+]
+
+
+def scan_topic(text: str) -> str | None:
+    """The kind of scan-related content in a message ("link", "code", "repository", "scan"), else None."""
+    norm = normalize(text or "")
+    for kind, patterns in _SCAN_TOPIC_RULES:
+        if any(p.search(norm) for p in patterns):
+            return kind
+    return None

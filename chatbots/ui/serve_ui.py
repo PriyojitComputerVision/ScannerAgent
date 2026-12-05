@@ -10,7 +10,7 @@ Standard library only. It starts, all on 127.0.0.1:
    secret the browser never sees.
 
 The page and the chatbot start at once; the scanner starts in the background. Until its MCP
-answers, the page shows MCP (and A2A) red and the chat answers that it cannot process requests
+answers, the page shows MCP red and the chat answers that it cannot process requests
 now; they turn green when the scanner is up. Adding or removing an allowed host in the UI restarts
 only the scanner (same port), so the chatbot and the conversation keep running (MCP is red
 meanwhile). Every scan still needs your approval.
@@ -65,8 +65,8 @@ FILES = {  # whitelist: URL path -> (file, content type)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
-API_GET = ("info", "events", "policy", "llm", "integrations")
-API_POST = ("send", "decide", "detach", "llm", "integrations")
+API_GET = ("info", "events", "policy", "llm", "mcp")
+API_POST = ("send", "decide", "detach", "llm", "mcp")
 RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
@@ -147,17 +147,33 @@ def _taskkill() -> str:
     return os.path.join(os.environ.get("SystemRoot", "C:\\Windows"), "System32", "taskkill.exe")
 
 
-def stop(proc: subprocess.Popen | None) -> None:
+GRACEFUL_STOP_SECONDS = 45  # the scanner's own shutdown: Kubernetes Jobs, pods and the kind node
+
+
+def stop(proc: subprocess.Popen | None, graceful: float = GRACEFUL_STOP_SECONDS) -> None:
+    """Ask the process tree to stop (Ctrl+Break on Windows, SIGTERM elsewhere) so the scanner runs its
+    shutdown (it removes its Kubernetes Jobs/pods and may stop the kind node); force it after ``graceful``
+    seconds."""
     if not proc or proc.poll() is not None:
         return
+    import signal
+
+    with contextlib.suppress(OSError):
+        if sys.platform == "win32":
+            os.kill(proc.pid, signal.CTRL_BREAK_EVENT)  # the child has its own process group
+        else:
+            os.killpg(proc.pid, signal.SIGTERM)
+    try:
+        proc.wait(timeout=graceful)
+        return
+    except subprocess.TimeoutExpired:
+        pass
     if sys.platform == "win32":
         subprocess.run([_taskkill(), "/PID", str(proc.pid), "/T", "/F"], capture_output=True,  # nosec B603
                        check=False)
     else:
-        import signal
-
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(proc.pid, signal.SIGTERM)
+            os.killpg(proc.pid, signal.SIGKILL)
     try:
         proc.wait(timeout=15)
     except subprocess.TimeoutExpired:
@@ -182,6 +198,27 @@ class ExclusiveServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+# The scanner stops the local kind node at exit when no other ScopeGuard server uses it
+# (scopeguard.k8s.shutdown, K8S_STOP_NODE_ON_EXIT). During an allowlist restart this launcher counts as
+# a user (same marker files as the scanner), so the node is not stopped and started again.
+K8S_USERS = Path(os.path.expanduser("~")) / ".cache" / "scopeguard" / "k8s-users"
+
+
+@contextlib.contextmanager
+def keep_kind_node():
+    marker = K8S_USERS / f"{socket.gethostname()}-{os.getpid()}"
+    try:
+        K8S_USERS.mkdir(parents=True, exist_ok=True)
+        marker.write_text(str(os.getpid()), encoding="utf-8")
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            marker.unlink()
+
+
 # =============================================================================
 # The scanner (pentest-agent), restarted with a new allowlist when you change it
 # =============================================================================
@@ -196,13 +233,18 @@ class Scanner:
         self.lock = threading.Lock()
         self.state = "stopped"  # stopped | starting | up | failed (shown on the page)
         self.error = ""
+        self.started_hosts: list[str] = []  # the allowlist the running scanner was started with
 
     def start_in_background(self) -> threading.Thread:
         """start() in a thread: the page and the chatbot do not wait for the scanner."""
         def run() -> None:
-            with self.lock:
+            with self.lock, keep_kind_node():
                 try:
                     self.start()
+                    # hosts added or removed on the page while it was starting: apply them now
+                    while self.state != "failed" and self.hosts != self.started_hosts:
+                        print("[ui] applying the allowlist changed during start-up", file=sys.stderr, flush=True)
+                        self._restart()
                 except RuntimeError as exc:
                     print(f"[ui] {exc}", file=sys.stderr, flush=True)
         thread = threading.Thread(target=run, name="scanner-start", daemon=True)
@@ -211,7 +253,8 @@ class Scanner:
 
     def start(self) -> None:
         self.state, self.error = "starting", ""
-        env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts),
+        self.started_hosts = list(self.hosts)
+        env = {"MCP_ALLOWED_TARGETS": ",".join(self.started_hosts), "A2A_ALLOWED_TARGETS": ",".join(self.started_hosts),
                "TLS_MODE": "off"}  # this private scanner stays on loopback http, whatever .env says (env beats .env)
         if not self.scanner_llm:
             env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
@@ -229,19 +272,28 @@ class Scanner:
                 self.state, self.error = "failed", f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}"
                 raise RuntimeError(self.error)
             time.sleep(0.5)
-        self.state = "up"
+        # an allowlist saved meanwhile still needs its restart: "up" only once the list is applied
+        self.state = "up" if self.hosts == self.started_hosts else "starting"
         print(f"[ui] scanner up on {self.base}", file=sys.stderr, flush=True)
 
+    def queue_hosts(self, hosts: list[str]) -> None:
+        """While the scanner is starting: keep the new list; the start-up thread restarts with it once up."""
+        self.hosts = list(hosts)
+
     def set_hosts(self, hosts: list[str]) -> None:
-        with self.lock:
+        with self.lock, keep_kind_node():
             self.hosts = list(hosts)
-            stop(self.proc)
-            for _ in range(60):  # wait until the port is free again
-                with socket.socket() as sock:
-                    if sock.connect_ex(("127.0.0.1", self.port)) != 0:
-                        break
-                time.sleep(0.25)
-            self.start()
+            self._restart()
+
+    def _restart(self) -> None:
+        """Stop the scanner and start it again with self.hosts (caller holds self.lock)."""
+        stop(self.proc)
+        for _ in range(60):  # wait until the port is free again
+            with socket.socket() as sock:
+                if sock.connect_ex(("127.0.0.1", self.port)) != 0:
+                    break
+            time.sleep(0.25)
+        self.start()
 
 
 # =============================================================================
@@ -501,7 +553,11 @@ def make_handler(state: State):
                 self._json(200, state.allowlist())
                 return
             if getattr(state.scanner, "state", "up") == "starting":
-                self._json(409, {"error": "the scanner is still starting; change the allowlist once MCP is green"})
+                # accepted at once; the scanner picks the new list up as soon as it is up (one restart)
+                state.scanner.queue_hosts(hosts)
+                self._json(200, {**state.allowlist(), "pending": True,
+                                 "note": "Saved. The scanner is still starting; it restarts once with this "
+                                         "list as soon as it is up."})
                 return
             with state.lock:
                 if state.restarting:

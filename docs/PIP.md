@@ -262,7 +262,7 @@ uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --url http:
 The chatbot signs its API token with the scanner's key, so point it at the same key pair:
 `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` in the repo's main `.env` = the scanner's
 `keys/jwt_private.pem` and `keys/jwt_public.pem`. With `--url` the scanner's `.env` decides the
-allowlist. The chat page opens even before the scanner is up: its MCP and A2A lights stay red
+allowlist. The chat page opens even before the scanner is up: its MCP light stays red
 until it answers. See [`chatbots/README.md`](../chatbots/README.md).
 
 ## Upgrading and uninstalling

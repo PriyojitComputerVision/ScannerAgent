@@ -12,12 +12,13 @@ Run from this folder (its own venv, MCP 1.x client):
     uv run python chatbot.py --allow HOST --no-scanner-llm      # quick check: scanner without its LLM steps
     uv run python chatbot.py --url http://127.0.0.1:8765        # an already running pentest-agent
     uv run python chatbot.py --serve --port 8801                # JSON API for chatbots/ui
-    uv run python chatbot.py --serve --no-a2a                   # MCP only (A2A shown as off)
+    uv run python chatbot.py --serve --require-tool start_scan  # MCP is down without this tool
 
-The chatbot starts at once, also when no scanner answers yet: MCP and A2A show red (GET /api/info
-"integrations"), the chat answers that it cannot process requests now, and the tools are loaded as
-soon as the scanner's MCP answers (IntegrationWatcher; CHATBOT_MCP_ENABLED / CHATBOT_A2A_ENABLED,
---no-mcp / --no-a2a, or the page's switches turn either off).
+The chatbot starts at once, also when no scanner answers yet: MCP shows red (GET /api/mcp), the chat
+answers that it cannot process requests now, and the tools are loaded as soon as the scanner's MCP
+answers (McpWatcher). MCP and every chat tool can be switched off (CHATBOT_MCP_ENABLED / --no-mcp,
+CHATBOT_DISABLED_TOOLS / --disable-tool, or the page's MCP panel); a REQUIRED tool
+(CHATBOT_REQUIRED_TOOLS / --require-tool) that is off or not offered makes MCP as a whole red.
 
 Sign-in is automatic: an API JWT signed with the repo's key (keys/), the same
 LLM provider, key and settings as the scanner (repo .env: LLM_PROVIDER, GROQ_* / OPENROUTER_*).
@@ -31,12 +32,10 @@ import io
 import sys
 
 from scopeguard_common import (
-    INTEGRATIONS,
     MAX_FINDINGS,
     REPO,
     Engine,
     TokenMinter,
-    a2a_card_ok,
     bearer_auth,
     compact_scan_result,
     console_loop,
@@ -170,17 +169,54 @@ def select_tools(server_tools: dict, disabled: set[str]) -> tuple[list, dict]:
     return tools, report
 
 
-def attach_tools(engine: Engine, base: str, minter: TokenMinter, server_tools: dict,
-                 disabled: set[str] | None = None) -> None:
-    """Give the engine the scanner's MCP tools (a fresh set after every reconnect) and rebuild the
-    chat agent on the same conversation store."""
-    tools, report = select_tools(server_tools, disabled or set())
+# Tools without which the chat cannot do its job: if one of them is switched off here or not offered
+# by the scanner, MCP as a whole counts as down (CHATBOT_REQUIRED_TOOLS / --require-tool).
+DEFAULT_REQUIRED_TOOLS = ("scan_policy", "start_scan", "watch_scan")
+
+
+def parse_required(raw: str | list[str] | None) -> tuple[set[str], list[str]]:
+    """CHATBOT_REQUIRED_TOOLS / --require-tool: empty = DEFAULT_REQUIRED_TOOLS, "none" = no required tool."""
+    if isinstance(raw, list) and raw == ["none"] or isinstance(raw, str) and raw.strip().lower() == "none":
+        return set(), []
+    if not raw or (isinstance(raw, str) and not raw.strip()):
+        return set(DEFAULT_REQUIRED_TOOLS), []
+    return parse_disabled(raw)
+
+
+def tool_states(disabled: set[str], required: set[str], enabled: list[str], reason: str = "") -> list[dict]:
+    """Every chat tool's state for the page and the prompt: up, off (switched off here) or down (with
+    ``reason`` when MCP itself is not connected, else not offered by the scanner)."""
+    out = []
+    for name in CHATBOT_TOOL_NAMES:
+        if name in disabled:
+            status, why = "off", "switched off by the operator"
+        elif reason:
+            status, why = "down", reason
+        elif name in enabled:
+            status, why = "up", ""
+        else:
+            status = "down"
+            why = ("needs get_scan, which the scanner does not offer" if name == "watch_scan"
+                   else "not offered by the scanner")
+        out.append({"name": name, "required": name in required, "enabled": name not in disabled,
+                    "status": status, "why": why})
+    return out
+
+
+def attach_tools(engine: Engine, server_tools: dict, disabled: set[str] | None = None,
+                 required: set[str] | None = None) -> None:
+    """Give the engine the scanner's MCP tools minus the switched-off ones and rebuild the chat agent
+    (same conversation store; the prompt names every inactive tool). MCP is up only when every
+    required tool is active."""
+    disabled, required = disabled or set(), required or set()
+    tools, report = select_tools(server_tools, disabled)
     log.warning("Chatbot tools on: %s", ", ".join(report["enabled"]) or "none")
     engine.tools_report = report
-    engine.rebuild(tools)
+    engine.tool_states = tool_states(disabled, required, report["enabled"])
+    engine.rebuild(tools, {t["name"]: t["why"] for t in engine.tool_states if t["status"] != "up"})
     engine.policy = engine.upload = engine.sign_in = None
 
-    if "scan_policy" in server_tools:
+    if "scan_policy" in server_tools and "scan_policy" not in disabled:
         async def policy() -> dict:  # for the UI's Allowed targets bar: straight from MCP, no LLM
             return mcp_json(await server_tools["scan_policy"].ainvoke({}))
 
@@ -207,71 +243,97 @@ def attach_tools(engine: Engine, base: str, minter: TokenMinter, server_tools: d
             return mcp_json(await server_tools["submit_sign_in"].ainvoke(args))
 
         engine.sign_in = sign_in
+    missing = [t for t in engine.tool_states if t["required"] and t["status"] != "up"]
+    if missing:
+        engine.set_mcp("down", "required tool(s) not active: "
+                       + "; ".join(f"{t['name']} ({t['why']})" for t in missing),
+                       required_down=[t["name"] for t in missing])
+    else:
+        engine.set_mcp("up", f"{len(tools)} tool(s) active")
 
 
-class IntegrationWatcher:
-    """Keeps the engine's MCP and A2A state current, every ``interval`` seconds, from the scanner's
-    /healthz (integrations.mcp_http / .a2a), the MCP tool list and the public A2A agent card.
+class McpWatcher:
+    """Keeps the engine's MCP state current, every ``interval`` seconds, from the scanner's /healthz
+    (integrations.mcp_http) and its MCP tool list.
 
-    MCP turns green only once its tools are loaded; then the chat agent is (re)built with them. When
-    the scanner stops answering (stopped, or restarting with a new allowlist) MCP turns red and the chat
-    answers that it cannot process requests until it is green again (tools reloaded on reconnect)."""
+    MCP turns green once the tools are loaded and every required tool is active; then the chat agent
+    is (re)built with them. When the scanner stops answering (stopped, or restarting with a new
+    allowlist) MCP turns red and the chat answers that it cannot process requests until it is green
+    again (tools reloaded on reconnect). Tool switches from the page apply at once."""
 
     def __init__(self, engine: Engine, base: str, minter: TokenMinter, disabled: set[str] | None = None,
-                 interval: float = 3.0):
+                 required: set[str] | None = None, interval: float = 3.0):
         self.engine, self.base, self.minter = engine, base, minter
-        self.disabled = disabled or set()
+        self.disabled = set(disabled or ())
+        self.required = set(required if required is not None else DEFAULT_REQUIRED_TOOLS)
         self.interval = max(0.5, interval)
-        engine.links["mcp"]["endpoint"] = f"{base}/mcp"
-        engine.links["a2a"]["endpoint"] = f"{base}/a2a"
+        self.server_tools: dict | None = None  # the last loaded tools; None = not connected
+        engine.mcp["endpoint"] = f"{base}/mcp"
+        engine.switch_tool = self.switch_tool
+        self._disconnected("checking the scanner")
+
+    def _disconnected(self, reason: str) -> None:
+        self.server_tools = None
+        self.engine.tool_states = tool_states(self.disabled, self.required, [], reason)
 
     async def check(self) -> None:
         engine = self.engine
+        if not engine.mcp["enabled"]:
+            engine.set_mcp("off", "switched off by the operator")
+            self._disconnected("MCP is switched off")
+            return
         data = await asyncio.to_thread(health, self.base)
-        flags = (data or {}).get("integrations") or {}
-        for name in INTEGRATIONS:
-            if not engine.links[name]["enabled"]:
-                engine.set_link(name, "off", "switched off by the operator")
-            elif data is None:
-                engine.set_link(name, "down", f"the scanner at {self.base} is not answering (starting or stopped)")
-            elif not flags.get("mcp_http" if name == "mcp" else "a2a"):
-                engine.set_link(name, "down", f"the scanner does not serve {name.upper()} (switched off in its .env)")
-            elif name == "a2a":
-                ok = await asyncio.to_thread(a2a_card_ok, self.base)
-                engine.set_link("a2a", "up" if ok else "down",
-                                "agent card answers" if ok else "the A2A agent card does not answer yet")
-            elif engine.links["mcp"]["status"] != "up":
-                await self._connect_mcp()
+        if data is None:
+            engine.set_mcp("down", f"the scanner at {self.base} is not answering (starting or stopped)")
+            self._disconnected("the scanner is not answering")
+        elif not ((data.get("integrations") or {}).get("mcp_http")):
+            engine.set_mcp("down", "the scanner does not serve MCP over HTTP (switched off in its .env)")
+            self._disconnected("the scanner does not serve MCP")
+        elif self.server_tools is None:
+            await self._connect()
 
-    async def _connect_mcp(self) -> None:
+    async def _connect(self) -> None:
         try:
             server_tools = {t.name: t for t in await load_mcp_tools(self.base, self.minter)}
         except Exception as exc:  # noqa: BLE001 - shown in the UI; retried on the next check
-            self.engine.set_link("mcp", "down", f"MCP tools did not load yet ({type(exc).__name__})")
+            self.engine.set_mcp("down", f"MCP tools did not load yet ({type(exc).__name__})")
+            self._disconnected("MCP tools did not load")
             return
-        attach_tools(self.engine, self.base, self.minter, server_tools, self.disabled)
-        self.engine.set_link("mcp", "up", f"{len(self.engine.tools)} tool(s) on")
+        self.server_tools = server_tools
+        attach_tools(self.engine, server_tools, self.disabled, self.required)
+
+    def switch_tool(self, name: str, enabled: bool) -> None:
+        """The page's per-tool switch (until restart): the agent is rebuilt without (or with) it at once;
+        a required tool switched off turns MCP red."""
+        if name not in CHATBOT_TOOL_NAMES:
+            raise ValueError(f"unknown tool {name!r}; tools: {', '.join(CHATBOT_TOOL_NAMES)}")
+        (self.disabled.discard if enabled else self.disabled.add)(name)
+        log.warning("Chat tool %s switched %s by the operator", name, "on" if enabled else "off")
+        if self.server_tools is not None and self.engine.mcp["enabled"]:
+            attach_tools(self.engine, self.server_tools, self.disabled, self.required)
+        else:
+            reason = next((t["why"] for t in self.engine.tool_states if t["status"] == "down"), "")
+            self.engine.tool_states = tool_states(self.disabled, self.required, [], reason or "MCP is not connected")
 
     async def run(self) -> None:
         while True:
             try:
                 await self.check()
             except Exception as exc:  # noqa: BLE001 - the watcher never stops
-                log.warning("Integration check failed: %s", type(exc).__name__)
+                log.warning("MCP check failed: %s", type(exc).__name__)
             await asyncio.sleep(self.interval)
 
 
 async def make_engine(base: str, roles: list[str], disabled: set[str] | None = None,
-                      mcp: bool = True, a2a: bool = True, interval: float = 3.0) -> Engine:
+                      required: set[str] | None = None, mcp: bool = True, interval: float = 3.0) -> Engine:
     """The chat engine, at once: no waiting for the scanner. Its MCP tools arrive when the scanner's
-    MCP answers (IntegrationWatcher, started here on the running loop)."""
+    MCP answers (McpWatcher, started here on the running loop)."""
     minter = TokenMinter(load_settings(), "mcp-chatbot", roles)
     engine = Engine(None)
     engine.scanner_llm = lambda provider=None: scanner_llm(base, load_settings(), provider)
     engine.report = lambda session_id, filename: fetch_report(base, minter, session_id, filename)
-    engine.set_enabled("mcp", mcp)
-    engine.set_enabled("a2a", a2a)
-    watcher = IntegrationWatcher(engine, base, minter, disabled, interval)
+    engine.set_mcp_enabled(mcp)
+    watcher = McpWatcher(engine, base, minter, disabled, required, interval)
     engine.watcher = watcher
     engine.watch_task = asyncio.get_running_loop().create_task(watcher.run())
     return engine
@@ -309,11 +371,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-mcp", action="store_true",
                     help="start with the MCP tools off (CHATBOT_MCP_ENABLED=false): the chat answers that it "
                          "cannot process requests; switch on in the page")
-    ap.add_argument("--no-a2a", action="store_true",
-                    help="start with the A2A check off (CHATBOT_A2A_ENABLED=false)")
+    ap.add_argument("--require-tool", action="append", default=None, metavar="TOOL",
+                    help="a tool MCP cannot work without: off or not offered = MCP down (repeatable; default "
+                         "CHATBOT_REQUIRED_TOOLS, else " + ",".join(DEFAULT_REQUIRED_TOOLS) + ")")
     ap.add_argument("--check-seconds", type=float,
-                    default=float(env.get("CHATBOT_INTEGRATION_CHECK_SECONDS") or 3),
-                    help="seconds between MCP / A2A checks (CHATBOT_INTEGRATION_CHECK_SECONDS, default 3)")
+                    default=float(env.get("CHATBOT_MCP_CHECK_SECONDS") or 3),
+                    help="seconds between MCP checks (CHATBOT_MCP_CHECK_SECONDS, default 3)")
     ap.add_argument("--serve", action="store_true", help="serve the JSON API for chatbots/ui instead of the console")
     ap.add_argument("--port", type=int, default=8801, help="API port with --serve (default 8801)")
     a = ap.parse_args(argv)
@@ -323,6 +386,9 @@ def main(argv: list[str] | None = None) -> int:
     allow = [host_of(h.strip()) for h in hosts if h.strip()]
     disabled, unknown = parse_disabled(a.disable_tool if a.disable_tool is not None
                                        else env.get("CHATBOT_DISABLED_TOOLS", ""))
+    required, unknown_required = parse_required(a.require_tool if a.require_tool is not None
+                                                else env.get("CHATBOT_REQUIRED_TOOLS"))
+    unknown += unknown_required
     if unknown:
         print(f"Unknown tool name(s) ignored: {', '.join(unknown)}. Valid: {', '.join(CHATBOT_TOOL_NAMES)}",
               file=sys.stderr)
@@ -332,10 +398,9 @@ def main(argv: list[str] | None = None) -> int:
                 "allowlisted": allow or "from the server's .env", "repo": str(REPO),
                 "scanner_llm": not a.no_scanner_llm}
         mcp_on = not a.no_mcp and flag(env.get("CHATBOT_MCP_ENABLED"))
-        a2a_on = not a.no_a2a and flag(env.get("CHATBOT_A2A_ENABLED"))
 
         async def build() -> Engine:
-            return await make_engine(base, roles, disabled, mcp=mcp_on, a2a=a2a_on, interval=a.check_seconds)
+            return await make_engine(base, roles, disabled, required, mcp=mcp_on, interval=a.check_seconds)
 
         if a.serve:
             run_api(build, info, a.port)
@@ -344,9 +409,10 @@ def main(argv: list[str] | None = None) -> int:
         async def chat():
             engine = await build()
             await engine.watcher.check()  # the console shows the state right away
-            view = engine.links_view()
-            print(" · ".join(f"{n.upper()} {view[n]['status']}" for n in INTEGRATIONS)
-                  + f" · tools on: {', '.join(view['mcp']['tools']) or 'none'}")
+            view = engine.mcp_view()
+            print(f"MCP {view['status']}" + (f" ({view['detail']})" if view["detail"] else "") + " · tools: "
+                  + ", ".join(f"{t['name']} {t['status']}" + (" (required)" if t["required"] else "")
+                              for t in view["tools"]))
             await console_loop(engine, f"{NAME} - tools from {base}/mcp (roles {', '.join(roles)})")
 
         asyncio.run(chat())

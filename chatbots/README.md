@@ -95,10 +95,12 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
   summary, probe plan), which is faster. The chat agent still uses the LLM.
 - **`CHATBOT_DISABLED_TOOLS`:** chat tools to switch off, comma separated (see below).
 - **`CHATBOT_MCP_ENABLED`** (default `true`): `false` starts the chatbot with the scanner's MCP
-  tools switched off (`--no-mcp`); it then answers every request with "I cannot process this
-  request now" until MCP is switched on in the page. **`CHATBOT_A2A_ENABLED`** (default `true`,
-  `--no-a2a`) does the same for the A2A status light.
-  **`CHATBOT_INTEGRATION_CHECK_SECONDS`** (default `3`, `--check-seconds`): how often both are checked.
+  tools switched off (`--no-mcp`); it then answers every scan request with "I cannot process this
+  request now" (ordinary questions are still answered) until MCP is switched on in the page's MCP panel.
+- **`CHATBOT_REQUIRED_TOOLS`** (default `scan_policy,start_scan,watch_scan`; `none` = no required
+  tool; `--require-tool`, repeatable): tools the chat cannot work without. If one of them is
+  switched off or the scanner does not offer it, MCP as a whole counts as down (red).
+- **`CHATBOT_MCP_CHECK_SECONDS`** (default `3`, `--check-seconds`): how often MCP is checked.
 - **Groq limits:** Groq's on_demand tier allows 8,000 tokens per request and per minute, so
   results reach the model in compact form and old tool outputs are cleared from the
   history. Each turn may wait briefly for the rate limit. A tool result longer than one chunk
@@ -142,21 +144,29 @@ In the page:
 - **Allowed targets** (the bar under the title): type a host or URL and press **Add**.
   Add as many as you need, and use ✕ to remove one. Each change restarts only the
   scanner, in about 10 seconds; the chat stays.
-- **MCP and A2A status** (the two lights in the header): **red** while the scanner is starting,
-  restarting, stopped, does not serve that integration, or you switched it off; **green** once
-  it answers. MCP turns green only when its tools are loaded, A2A when the scanner's public agent
-  card answers. The backend checks every 3 seconds (`IntegrationWatcher` in `chatbot.py`:
-  `/healthz` `integrations`, the MCP tool list, `/.well-known/agent-card.json`) and the page asks
-  `GET /api/integrations` as often; hover a light for the reason and the tools that are on. A
-  note in the chat says when one changes.
-  - **While MCP is red**, every message gets the fixed answer "... I cannot process this request
-    now. Ask again once the MCP status ... turns green." The model is not called (no LLM call is
-    spent), uploads, sign-in answers, reports and the policy bar answer 503, and a pending
-    approval waits: answer it again once MCP is green. When MCP comes back (also after an
-    allowlist restart), the tools are loaded again and the chat uses them; the conversation stays.
-  - **Click a light** to switch MCP or A2A off or on (`POST /api/integrations {"name", "enabled"}`,
-    until the chatbot restarts; MCP not during a reply or scan). A2A is a status only: the chat's
-    tools come from MCP.
+- **MCP status** (the light in the header): **red** while the scanner is starting, restarting
+  or stopped, does not serve MCP, its tools did not load, a **required** tool is not active, or
+  you switched MCP off; **green** once all is well. The backend checks every 3 seconds
+  (`McpWatcher` in `chatbot.py`: `/healthz` `integrations.mcp_http` and the MCP tool list) and the
+  page asks `GET /api/mcp` as often. A note in the chat says when it changes.
+  - **While MCP is red**, the chat still answers ordinary questions (greetings, how the page
+    works, general questions) through a tool-less agent with its own prompt
+    (`mcp_chatbot/offline_prompt.md`). Anything about a security scan gets the fixed answer
+    "... I cannot process this request now. Ask again once the MCP status ... turns green."
+    (naming the required tool when that is the reason), **without calling the model**: a website
+    link, URL, host name or IP address, code in any form (pasted code, snippets, code file names,
+    archives), a git or repository link, and scan words (scan, pentest, vulnerability, findings,
+    report, OWASP / CVE / XSS ...). That check is deterministic (`guardrails.scan_topic`); the
+    offline prompt tells the model the same, as a second layer. Without an LLM configured every
+    message gets the fixed answer. Uploads, sign-in answers, reports and the policy bar answer
+    503, and a pending approval waits: answer it again once MCP is green. When MCP comes back (also after an allowlist restart), the tools are loaded
+    again and the chat uses them; the conversation stays.
+  - **Click the light** for the MCP panel: **Turn MCP off / on**, and one row per chat tool with
+    its state (green up, red down with the reason, grey off), a **required** mark, and **Turn
+    off / Turn on** (`POST /api/mcp {"enabled"}` or `{"tool", "enabled"}`, until the chatbot
+    restarts; switching off waits until no reply or scan runs). A tool switched off is left out
+    of the chat agent, which is rebuilt at once on the same conversation. A required tool
+    switched off makes MCP red.
 - **Locked while not ready:** until the chatbot answers after start-up, and while the
   scanner restarts with a new allowlist, a note above the message box says so. The
   message box, Send, **+ Code**, the LLM switches, **New chat**, the allowlist and the
@@ -181,8 +191,11 @@ In the page:
 To use a pentest-agent you already run instead of starting one, pass
 `--url http://127.0.0.1:8765`. Its own `.env` (`MCP_ALLOWED_TARGETS`) then decides the
 allowlist, and the UI shows it read-only. If it is not up yet, the page still opens with MCP red
-and turns green when it answers. Adding a host while the scanner is still starting is refused (409);
-try again once MCP is green.
+and turns green when it answers.
+
+You can add or remove hosts on the **Allowed targets** bar while the scanner is still starting
+(MCP red): the list is saved at once, the page and the message box stay usable, and the scanner
+restarts once with the new list as soon as it is up (MCP turns red for that restart, then green).
 
 The page is protected like the main console:
 - it binds to loopback only and checks the Host header;
@@ -206,7 +219,7 @@ uv run --project chatbots/mcp_chatbot python chatbots/mcp_chatbot/chatbot.py --a
 At the approval prompt, answer `a` (approve), `e` (edit the arguments as JSON) or `r`
 (reject). `/new` starts a new conversation; `/quit` exits. Without `--allow`, it uses the
 pentest-agent at `SCOPEGUARD_URL` (default `http://127.0.0.1:8765`); if none answers yet, it starts
-anyway and prints the MCP / A2A state (requests get the "cannot process" answer until MCP is up). The scanner the UI starts itself
+anyway and prints the MCP state and every tool's (requests get the "cannot process" answer until MCP is up). The scanner the UI starts itself
 always runs on loopback `http`, whatever `TLS_MODE` the repo's `.env` sets.
 
 ### With a pip-installed scanner
@@ -302,20 +315,26 @@ authorization, RBAC, sandbox and network policy.
 
 ## Switching tools on and off
 
-There are two levels. Both are read at startup, so restart after a change.
+There are two levels. The settings below are read at startup; the page's MCP panel (click the MCP
+light) switches MCP and single chat tools off and on while the chatbot runs.
 
 | Where | Setting | Effect |
 | --- | --- | --- |
 | Scanner (main `.env`) | `MCP_DISABLED_TOOLS=cancel_scan,verify_audit_log` | The tools are removed from the MCP server for every client (this chatbot, Claude Code, any MCP client): not listed, not callable. |
 | Chatbot (`mcp_chatbot/.env` or the main `.env`) | `CHATBOT_DISABLED_TOOLS=get_report,list_scans` | This chat agent doesn't use them, even if the server offers them. |
 | Chatbot (command line) | `--disable-tool get_report --disable-tool list_scans` | Same, for one run (passed through by `serve_ui.py` too). |
+| Chatbot (`.env` / command line) | `CHATBOT_REQUIRED_TOOLS=scan_policy,start_scan,watch_scan` / `--require-tool` | If one of these is off or not offered, MCP as a whole is red and the chat answers that it cannot process requests now. |
+| Chatbot (page) | MCP panel: **Turn off / Turn on** per tool, **Turn MCP off / on** | Until the chatbot restarts. |
 
 - **Chat tools:** `scan_policy`, `start_scan`, `start_demo_scan`, `cancel_scan`, `list_scans`,
   `list_reports`, `get_report` and `watch_scan`. `watch_scan` needs the server's `get_scan`.
-- **What the model knows:** it is told which tools are on, so it says a tool is unavailable
-  instead of trying to call it.
-- **In the UI:** hover over the connection badge (top right) to see which tools are on, which
-  you switched off, and which the server doesn't offer.
+- **What the model knows:** its system prompt lists the tools active now and every tool that is
+  not, with the reason (switched off by the operator, not offered by the scanner). For a request
+  that needs an inactive tool it is told to answer that it cannot process the request now because
+  that tool is not active, and never to call it or guess its result. The list is rebuilt whenever
+  a tool is switched or MCP reconnects.
+- **In the UI:** the MCP panel shows every tool's state; the connection badge (top right) shows
+  the chatbot's roles and the MCP endpoint.
 
 ## Docker: one container
 
