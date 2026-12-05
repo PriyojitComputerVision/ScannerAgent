@@ -689,3 +689,14 @@ def test_golden_severity_coverage_accepts_named_findings():
                                  summarize=_summarizer(text))
         check = next(c for c in r.model_checks if c.name == "every_severity_covered")
         assert check.passed is ok, (text, check.detail)
+
+
+def test_no_llm_run_does_not_claim_the_model_passed():
+    """A data-only run (golden-check --no-llm) says the model was not checked, never that it passed."""
+    ds = DATASET.model_copy(deep=True)
+    ds.cases = [c for c in ds.cases if c.kind == "static_findings"]
+    rep = golden.run(ds, use_llm=False, require_model=False)
+    assert rep.verdict is golden.Verdict.NO_DRIFT
+    text = rep.verdict_explanation
+    assert "the model was not checked" in text and "model drift is unknown" in text
+    assert "passed the model checks" not in text
