@@ -362,6 +362,16 @@ request or response slower than 5 s takes one request off (3 → 2 → 1, never 
 notes that. A page that fails is retried up to 3 times (growing pauses) before it is given up; DAST and
 the sandbox check retry failed pages the same way.
 
+A site behind a bot-protection challenge (Vercel Security Checkpoint, `X-Vercel-Mitigated:
+challenge`; Cloudflare's managed challenge, `cf-mitigated: challenge`) answers the scanner with the
+firewall's page instead of the app: 403, no links. Recon and DAST recognise it
+(`scopeguard/challenge.py`), take no findings from it, and raise an error-level red flag naming the
+protection and how to let the scanner in (Vercel: turn off Attack Challenge Mode or add a Firewall
+bypass rule for the scanner's IP; Cloudflare: a WAF skip rule), or wait and scan again. When every
+page is the challenge, DAST skips its checks. The scanner never tries to get around a challenge. A
+report with "1 page crawled" on a site that had 60 before usually means this: repeated scans can
+switch the challenge on.
+
 All scan steps cover the same pages: up to `MAX_CRAWL_PAGES` (60). DAST starts from the pages recon
 found (so a site whose links are built by JavaScript is still covered, not just its home page) and
 tests up to 60 of them (the `aggressive` / `auth_deep` profiles keep their higher cap of 80); the

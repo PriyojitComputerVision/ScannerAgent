@@ -42,7 +42,7 @@ APP_DIR = "/app"
 # Everything scopeguard.upload_worker imports (stdlib only); shipped as a ConfigMap.
 ANALYZER_MODULES = ("__init__", "upload_worker", "codecheck", "codestyle", "gitignore", "archive", "deps", "engine", "limits",
                     "textsafe",
-                    "contentpolicy", "ratelimit")
+                    "contentpolicy", "ratelimit", "challenge")
 MAX_CONFIGMAP_BYTES = 900_000  # Kubernetes objects are capped at 1 MiB
 BOOT = ("import sys;sys.path.insert(0,'/app');"
         "from scopeguard.upload_worker import main;raise SystemExit(main())")

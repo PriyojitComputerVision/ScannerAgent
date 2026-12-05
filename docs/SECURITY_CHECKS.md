@@ -272,6 +272,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_audit.py` | Audit log: hash chain, HMAC, report hashes, redaction, the graph's last node, server-side records for requests that never reach the graph, API and CLIs. |
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
+| `tests/test_bot_challenge.py` | A site behind a bot-protection challenge (Vercel Security Checkpoint, Cloudflare managed challenge) is reported as such: the challenge page is not crawled as the app, gives no findings, and a red flag (error level) says why and how the owner can let the scanner in. Nothing tries to get around it. Local server only. |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
 | `tests/test_checkpointer_backends.py` | Checkpoint stores: Postgres, SQLite or memory, with "auto" falling back in that order, never leaking the database password. A real Postgres round trip runs when SCOPEGUARD_TEST_POSTGRES_URL is set (CI). |
 | `tests/test_citations.py` | Source citations ([Sn]) — grounding of LLM prose and safe link rendering. |

@@ -24,7 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from scopeguard import contentpolicy, ratelimit
+from scopeguard import challenge, contentpolicy, ratelimit
 from scopeguard.textsafe import strip_hyperlinks
 
 # --------------------------------------------------------------------------
@@ -606,6 +606,7 @@ class Scanner:
         self.pages: list[Page] = []
         self.blocked: set[str] = set()
         self.red_flags: list[str] = []
+        self.challenged: dict[str, int] = {}  # bot-protection challenge pages per provider (scopeguard.challenge)
         self.origin = "{0.scheme}://{0.netloc}".format(up.urlparse(target_url))
         self.upload_active = bool(upload_active)
         self.coverage: dict[str, dict] = {}   # attack/check -> tested, findings, notes
@@ -656,6 +657,10 @@ class Scanner:
             if resp.error:
                 self.f.add(source="recon", category=OTHER, severity="low", title="Page fetch failed",
                            description=f"Could not fetch {url}: {resp.error}", url=url)
+                continue
+            provider = challenge.bot_challenge(resp.status, resp.headers, resp.body if resp.is_html else "")
+            if provider:  # the firewall's interstitial, not the app: not a page, no findings from it
+                self.challenged[provider] = self.challenged.get(provider, 0) + 1
                 continue
             page = Page(url=url, resp=resp)
             if 300 <= resp.status < 400 and resp.headers.get("location"):
@@ -1458,6 +1463,13 @@ class Scanner:
         t0 = time.time()
         self.started_at = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         self.crawl()
+        fetched = len(self.pages) + sum(self.challenged.values())
+        for provider, count in self.challenged.items():
+            self.red_flags.append(challenge.red_flag(provider, count, fetched, where="DAST"))
+        if self.challenged and not self.pages:
+            # Every page was the firewall's challenge: the other checks would only test the challenge.
+            self.red_flags.append("DAST checks were skipped: every page answered with a bot-protection challenge.")
+            return self._result(t0)
         if not self.pages:
             self.red_flags.append("Crawl reached no pages; target unreachable or fully out of scope.")
         if self.client.count and not self.client.answered:
