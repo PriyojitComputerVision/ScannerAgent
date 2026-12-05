@@ -1603,7 +1603,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 
