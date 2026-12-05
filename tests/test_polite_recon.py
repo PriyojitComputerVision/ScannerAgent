@@ -92,20 +92,23 @@ class _Site:
                     site.peak = max(site.peak, site.active)
                 try:
                     time.sleep(site.delay)
-                    if self.path in ("/", "/index") or self.path.startswith("/p"):
-                        links = "".join(f'<a href="/p{i}">p{i}</a><a href="/p{i}#top">top</a>' for i in range(10))
-                        body = f"<html><body>{links}</body></html>".encode()
-                        self.send_response(site.status if self.path != "/" else 200)
-                        self.send_header("Content-Type", "text/html")
-                    else:
-                        body = b"not found"
-                        self.send_response(404)
-                    self.send_header("Content-Length", str(len(body)))
-                    self.end_headers()
-                    self.wfile.write(body)
                 finally:
+                    # Counted out before any byte is sent: a client that already has its answer may
+                    # start its next request before this thread runs again (busy machine), which
+                    # must not look like one request too many in flight.
                     with site.lock:
                         site.active -= 1
+                if self.path in ("/", "/index") or self.path.startswith("/p"):
+                    links = "".join(f'<a href="/p{i}">p{i}</a><a href="/p{i}#top">top</a>' for i in range(10))
+                    body = f"<html><body>{links}</body></html>".encode()
+                    self.send_response(site.status if self.path != "/" else 200)
+                    self.send_header("Content-Type", "text/html")
+                else:
+                    body = b"not found"
+                    self.send_response(404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
         return H
 
 
@@ -152,6 +155,9 @@ def test_crawl_never_fetches_more_pages_than_allowed(site, monkeypatch):
 
 def test_a_struggling_site_gets_one_request_at_a_time(site, monkeypatch):
     site.status = 503                         # every page but the home page answers 503
+    # recon._get's real policy (3 retries per page), without its 1/2/4 s backoff: the slow-down is
+    # decided by the 5xx answers, not by the waiting (the real waits made this test take 75 s).
+    monkeypatch.setattr(recon._get.retry, "sleep", lambda seconds: None)
     out = _crawl(site, monkeypatch, width=3)
     crawl_paths = [p for p in site.paths if p.startswith("/p")]
     assert crawl_paths                        # the crawl went on, slowly

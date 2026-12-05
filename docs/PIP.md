@@ -33,7 +33,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.4-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.5-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -69,7 +69,7 @@ Every command has `--help` with its options and examples (`<command> --help`).
 | `scopeguard-files` | Lists the bundled files (prompts, manifests, dataset), copies them out to edit. |
 | `pentest-auth` | API keys and tokens: `keys`, `token`, client secrets, ABAC attributes (`attrs`). |
 | `pentest-audit` | Verifies and reads the hash-chained audit log (`verify`, `list`, `show`). |
-| `golden-check` | Golden-dataset drift check of the LLM summaries (needs an LLM key; `--allow-no-llm` offline). |
+| `golden-check` | Golden-dataset drift check of the LLM summaries (needs an LLM key; `--allow-no-llm` offline; `--no-llm` data checks only with the judge off, even with a key). |
 
 ## First run
 
@@ -96,6 +96,8 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Empty = deterministic offline mode. |
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
 | `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider, retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
+| `LLM_ENABLED` | `true` | `false` = No LLM: every LLM step uses its deterministic fallback (the console's switch has a No LLM choice; a scan can also pass `use_llm=false`). |
+| `LLM_CALLS_DB` / `LLM_CALLS_KEEP_DAYS` | `./data/llm/llm_calls.sqlite` / `30` | The one LLM call counter of every process (relative to `SCOPEGUARD_HOME`), with per-entry-point counts (console, MCP, A2A, chatbot, CLI) kept this many days. |
 | `LLM_CALLS_DB` | `./data/llm/llm_calls.sqlite` | Today's call counts, shared by every process in this working folder. |
 | `CHECKPOINT_BACKEND` | `auto` | Where scan checkpoints live (pause/resume, crash recovery). `auto`: Postgres when `CHECKPOINT_POSTGRES_URL` is set and reachable, else SQLite (`CHECKPOINT_DB_PATH`), else memory (lost on restart); each fallback is logged. `postgres`, `sqlite`, `memory`: exactly that store, or a clear error. |
 | `CHECKPOINT_POSTGRES_URL` / `CHECKPOINT_POSTGRES_POOL_SIZE` | empty / `5` | `postgresql://user:password@host:5432/db?sslmode=require` (needs `pentest-agent[postgres]`; a secret, never logged) and its connection pool size. |

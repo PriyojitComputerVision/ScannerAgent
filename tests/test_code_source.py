@@ -74,6 +74,10 @@ def test_git_refs_cannot_be_options_or_revision_tricks(ref):
         HumanCodeResponse(action="git", git_url="https://github.com/o/r.git", git_ref=ref)
 
 
+# The real function, taken before conftest's _no_real_git replaces it for every test.
+_REAL_RUN_GIT = code_source._run_git
+
+
 def _fake_git(monkeypatch, files: dict[str, str], *, rc: int = 0, stderr: bytes = b"", probe_rc: int = 0,
               probe_err: bytes = b"", ls_refs: tuple[str, ...] = ("refs/heads/main", "refs/heads/dev",
                                                                   "refs/tags/v1")):
@@ -136,8 +140,8 @@ def test_git_hardening_flags_reach_the_real_command(monkeypatch, tmp_path):
             pass
 
     monkeypatch.setattr(code_source.shutil, "which", lambda name: "git")
-    monkeypatch.setattr(code_source.subprocess, "Popen", P)
-    code_source._run_git(["clone", "--", "https://github.com/o/r.git", "dest"], cwd=tmp_path, env={},
+    monkeypatch.setattr(code_source.subprocess, "Popen", P)  # no process starts: Popen is faked
+    _REAL_RUN_GIT(["clone", "--", "https://github.com/o/r.git", "dest"], cwd=tmp_path, env={},
                          watch=None, limit=1, timeout=5)
     argv = " ".join(seen["argv"])
     for flag in ("protocol.allow=never", "protocol.https.allow=always", "http.followRedirects=false",
@@ -681,3 +685,37 @@ def test_report_lists_every_file_and_line_without_internal_folders(monkeypatch, 
     assert "app/views.py: line" in docx_text and "Where (" in docx_text
     for text in (md, html, docx_text):
         assert "source/app/" not in text and "upload/app/" not in text
+
+
+# ------------------------------------------------------------------ git link named in the request
+def _target(**kw):
+    from pentest_agent.schemas import TargetInput
+
+    return TargetInput(scan_scope="code", authorization_confirmed=True, **kw)
+
+
+def test_a_wrong_branch_named_in_the_request_is_refused_before_the_scan_starts(monkeypatch):
+    calls = _fake_git(monkeypatch, {})
+    problem = code_source.named_code_problem(
+        _target(git_url="https://github.com/o/r.git", git_ref="nope"), ADMIN)
+    assert problem and "branch/tag 'nope' does not exist" in problem and "default branch: main" in problem
+    assert [c[0] for c in calls] == ["ls-remote"]  # asked, nothing cloned
+    assert code_source.named_code_problem(_target(git_url="https://github.com/o/r.git", git_ref="dev"), ADMIN) is None
+    assert code_source.named_code_problem(_target(git_url="https://github.com/o/r.git"), ADMIN) is None
+
+
+def test_an_unreachable_repository_named_in_the_request_is_refused_before_the_scan_starts(monkeypatch):
+    _fake_git(monkeypatch, {}, probe_rc=128, probe_err=b"remote: Repository not found.\nfatal: repository not found\n")
+    problem = code_source.named_code_problem(_target(git_url="https://github.com/o/gone.git"), ADMIN)
+    assert problem and problem.startswith("Git link: the repository is not reachable")
+
+
+def test_a_git_host_resolving_to_a_private_address_is_refused_before_the_scan_starts(monkeypatch):
+    calls = _fake_git(monkeypatch, {})
+
+    def blocked(host, port, *, block_private=False):
+        raise code_source.netpolicy.BlockedAddress("10.0.0.5 is a private address")
+
+    monkeypatch.setattr(code_source.netpolicy, "check_host", blocked)
+    problem = code_source.named_code_problem(_target(git_url="https://github.com/o/r.git"), ADMIN)
+    assert problem and "network policy" in problem and calls == []  # git never contacted

@@ -75,3 +75,17 @@ def test_index_and_html_report_links_carry_download_names(tmp_path):
     write_reports(str(tmp_path / "my-session"), "https://example.com", result, "live")
     page = (tmp_path / "my-session" / "report.html").read_text(encoding="utf-8")
     assert 'href="report.docx" download="my-session.docx"' in page
+
+
+def test_cli_report_shows_the_end_to_end_time_in_utc(tmp_path):
+    from scopeguard.report import write_reports
+
+    result = {"findings": [], "crawled_pages": [], "requests_made": 0, "duration_seconds": 75.0,
+              "started_at": "2026-12-05T10:00:00+00:00", "ended_at": "2026-12-05T10:01:15+00:00",
+              "external_links_blocked": [], "red_flags": [], "profile": "quick"}
+    write_reports(str(tmp_path / "r"), "https://example.com", result, "live")
+    md = (tmp_path / "r" / "report.md").read_text(encoding="utf-8")
+    assert "- **Started at (UTC):** 2026-12-05 10:00:00 UTC" in md
+    assert "- **Ended at (UTC):** 2026-12-05 10:01:15 UTC" in md
+    assert "- **Total span:** 1m 15s (75.0 s)" in md
+    assert (tmp_path / "r" / "report.html").read_text(encoding="utf-8").count("1m 15s (75.0 s)")

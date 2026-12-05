@@ -29,6 +29,8 @@ shows the scanner's verified result and explains it.
   still checks that the report is this chatbot's (owner = its token subject).
 - **Allowed targets:** any number of hosts. Add or remove them in the UI. Each change
   restarts only the scanner, so the conversation keeps going.
+- **Locked until ready:** the page is locked while the chatbot starts and while the scanner
+  restarts with a new allowlist (see [In the page](#in-the-page)).
 - **Guardrails:** messages are checked before they reach the model, tool arguments before
   every call, and answers on the way out (see [Guardrails](#guardrails)).
 - **Long chats:** `SummarizationMiddleware` replaces older messages with a short summary,
@@ -68,6 +70,22 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
   conversation is kept) and the scanner the UI started (its `/api/llm/provider`, with a short admin token
   the chatbot mints for that call: it holds the operator's signing key). Backend `GET`/`POST /api/llm`,
   forwarded by `serve_ui.py`; refused while a reply or scan runs; in memory until restart (`.env` unchanged).
+- **Scanner LLM | No LLM switch** (header, next to the provider switch; **No LLM by default**): whether
+  the scans the chatbot starts use the scanner's own LLM steps (probe plan, summaries; without them the
+  scanner uses its deterministic fallbacks). The chat model keeps its LLM either way. The backend sets
+  `use_llm=false` on every `start_scan` / `start_demo_scan` call while it is on No LLM (the model's own
+  value is replaced, so the model cannot turn it back on), and the approval card says so. It applies to
+  scans started afterwards, can be switched any time (`POST /api/llm` `{"scanner_use_llm": true|false}`)
+  and lasts until the chatbot restarts. With `CHATBOT_NO_SCANNER_LLM=true` the scanner has no LLM steps
+  at all and the switch stays on No LLM.
+- **A site and a git link in one message = one scan of both:** "scan https://my.site/ and
+  https://github.com/me/app.git branch dev" becomes one `start_scan` with the site, the `.git` link,
+  the branch and "Website + source code". The prompt asks the model for that; if it still leaves the
+  link out, the chatbot adds the link and the branch/tag it finds in your message before the approval
+  card is shown (`named_code_middleware`; never when you said "website only", never over an attached
+  .zip or another link the model chose). The card shows a **Source code** row (link + branch/tag, or
+  the attached upload) and keeps the requested scope: it never falls back to "Website only" by itself,
+  and says so when you pick it ("Website only leaves the source code out of this scan").
 - **Sign-in:** automatic. The chatbot signs an API JWT with the scanner's key in `keys/`,
   so no token is copied anywhere. Create the keys once with `uv run pentest-auth keys` if
   you haven't.
@@ -106,8 +124,8 @@ This one command starts three things, all on `127.0.0.1`:
 1. **the scanner** (pentest-agent) on a free port, allowing the hosts you passed (or
    `CHATBOT_ALLOW`), so it never clashes with a console you already run on 8765;
 2. **the chatbot backend**, which uses that scanner's MCP server as its tools;
-3. **the web page**, opened in your browser through a single-use launch link (valid for
-   10 minutes).
+3. **the web page**, opened in your browser through a single-use launch link
+   (`http://127.0.0.1:8800/#code=<code>`, valid for 10 minutes).
 
 Ctrl+C stops all three. The first run installs the chatbot's own venv.
 
@@ -116,6 +134,13 @@ In the page:
 - **Allowed targets** (the bar under the title): type a host or URL and press **Add**.
   Add as many as you need, and use ✕ to remove one. Each change restarts only the
   scanner, in about 10 seconds; the chat stays.
+- **Locked while not ready:** until the chatbot answers after start-up, and while the
+  scanner restarts with a new allowlist, a note above the message box says so. The
+  message box, Send, **+ Code**, the LLM switches, **New chat**, the allowlist and the
+  approval buttons stay off until then. `serve_ui.py` also refuses chat, approval, upload
+  and switch calls during the restart (503 "the scanner is restarting with the new
+  allowlist"), and a second allowlist change waits for the first (409). Other open tabs
+  check `/api/allowlist` every 3 seconds (`"restarting": true`) and lock themselves too.
 - **The chat:** send for example `scan https://syslab-blond.vercel.app/ with the standard
   profile`, or ask for `a quick demo scan`.
 - **Approval:** the chatbot stops at a small form instead of running anything.
@@ -138,7 +163,11 @@ The page is protected like the main console:
 - it binds to loopback only and checks the Host header;
 - it has a strict CSP, with no inline code and no third-party loads;
 - it renders text only, never HTML;
-- the launch link sets an HttpOnly, SameSite=Strict session cookie;
+- the launch link carries its code in the `#fragment`, which the browser never sends to a server (so it
+  is never in request logs or a Referer); the page removes it from the address bar and history and swaps
+  it once, by a same-origin `POST /login`, for an HttpOnly, SameSite=Strict session cookie. The page
+  never holds a token: the chatbot's JWT (`Authorization: Bearer`) stays in the backend, which calls the
+  scanner's MCP endpoint;
 - POSTs must come from the same origin;
 - host names are strictly validated (no user info, no wildcards);
 - the browser never sees a token.

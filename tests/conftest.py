@@ -11,11 +11,33 @@ underlying pure-logic helper is tested directly instead of the tool wrapper.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
+import time
 from pathlib import Path
 
-_TMP_ROOT = Path(tempfile.mkdtemp(prefix="pentest-agent-test-"))
+_TMP_PREFIX = "pentest-agent-test-"
+_STALE_TMP_SECONDS = 6 * 3600  # never a folder of a run that may still be going
+
+
+def _remove_stale_test_dirs() -> None:
+    """Folders left by earlier runs that were killed (no atexit): older than 6 h, ours by prefix."""
+    cutoff = time.time() - _STALE_TMP_SECONDS
+    for old in Path(tempfile.gettempdir()).glob(f"{_TMP_PREFIX}*"):
+        try:
+            if old.is_dir() and not old.is_symlink() and old.stat().st_mtime < cutoff:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+
+
+_remove_stale_test_dirs()
+_TMP_ROOT = Path(tempfile.mkdtemp(prefix=_TMP_PREFIX))
+# One folder per test process (each pytest-xdist worker has its own); removed when the process
+# exits, so runs never leave checkpoints, reports, keys or logs behind in the system temp folder.
+atexit.register(shutil.rmtree, _TMP_ROOT, ignore_errors=True)
 
 os.environ.setdefault("GROQ_API_KEY", "test-key-not-a-real-credential")
 os.environ["TLS_MODE"] = "off"  # a local .env with HTTPS on must not change the tests
@@ -117,6 +139,26 @@ def _no_kubectl(monkeypatch):
     monkeypatch.setattr(k8s, "bootstrap", lambda cfg, **k: {"ready": False, "reason": "no cluster in tests",
                                                            "actions": []})
     monkeypatch.setattr(k8s, "cluster_status", lambda cfg: (False, "no cluster in tests"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_git(monkeypatch):
+    """git may be installed on the test machine: tests never reach a real repository. Every
+    ``git ls-remote`` answers "reachable, default branch main, every ref asked for exists"; any other
+    git command fails. Tests that need other answers or a clone fake ``code_source._run_git`` themselves."""
+    import subprocess
+
+    from pentest_agent import code_source
+
+    def offline(args, *, cwd, env, watch, limit, timeout):
+        if args and args[0] == "ls-remote":
+            wanted = [a for a in args if a.startswith("refs/")]
+            out = b"ref: refs/heads/main\tHEAD\n" + b"a" * 40 + b"\tHEAD\n"
+            out += b"".join(b"a" * 40 + b"\t" + r.encode() + b"\n" for r in wanted)
+            return subprocess.CompletedProcess(args, 0, out, b"")
+        return subprocess.CompletedProcess(args, 128, b"", b"fatal: no real git in tests\n")
+
+    monkeypatch.setattr(code_source, "_run_git", offline)
 
 
 @pytest.fixture(autouse=True)

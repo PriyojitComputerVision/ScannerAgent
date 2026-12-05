@@ -97,3 +97,17 @@ def test_summary_counts_files_per_rule(name):
     s = codestyle.summary(findings)
     assert s["files_by_rule"] == {"STYLE_BARE_EXCEPT": 2} and s["files_with_issues"] == 2
     assert s["codes"] == {"STYLE_BARE_EXCEPT": "E722"} and s["standard"] == "PEP 8"
+
+
+def test_noqa_comments_are_honoured_like_ruff():
+    from scopeguard import codestyle
+
+    reexport = "from os import path  # noqa: F401 - public API\n"
+    assert "STYLE_UNUSED_IMPORT" not in codestyle.check_python(reexport)
+    assert "STYLE_UNUSED_IMPORT" not in codestyle.check_python("from os import path  # noqa\n")
+    # a noqa for another rule does not hide this one
+    assert "STYLE_UNUSED_IMPORT" in codestyle.check_python("from os import path  # noqa: E501\n")
+    assert "STYLE_UNUSED_IMPORT" in codestyle.check_python("from os import path, sep  # NOQA:E501,E731\n")
+    assert "STYLE_UNUSED_IMPORT" not in codestyle.check_python("from os import path  # noqa: E501, F401\n")
+    assert "STYLE_LAMBDA_ASSIGNMENT" not in codestyle.check_python("f = lambda x: x  # noqa: E731\n")
+    assert "STYLE_SYNTAX_ERROR" in codestyle.check_python("def f(:  # noqa\n")  # never suppressed

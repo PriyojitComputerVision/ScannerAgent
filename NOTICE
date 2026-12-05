@@ -2,7 +2,7 @@ ScopeGuard (pentest-agent)
 Copyright 2026 Priyojit Chakraborty. All versions.
 
 This notice covers every version of this software published so far and from now on: 0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4 and every later version, in the source repository
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5 and every later version, in the source repository
 (https://github.com/PriyojitComputerVision/ScannerAgent) and on PyPI
 (https://pypi.org/project/pentest-agent/), together with its documentation, prompts, diagrams and
 other bundled files. Priyojit Chakraborty is its sole author and copyright holder.

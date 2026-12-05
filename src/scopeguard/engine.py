@@ -11,6 +11,7 @@ Safety properties
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import http.client
 import json
 import re
@@ -23,7 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from scopeguard import contentpolicy, ratelimit
+from scopeguard import challenge, contentpolicy, ratelimit
 from scopeguard.textsafe import strip_hyperlinks
 
 # --------------------------------------------------------------------------
@@ -196,8 +197,11 @@ JS_RULES = [
      "Possible AWS access key id in client-side code.", "CWE-798"),
     ("PRIVATE_KEY", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "critical", A02,
      "Private key material in client-side code.", "CWE-321"),
+    # The value must not be a plain lower-case name (access_token: "access_token" in an event table,
+    # token_endpoint_auth_method: "client_secret_basic"): real secrets have digits or mixed case.
     ("HARDCODED_SECRET", re.compile(
-        r"""(?i)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|secret[_-]?key)\b\s*[:=]\s*['"][A-Za-z0-9_./+=-]{12,}['"]"""),
+        r"""(?i)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|secret[_-]?key)\b\s*[:=]\s*['"]"""
+        r"""(?!(?-i:[a-z]+(?:[_.-][a-z]+)*)['"])[A-Za-z0-9_./+=-]{12,}['"]"""),
      "high", A02, "Possible hardcoded secret/token.", "CWE-798"),
     ("JS_DOM_XSS", re.compile(
         r"(?:\.(?:inner|outer)HTML\s*=|document\.write(?:ln)?\s*\(|\.insertAdjacentHTML\s*\(|\beval\s*\()[^;\n]*"
@@ -274,6 +278,7 @@ class Response:
     body: str = ""
     error: str | None = None
     dropped: str = ""  # why the body was discarded unread (file/attachment/binary), if it was
+    refused: bool = False  # the connection was refused: nothing listens there, a retry cannot help
 
     @property
     def ctype(self) -> str:
@@ -301,6 +306,7 @@ class ScopedClient:
         # Session cookie header for authenticated scans (e.g. after SSO/MFA sign-in).
         self.cookie = cookie if cookie and not any(c in cookie for c in "\r\n\x00") else None
         self.count = 0
+        self.answered = 0  # requests that got an HTTP answer (any status)
         self.max_retries = max_retries
         self.max_wait = max_wait
         self._sleep = sleep
@@ -391,7 +397,9 @@ class ScopedClient:
             resp_obj = e
         except (urllib.error.URLError, OSError, ValueError) as e:
             self.log.append((method, url, 0))
-            return Response(url=url, error=f"{type(e).__name__}: {e}"[:200])
+            refused = isinstance(getattr(e, "reason", e), ConnectionRefusedError)
+            return Response(url=url, error=f"{type(e).__name__}: {e}"[:200], refused=refused)
+        self.answered += 1  # an HTTP answer (any status): the target is up
 
         dropped = ""
         try:
@@ -601,6 +609,7 @@ class Scanner:
         self.pages: list[Page] = []
         self.blocked: set[str] = set()
         self.red_flags: list[str] = []
+        self.challenged: dict[str, int] = {}  # bot-protection challenge pages per provider (scopeguard.challenge)
         self.origin = "{0.scheme}://{0.netloc}".format(up.urlparse(target_url))
         self.upload_active = bool(upload_active)
         self.coverage: dict[str, dict] = {}   # attack/check -> tested, findings, notes
@@ -641,8 +650,8 @@ class Scanner:
                 # A page that did not answer (or answered 502/503/504) is retried up to PAGE_RETRIES
                 # times with a growing pause, still within the request budget.
                 for attempt in range(PAGE_RETRIES):
-                    if not (resp.error or resp.status in (502, 503, 504)):
-                        break
+                    if resp.refused or not (resp.error or resp.status in (502, 503, 504)):
+                        break  # answered, or refused (nothing listens: retrying cannot help)
                     self._sleep(PAGE_RETRY_DELAY * (2 ** attempt))
                     resp = self.client.get(url)
             except BudgetExceeded as e:
@@ -651,6 +660,10 @@ class Scanner:
             if resp.error:
                 self.f.add(source="recon", category=OTHER, severity="low", title="Page fetch failed",
                            description=f"Could not fetch {url}: {resp.error}", url=url)
+                continue
+            provider = challenge.bot_challenge(resp.status, resp.headers, resp.body if resp.is_html else "")
+            if provider:  # the firewall's interstitial, not the app: not a page, no findings from it
+                self.challenged[provider] = self.challenged.get(provider, 0) + 1
                 continue
             page = Page(url=url, resp=resp)
             if 300 <= resp.status < 400 and resp.headers.get("location"):
@@ -1284,9 +1297,11 @@ class Scanner:
                             ev = f"Line {n}: {line.strip()[:200]}"
                             if rid in JS_SECRET_RULES:
                                 ev = f"Line {n}: <secret pattern {rid} matched; value redacted>"
+                            # '#L<n>' like the sandbox check's findings, so the same match on the
+                            # same line merges into one finding (dedupe.url_key keeps line anchors)
                             self.f.add(source="python_sast", category=cat, severity=sev,
                                        title=f"{rid}: potentially unsafe JavaScript pattern",
-                                       description=desc, url=url.split(" ")[0], evidence=ev, cwe=cwe,
+                                       description=desc, url=f"{url.split(' ')[0]}#L{n}", evidence=ev, cwe=cwe,
                                        confidence="medium",
                                        recommendation=JS_RECOMMENDATIONS.get(
                                            rid, "Review this pattern and remediate if it handles untrusted data."))
@@ -1451,9 +1466,23 @@ class Scanner:
     # ---- orchestration ---------------------------------------------------
     def run(self) -> dict:
         t0 = time.time()
+        self.started_at = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         self.crawl()
+        fetched = len(self.pages) + sum(self.challenged.values())
+        for provider, count in self.challenged.items():
+            self.red_flags.append(challenge.red_flag(provider, count, fetched, where="DAST"))
+        if self.challenged and not self.pages:
+            # Every page was the firewall's challenge: the other checks would only test the challenge.
+            self.red_flags.append("DAST checks were skipped: every page answered with a bot-protection challenge.")
+            return self._result(t0)
         if not self.pages:
             self.red_flags.append("Crawl reached no pages; target unreachable or fully out of scope.")
+        if self.client.count and not self.client.answered:
+            # Not one HTTP answer: every later check would only wait on the same dead host (each
+            # refused connect costs about 2 s on Windows), and none of them could find anything.
+            self.red_flags.append(f"Target never answered ({self.client.count} request(s) failed); the "
+                                  "remaining DAST checks were skipped.")
+            return self._result(t0)
         self.passive()
         self.sast()
         self.probe_endpoints()
@@ -1471,6 +1500,9 @@ class Scanner:
             self._cov("File downloads refused (body discarded unread)", tested=len(self.client.dropped))
             for url, why in self.client.dropped[:10]:
                 self._cov("File downloads refused (body discarded unread)", note=f"{url}: {why}")
+        return self._result(t0)
+
+    def _result(self, t0: float) -> dict:
         return {
             "findings": self.f.all(),
             "crawled_pages": [p.url for p in self.pages],
@@ -1481,6 +1513,8 @@ class Scanner:
             "login_form_detected": any(
                 any(i["type"] == "password" for i in f["inputs"]) for p in self.pages for f in p.forms),
             "duration_seconds": round(time.time() - t0, 2),
+            "started_at": getattr(self, "started_at", ""),
+            "ended_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
             "attack_summary": self.coverage,
             "endpoints": sorted(self.endpoints),
             "profile": self.profile,

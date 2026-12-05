@@ -194,6 +194,31 @@ _PROVIDER_OVERRIDE: str | None = None
 PROVIDERS = ("groq", "openrouter")
 
 
+# The UI's Scanner LLM | No LLM switch: whether scans this chatbot starts use the scanner's own LLM
+# steps (probe plan, summaries). The chat model keeps its LLM either way. Applied by
+# tool_guard_middleware to every start call (the model's value is replaced), so the model cannot turn
+# it back on; until the chatbot restarts.
+_SCANNER_USE_LLM = False  # No LLM by default; the UI switch turns the LLM steps on
+
+
+def set_scanner_use_llm(on: bool) -> None:
+    global _SCANNER_USE_LLM
+    _SCANNER_USE_LLM = bool(on)
+
+
+def scanner_use_llm() -> bool:
+    return _SCANNER_USE_LLM
+
+
+def apply_scanner_llm(args: dict | None) -> dict:
+    """A start call's arguments with the switch's value: no use_llm (the scanner's default, LLM on) or
+    use_llm=false (No LLM). Whatever the model put there is dropped."""
+    out = {k: v for k, v in (args or {}).items() if k != "use_llm"}
+    if not _SCANNER_USE_LLM:
+        out["use_llm"] = False
+    return out
+
+
 def set_provider_override(provider: str | None) -> None:
     global _PROVIDER_OVERRIDE
     if provider is not None and provider not in PROVIDERS:
@@ -354,6 +379,7 @@ def llm_view(s: Settings | None = None) -> dict:
         providers.append({"id": p, "label": llm_quota.LABELS[p], "model": models[p], "quota": quota,
                           "key_set": bool(key) and not key.lower().startswith(("test-key", "your_", "changeme"))})
     return {"provider": s.llm_provider, "model": s.model, "providers": providers,
+            "scanner_use_llm": scanner_use_llm(),
             "quota": next(p["quota"] for p in providers if p["id"] == s.llm_provider)}
 
 
@@ -521,6 +547,8 @@ def approval_description(tool_call: dict, state: Any = None, runtime: Any = None
                 "web findings." if args.get("upload_id") else
                 f" The git repository {args.get('git_url')} is cloned (public, shallow) and analysed in its code "
                 "SAST step; approve only if you own that code too." if args.get("git_url") else "")
+        if not scanner_use_llm():
+            code += " The scanner runs without its LLM steps (No LLM switch): default probe plan and summary."
         if args.get("scan_scope") == "code":
             site = (f"no request is sent to {args.get('target_url')}; its URL labels the report"
                     if args.get("target_url") else "no website is needed or contacted")
@@ -532,7 +560,8 @@ def approval_description(tool_call: dict, state: Any = None, runtime: Any = None
                 "Pick what to test in the card: website + code, website only, or code only.")
     if name == "start_demo_scan":
         return (f"Scan the built-in, deliberately vulnerable demo app ({args.get('profile', 'quick')} "
-                "profile, loopback only).")
+                "profile, loopback only)." + ("" if scanner_use_llm() else
+                                              " The scanner runs without its LLM steps (No LLM switch)."))
     if name == "cancel_scan":
         return f"Cancel scan {args.get('scan_id')}."
     return f"Run {name}."
@@ -544,6 +573,86 @@ def hitl_middleware():
     cfg = {"allowed_decisions": ["approve", "edit", "reject"], "description": approval_description}
     return HumanInTheLoopMiddleware(interrupt_on={name: dict(cfg) for name in APPROVAL_TOOLS},
                                     description_prefix="Human approval needed")
+
+
+# A .git clone link in the user's message (the same shape guardrails.check_tool_args accepts).
+_MESSAGE_GIT_LINK = re.compile(r"https://[a-z0-9.-]{1,253}(?:/[A-Za-z0-9_.-]{1,100}){1,5}/[A-Za-z0-9_.-]{1,100}\.git\b",
+                               re.IGNORECASE)
+# "branch feat/x", "the branch: main", "tag v1.2", "ref `dev`"
+_MESSAGE_GIT_REF = re.compile(r"\b(?:branch|tag|ref)\b\s*(?:named\s+|called\s+|[:=]\s*)?[`'\"]?"
+                              r"((?!-)[A-Za-z0-9][A-Za-z0-9._/-]{0,199})", re.IGNORECASE)
+_SITE_ONLY = re.compile(r"\b(?:web)?site\s+only\b|\bonly\s+(?:the\s+)?(?:web)?site\b|\bwithout\s+(?:the\s+)?code\b",
+                        re.IGNORECASE)
+_NOT_REFS = {"the", "a", "an", "of", "for", "and", "or", "to", "in", "on", "is", "name", "named", "called"}
+
+
+def code_named_in(text: str) -> dict:
+    """The .git link (and branch/tag) a user message names, for start_scan: {} when there is none or
+    the user asked for the website only."""
+    if not text or _SITE_ONLY.search(text):
+        return {}
+    link = _MESSAGE_GIT_LINK.search(text)
+    if not link:
+        return {}
+    out = {"git_url": link.group(0)}
+    for m in _MESSAGE_GIT_REF.finditer(text):
+        ref = m.group(1).rstrip("./")
+        if ref and ref.lower() not in _NOT_REFS and guardrails.valid_git_ref(ref):
+            out["git_ref"] = ref
+            break
+    return out
+
+
+def with_named_code(args: dict | None, named: dict) -> dict:
+    """A start_scan call's arguments with the code the user named: the model may not drop it. Only
+    fills in what is missing (an upload or a git link the model chose is kept); website-only becomes
+    website + code (code only without a site). The approval card shows all of it to the reviewer."""
+    out = dict(args or {})
+    if not named or out.get("upload_id"):
+        return out
+    if out.get("git_url") and out["git_url"] != named["git_url"]:
+        return out
+    out["git_url"] = named["git_url"]
+    if named.get("git_ref") and not out.get("git_ref"):
+        out["git_ref"] = named["git_ref"]
+    if out.get("scan_scope") in (None, "", "website"):
+        out["scan_scope"] = "website_and_code" if out.get("target_url") else "code"
+    return out
+
+
+def _last_user_text(messages: list) -> str:
+    for msg in reversed(messages or []):
+        if getattr(msg, "type", "") == "human":
+            content = msg.content
+            return content if isinstance(content, str) else _content_text(content)
+    return ""
+
+
+def named_code_middleware():
+    """Before the approval card is built: a start_scan call that leaves out the .git link (and branch)
+    the user gave in their message gets them back (with_named_code). Listed after the approval
+    middleware: after_model hooks run in reverse order, so this one runs first."""
+    from langchain.agents.middleware import after_model
+
+    @after_model
+    def fill(state, runtime):
+        messages = state.get("messages") or []
+        last = messages[-1] if messages else None
+        calls = getattr(last, "tool_calls", None) or []
+        if not calls or not any(c.get("name") == "start_scan" for c in calls):
+            return None
+        named = code_named_in(_last_user_text(messages[:-1]))
+        if not named:
+            return None
+        fixed = [{**c, "args": with_named_code(c.get("args"), named)} if c.get("name") == "start_scan" else c
+                 for c in calls]
+        if fixed == calls:
+            return None
+        log.warning("start_scan left out the git link the user gave; added %s%s", named["git_url"],
+                    f" (branch/tag {named['git_ref']})" if named.get("git_ref") else "")
+        return {"messages": [last.model_copy(update={"tool_calls": fixed})]}
+
+    return fill
 
 
 def tool_guard_middleware():
@@ -566,7 +675,8 @@ def tool_guard_middleware():
         if call["name"] in IDEMPOTENT_TOOLS:
             # One key per approved tool call (its id is stable for that call), set here and never by the
             # model: a retried request returns the scan this call started, never a second one.
-            call = {**call, "args": {**(call.get("args") or {}),
+            # The UI's Scanner LLM | No LLM switch decides use_llm, never the model.
+            call = {**call, "args": {**apply_scanner_llm(call.get("args")),
                                      "idempotency_key": idempotency_key("call", str(call.get("id") or ""))}}
             request = request.override(tool_call=call)
         try:
@@ -1029,7 +1139,11 @@ def build_agent(tools: list, extra_middleware: list | None = None, model=None, s
         model=model or make_llm(load_settings()),
         tools=tools,
         system_prompt=load_prompt() + tool_note,
-        middleware=[summarization_middleware(summary_model or model), hitl_middleware(), tool_guard_middleware(),
+        middleware=[summarization_middleware(summary_model or model), hitl_middleware(),
+                    # after_model hooks run in reverse order: this one (listed after hitl) runs before the
+                    # approval card is built, so a .git link the model left out is shown and approved
+                    named_code_middleware(),
+                    tool_guard_middleware(),
                     # keep only the latest tool output once the history grows (token limit)
                     ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=CLEAR_TOOLS_AT * context_scale(), keep=1)]),
                     # a 413 (request above the model's limit): tool results summarized smaller, retried
@@ -1625,6 +1739,18 @@ class ApiServer:
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except (ValueError, json.JSONDecodeError):
                     self._reply(400, {"error": "invalid JSON"})
+                    return
+                if self.path == "/api/llm" and "scanner_use_llm" in body:
+                    # Scanner LLM | No LLM: only scans started after the switch; allowed any time.
+                    if not isinstance(body["scanner_use_llm"], bool):
+                        self._reply(400, {"error": "scanner_use_llm must be true or false"})
+                        return
+                    set_scanner_use_llm(body["scanner_use_llm"])
+                    log.warning("Scanner LLM steps %s for scans the chatbot starts (until restart)",
+                                "on" if body["scanner_use_llm"] else "off")
+                    with api.lock:
+                        busy = bool(api.busy)
+                    self._reply(200, {**llm_view(), "busy": busy})
                     return
                 if self.path == "/api/llm":
                     self._switch_llm(body)

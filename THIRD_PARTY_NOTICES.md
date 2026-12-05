@@ -9,9 +9,14 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.4 (122 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.5 (122 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
+
+Optional extra `postgres` (`pip install "pentest-agent[postgres]"`, PostgreSQL checkpoint store; not installed by
+default and not counted above): `langgraph-checkpoint-postgres` (MIT) and `psycopg`, `psycopg-binary` and
+`psycopg-pool` (LGPL-3.0-only). ScopeGuard uses the psycopg packages unmodified, as separate libraries that pip
+installs and Python imports; you can replace them with any compatible version.
 
 | Package | Version | License |
 | --- | --- | --- |

@@ -272,6 +272,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_audit.py` | Audit log: hash chain, HMAC, report hashes, redaction, the graph's last node, server-side records for requests that never reach the graph, API and CLIs. |
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
+| `tests/test_bot_challenge.py` | A site behind a bot-protection challenge (Vercel Security Checkpoint, Cloudflare managed challenge) is reported as such: the challenge page is not crawled as the app, gives no findings, and a red flag (error level) says why and how the owner can let the scanner in. Nothing tries to get around it. Local server only. |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
 | `tests/test_checkpointer_backends.py` | Checkpoint stores: Postgres, SQLite or memory, with "auto" falling back in that order, never leaking the database password. A real Postgres round trip runs when SCOPEGUARD_TEST_POSTGRES_URL is set (CI). |
 | `tests/test_citations.py` | Source citations ([Sn]) — grounding of LLM prose and safe link rendering. |
@@ -303,6 +304,8 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_guardrails.py` | Pre-run guardrail: authorization, scope (host + www + extra domains), untrusted-content wrapping. |
 | `tests/test_hitl_auth.py` | SSO / MFA sign-in with a human in the loop (LangGraph interrupt). |
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
+| `tests/test_js_secret_precision.py` | A client-side secret is reported once and only when it looks like one: an event table entry such as access_token: "access_token" (Supabase realtime) is a name, not a secret; the DAST engine's JS check and the sandbox check name the same rule on the same line, which dedupe merges into one finding. |
+| `tests/test_k8s_sandbox.py` | Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally. |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
@@ -310,6 +313,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_mcp_server.py` | MCP server + shared scan service: guardrails, run lifecycle, untrusted output. |
 | `tests/test_network_policy.py` | Network policy (scopeguard/netpolicy.py): metadata/link-local blocking, DNS rebinding protection at connect time, and enforcement in every layer. |
 | `tests/test_new_checks.py` | The extra SAST and DAST checks: code rules (archives, temp files, assert, ciphers, IVs, password hashing, timing-safe compare, SQLAlchemy text(), Django hosts, debug server), website JavaScript rules (DOM XSS, string timers, API tokens), and DAST checks (Subresource Integrity, weak HSTS, forms posting to HTTP, GraphQL introspection, more exposed files). Positive and safe variants; no network. |
+| `tests/test_no_llm_and_call_counts.py` | No LLM (the console switch, LLM_ENABLED and a scan's own use_llm) and the one LLM call counter shared by the console, MCP, A2A, the chatbot and the CLI tools (per entry point). |
 | `tests/test_output_guard.py` | Output guard (pentest_agent/output_guard.py): what a prompt injection makes the model write is removed from the summary; honest summaries are untouched. |
 | `tests/test_paths.py` | pentest_agent/paths.py: the repo's files in a checkout, the wheel's copies when pip-installed. |
 | `tests/test_polite_recon.py` | Recon is faster without straining the target: a few requests at once, one at a time on strain, pages in crawl order, every page (and #fragment of it) fetched once. Local server only. |

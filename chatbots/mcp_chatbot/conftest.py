@@ -17,3 +17,11 @@ _real_load_settings = sc.load_settings
 @pytest.fixture(autouse=True)
 def _groq_sizes(monkeypatch):
     monkeypatch.setattr(sc, "load_settings", lambda: dataclasses.replace(_real_load_settings(), llm_provider="groq"))
+
+
+@pytest.fixture(autouse=True)
+def _scanner_llm_default():
+    """Every test starts with the UI's Scanner switch at its default (No LLM)."""
+    sc.set_scanner_use_llm(False)
+    yield
+    sc.set_scanner_use_llm(False)

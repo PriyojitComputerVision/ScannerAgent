@@ -254,6 +254,10 @@ const SCOPES = [
   { value: 'code', label: 'Source code only', desc: 'Only your code (sandbox). No request is sent to the site; its URL only labels the report.' },
 ];
 
+// The request's own scope is kept: code named in it (a git link or an upload) means a code scope,
+// never a silent fall back to "Website only", which would drop the code. Whether the chatbot may use
+// code scopes (admin) is checked when you press Run, not when the card is drawn (the role may still
+// be loading then).
 function scopeSelect(args) {
   const sel = el('select');
   const hasCode = !!(args.upload_id || args.git_url);
@@ -261,13 +265,19 @@ function scopeSelect(args) {
     const codeScope = s.value !== 'website';
     const opt = el('option', null, s.label + (codeScope && !hasCode ? ' (attach code first)' : ''));
     opt.value = s.value;
-    opt.disabled = codeScope && (!hasCode || !isAdmin());
+    opt.disabled = codeScope && !hasCode;
     sel.appendChild(opt);
   });
   const wanted = SCOPES.some((s) => s.value === args.scan_scope) ? args.scan_scope : (hasCode ? 'website_and_code' : 'website');
-  const usable = Array.from(sel.options).filter((o) => !o.disabled).map((o) => o.value);
-  sel.value = usable.indexOf(wanted) >= 0 ? wanted : 'website';
+  sel.value = hasCode || wanted === 'website' ? wanted : 'website';
   return sel;
+}
+
+// The code a request names, shown in the card so the reviewer sees what will be analysed.
+function codeSourceText(args) {
+  if (args.git_url) return args.git_url + (args.git_ref ? '  ·  branch/tag ' + args.git_ref : '  ·  default branch');
+  if (args.upload_id) return 'attached .zip (upload ' + args.upload_id + ')';
+  return '';
 }
 
 function scopeField(sel, args) {
@@ -321,23 +331,32 @@ function approvalForm(req) {
     const scope = scopeSelect(args);
     const auth = checkbox('I own this site (and the code, if any) or am authorized to test it', false);
     const hint = el('div', 'hint');
+    const codeText = codeSourceText(args);
     const check = () => {
       const host = hostOf(target.value.trim());
       const allowed = host && allowedHosts.some((h) => h === host || h === host.split(':')[0]);
       const codeOnly = scope.value === 'code';
       target.placeholder = codeOnly ? 'optional for code only (labels the report)' : 'https://your-site.example/';
-      hint.textContent = !host ? (codeOnly && !target.value.trim() ? '' : 'Enter a full URL (https://...).')
-        : (allowed || !allowedHosts.length ? '' : host + ' is not in Allowed targets: the scanner will refuse it.');
+      const notes = [];
+      if (!host && !(codeOnly && !target.value.trim())) notes.push('Enter a full URL (https://...).');
+      if (host && !codeOnly && allowedHosts.length && !allowed) {
+        notes.push(host + ' is not in Allowed targets: add it there first, or the scanner will refuse it.');
+      }
+      if (codeText && scope.value === 'website') notes.push('Website only leaves the source code out of this scan.');
+      if (scope.value !== 'website' && !isAdmin()) notes.push('Code scopes ' + ADMIN_HINT + '.');
+      hint.textContent = notes.join(' ');
     };
     target.addEventListener('input', check);
     scope.addEventListener('change', check);
     check();
-    node.append(field('Target', target), list, scopeField(scope, args), profileField(profile), auth.wrap, hint);
+    node.append(field('Target', target), list);
+    if (codeText) node.append(field('Source code', el('div', 'code-source', codeText)));
+    node.append(scopeField(scope, args), profileField(profile), auth.wrap, hint);
     return {
       node,
       run: 'Run scan',
       ready: () => auth.box.checked && (scope.value === 'code' || !!hostOf(target.value.trim())) && profileOk(profile)
-        && !scope.options[scope.selectedIndex].disabled,
+        && !scope.options[scope.selectedIndex].disabled && (scope.value === 'website' || isAdmin()),
       watch: [auth.box, target, profile, scope],
       collect: () => {
         const out = { ...args, target_url: target.value.trim(), profile: profile.value, scan_scope: scope.value };
@@ -372,7 +391,7 @@ function approvalForm(req) {
 function showApproval(requests) {
   const answers = new Array(requests.length).fill(null);
   const box = add(el('div', 'approval'));
-  const titles = { start_scan: 'Scan a website', start_demo_scan: 'Scan the demo app', cancel_scan: 'Cancel a scan' };
+  const titles = { start_scan: 'Scan a website and/or source code', start_demo_scan: 'Scan the demo app', cancel_scan: 'Cancel a scan' };
   requests.forEach((req, idx) => {
     const part = el('div', 'approval-part');
     part.appendChild(el('h3', null, titles[req.name] || ('Approve ' + req.name)));
@@ -629,7 +648,35 @@ let blockedUntil = 0; // while a rate limit runs, Send stays disabled
 let limitTimer = null;
 
 function sendLocked() {
-  return Date.now() < blockedUntil;
+  return notReady !== null || Date.now() < blockedUntil;
+}
+
+// ---------------------------------------------------------------- not ready: starting / restarting
+// Until the chatbot answers (start-up) and while the scanner restarts with a new allowlist, the page
+// is locked: composer, + Code, LLM switches, New chat and the allowlist are inert (no clicks, no
+// typing); the log stays readable and its approval buttons are greyed out (body.locked). The server
+// refuses the same calls (503) while it restarts, so another tab cannot slip a message in; every tab
+// polls /api/allowlist and locks itself too.
+let notReady = 'starting'; // 'starting' | 'restarting' | null (ready)
+let restartingHere = false; // this tab started the restart (it unlocks after the restart answers)
+const LOCK_TEXT = {
+  starting: 'The chatbot is starting… the page unlocks when it answers.',
+  restarting: 'Restarting the scanner with the new allowlist… the page unlocks when it is ready.',
+};
+const lockNote = document.getElementById('lock-note');
+const lockTargets = ['llm', 'new-chat', 'allow-list', 'allow-form', 'attachment', 'composer']
+  .map((id) => document.getElementById(id));
+
+function setReady(reason) {
+  notReady = reason;
+  const locked = reason !== null;
+  for (const node of lockTargets) node.inert = locked;
+  document.body.classList.toggle('locked', locked);
+  lockNote.hidden = !locked;
+  lockNote.textContent = locked ? LOCK_TEXT[reason] : '';
+  input.placeholder = locked ? LOCK_TEXT[reason]
+    : 'Message the scanner agent (Enter to send, Shift+Enter for a new line)';
+  sendBtn.disabled = polling || sendLocked();
 }
 
 function clock(seconds) {
@@ -664,7 +711,7 @@ function showLimitNotice(ev) {
       count.textContent = 'You can send again now.';
       box.classList.add('cleared');
       sendBtn.title = '';
-      if (!polling) sendBtn.disabled = false;
+      if (!polling) sendBtn.disabled = sendLocked();
       return;
     }
     count.textContent = 'You can send again in ' + clock(left);
@@ -801,6 +848,8 @@ async function changeAllowlist(body) {
   const buttons = allowForm.querySelectorAll('button, input');
   buttons.forEach((b) => { b.disabled = true; });
   setAllowStatus('restarting the scanner with the new allowlist…', false);
+  restartingHere = true;
+  setReady('restarting');
   try {
     const r = await api('POST', 'allowlist', body);
     if (!r.ok) { setAllowStatus(r.data.error || ('error ' + r.status), true); return; }
@@ -809,6 +858,23 @@ async function changeAllowlist(body) {
     allowInput.value = '';
   } finally {
     buttons.forEach((b) => { b.disabled = false; });
+    restartingHere = false;
+    await info(); // unlocks once the chatbot answers again
+  }
+}
+
+// Another tab may restart the scanner: lock this one while the server says so.
+async function watchRestart() {
+  if (document.hidden || restartingHere || notReady === 'starting') return;
+  const r = await api('GET', 'allowlist');
+  if (!r.ok) return;
+  if (r.data.restarting && notReady === null) {
+    setReady('restarting');
+    setAllowStatus('another tab is restarting the scanner with a new allowlist…', false);
+  } else if (!r.data.restarting && notReady === 'restarting') {
+    renderAllowlist(r.data);
+    setAllowStatus('scanner ready', false);
+    info();
   }
 }
 
@@ -848,10 +914,11 @@ async function info() {
         + ((tools.not_offered_by_server || []).length
           ? '\nNot offered by the server: ' + tools.not_offered_by_server.join(', ') : '');
       loadLlm(); // the backend answers now: show the LLM switch (the first try may come before it is up)
+      setReady(null);
       return;
     }
     conn.className = 'conn bad';
-    conn.textContent = r.status === 401 ? 'session expired: restart serve_ui.py' : 'starting the chatbot…';
+    conn.textContent = r.status === 401 ? 'not signed in: open the link printed by serve_ui.py' : 'starting the chatbot…';
     if (r.status === 401) return;
     await new Promise((res) => setTimeout(res, 2000));
   }
@@ -871,10 +938,45 @@ function quotaText(q) {
   return q.remaining + '/' + q.limit + ' calls left today';
 }
 
+// Scanner LLM | No LLM: scans the chatbot starts skip the scanner's own LLM steps (probe plan,
+// summaries; deterministic fallbacks instead). The chat model keeps its LLM. The backend sets
+// use_llm on every start call, so the model cannot change it. Allowed any time; applies to scans
+// started afterwards.
+const scanLlmButtons = Array.from(document.querySelectorAll('#scan-llm .scan-opt'));
+
+function renderScanLlm(view) {
+  const scannerOff = !!view.scanner && view.scanner.mode === 'none'; // scanner started without LLM steps
+  const on = view.scanner_use_llm === true && !scannerOff;
+  for (const btn of scanLlmButtons) {
+    const pressed = (btn.dataset.on === 'true') === on;
+    btn.setAttribute('aria-pressed', String(pressed));
+    btn.disabled = pressed || scannerOff;
+    btn.title = scannerOff ? 'The scanner was started without LLM steps (CHATBOT_NO_SCANNER_LLM / --no-scanner-llm)'
+      : btn.dataset.on === 'true' ? 'Scans use the scanner\'s LLM steps (probe plan, summaries)'
+        : 'Scans run without the scanner\'s LLM steps; the chat still uses its LLM';
+  }
+}
+
+async function switchScanLlm(on) {
+  for (const btn of scanLlmButtons) btn.disabled = true;
+  const r = await api('POST', 'llm', { scanner_use_llm: on });
+  if (r.ok) {
+    renderLlm(r.data);
+    add(el('div', 'line', on ? 'note: scans use the scanner\'s LLM steps again.'
+      : 'note: No LLM for the scanner: scans started from now on skip its LLM steps (the chat keeps its LLM).'));
+  } else {
+    add(el('div', 'line err', 'Scanner LLM switch refused: ' + String(r.data.error || ('error ' + r.status)).slice(0, 300)));
+    if (llmState) renderLlm(llmState);
+  }
+}
+
+for (const btn of scanLlmButtons) btn.addEventListener('click', () => switchScanLlm(btn.dataset.on === 'true'));
+
 function renderLlm(view) {
   if (!view || !Array.isArray(view.providers)) return;
   llmState = view;
   llmBox.hidden = false;
+  renderScanLlm(view);
   const busy = !!view.busy || polling;
   for (const btn of llmButtons) {
     const p = view.providers.find((x) => x.id === btn.dataset.provider);
@@ -918,8 +1020,32 @@ async function switchLlm(provider) {
 
 for (const btn of llmButtons) btn.addEventListener('click', () => switchLlm(btn.dataset.provider));
 
-info();
-loadAllowlist();
-loadProfiles();
-loadLlm();
-setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
+// ---------------------------------------------------------------- sign-in (launch link)
+// serve_ui.py prints http://127.0.0.1:<port>/#code=<single-use code>. The #fragment is never sent to
+// a server; the page swaps it once (same-origin POST /login) for an HttpOnly session cookie, which
+// script cannot read, and removes it from the address bar and history. No token in the page.
+async function signIn() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('code');
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (!code) return;
+  try {
+    const r = await fetch('/login', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    if (!r.ok) add(el('div', 'line err', 'This launch link was used or has expired: restart serve_ui.py and open the new link.'));
+  } catch (e) {
+    add(el('div', 'line err', 'Sign-in failed: the chatbot UI is not reachable.'));
+  }
+}
+
+signIn().then(() => {
+  info();
+  loadAllowlist();
+  loadProfiles();
+  loadLlm();
+  setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
+  setInterval(watchRestart, 3000);
+});
+
+setReady('starting'); // locked until info() hears from the chatbot

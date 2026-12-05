@@ -17,8 +17,9 @@ the chatbot and the conversation keep running. Every scan still needs your appro
     uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --url http://127.0.0.1:8765  # own scanner
 
 Security: loopback only, Host header checked (no DNS rebinding), strict CSP (no inline
-code, no third-party loads), a single-use launch link (10 min) swapped for an HttpOnly
-SameSite=Strict cookie, POSTs must come from this origin, host names strictly validated.
+code, no third-party loads), a single-use launch code (10 min) in the link's #fragment (never sent
+to a server, so never in request logs or a Referer) that the page swaps by a same-origin POST /login
+for an HttpOnly SameSite=Strict cookie (the browser never holds a token), POSTs must come from this origin, host names strictly validated.
 The page never sees a token or the backend secret.
 """
 from __future__ import annotations
@@ -41,7 +42,7 @@ import webbrowser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 CHATBOTS = HERE.parent
@@ -63,6 +64,7 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
 COOKIE = "sg_chatbot"
 API_GET = ("info", "events", "policy", "llm")
 API_POST = ("send", "decide", "detach", "llm")
+RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
 REPORT_TYPES = {  # file -> (content type, shown inline)
@@ -180,6 +182,9 @@ class ExclusiveServer(ThreadingHTTPServer):
 # =============================================================================
 # The scanner (pentest-agent), restarted with a new allowlist when you change it
 # =============================================================================
+SCANNER_START_SECONDS = 300
+
+
 class Scanner:
     def __init__(self, port: int, hosts: list[str], scanner_llm: bool):
         self.port, self.hosts, self.scanner_llm = port, list(hosts), scanner_llm
@@ -188,7 +193,8 @@ class Scanner:
         self.lock = threading.Lock()
 
     def start(self) -> None:
-        env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts)}
+        env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts),
+               "TLS_MODE": "off"}  # this private scanner stays on loopback http, whatever .env says (env beats .env)
         if not self.scanner_llm:
             env["GROQ_API_KEY"] = env["OPENROUTER_API_KEY"] = ""  # env beats .env: the scan's own LLM steps use their fallbacks
         LOGS.mkdir(parents=True, exist_ok=True)
@@ -197,7 +203,9 @@ class Scanner:
                "--no-browser", "--no-target", "--host", "127.0.0.1", "--port", str(self.port)]
         self.proc = subprocess.Popen(cmd, cwd=REPO, env=child_env(env), stdout=log, stderr=subprocess.STDOUT,  # nosec B603 - our own interpreter and module, no shell
                                      **POPEN_GROUP)
-        deadline = time.monotonic() + 180
+        # Longer than the scanner's own Kubernetes sandbox bring-up (K8S_STARTUP_WAIT_SECONDS, 180 s by
+        # default), which runs before it answers /healthz.
+        deadline = time.monotonic() + SCANNER_START_SECONDS
         while not healthy(self.base):
             if self.proc.poll() is not None or time.monotonic() > deadline:
                 raise RuntimeError(f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}")
@@ -226,6 +234,9 @@ class State:
         self.sessions: set[str] = set()
         self.launch_codes: dict[str, float] = {}  # sha256(code) -> expiry
         self.lock = threading.Lock()
+        # True while the scanner restarts with a new allowlist: chat, approvals, uploads and switches are
+        # refused (503) and every open page locks its controls (GET /api/allowlist "restarting")
+        self.restarting = False
 
     def arm(self) -> str:
         code = secrets.token_urlsafe(24)
@@ -250,7 +261,7 @@ class State:
             return {"editable": False, "hosts": hosts,
                     "note": f"Set by the running pentest-agent ({setting} in its .env; restart it to change)."
                             if status == 200 else "The chatbot is still starting..."}
-        return {"editable": True, "hosts": list(self.scanner.hosts)}
+        return {"editable": True, "hosts": list(self.scanner.hosts), "restarting": self.restarting}
 
 
 def start_backend(state: State, scanner_url: str, roles: str | None,
@@ -333,17 +344,7 @@ def make_handler(state: State):
             if not self._host_ok():
                 return
             u = urlsplit(self.path)
-            if u.path == "/start":
-                session = state.redeem((parse_qs(u.query).get("code") or [""])[0])
-                if not session:
-                    self._json(403, {"error": "this launch link was used or expired; restart serve_ui.py"})
-                    return
-                self._headers(303, "text/plain", 0, {
-                    "Location": "/", "Set-Cookie": f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/"})
-                return
-            if u.path in FILES:
-                if u.path == "/" and not self._session_ok():
-                    return
+            if u.path in FILES:  # the page itself holds no data: every /api/ call needs the session cookie
                 path, ctype = FILES[u.path]
                 data = path.read_bytes()
                 self._headers(200, ctype, len(data))
@@ -381,11 +382,37 @@ def make_handler(state: State):
             self._headers(200, ctype, len(body), extra)
             self.wfile.write(body)
 
+        def _login(self) -> None:
+            """POST /login {"code"}: the launch code from the link's #fragment (read by the page, never
+            sent in a URL) -> HttpOnly SameSite=Strict session cookie. Single use, 10 minutes."""
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._json(415, {"error": "JSON only"})
+                return
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1024)) or b"{}")
+            except (ValueError, json.JSONDecodeError):
+                body = {}
+            code = body.get("code") if isinstance(body, dict) else None
+            session = state.redeem(code) if isinstance(code, str) and 0 < len(code) <= 128 else None
+            if not session:
+                self._json(403, {"error": "this launch link was used or expired; restart serve_ui.py"})
+                return
+            self._headers(204, "text/plain", 0, {
+                "Set-Cookie": f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/"})
+
         def do_POST(self):
-            if not self._host_ok() or not self._session_ok():
+            if not self._host_ok():
                 return
             if self.headers.get("Origin", "") not in allowed_origins:
                 self._json(403, {"error": "cross-origin request refused"})
+                return
+            if self.path == "/login":
+                self._login()
+                return
+            if not self._session_ok():
+                return
+            if state.restarting and self.path != "/api/allowlist":
+                self._json(503, {"error": RESTARTING_TEXT, "restarting": True})
                 return
             if self.path.startswith("/api/upload?"):
                 self._upload()
@@ -407,7 +434,7 @@ def make_handler(state: State):
         def _upload(self) -> None:
             """Raw .zip (MIME + size + signature checked here, again in the backend and on the
             scanner), forwarded with ?thread_id=&filename=."""
-            from urllib.parse import parse_qs, urlencode, urlsplit
+            from urllib.parse import parse_qs
 
             ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
             if ctype not in ZIP_TYPES:
@@ -451,11 +478,18 @@ def make_handler(state: State):
             if hosts == state.scanner.hosts:
                 self._json(200, state.allowlist())
                 return
+            with state.lock:
+                if state.restarting:
+                    self._json(409, {"error": RESTARTING_TEXT, "restarting": True})
+                    return
+                state.restarting = True
             try:
                 state.scanner.set_hosts(hosts)
             except RuntimeError as exc:
                 self._json(500, {"error": str(exc)})
                 return
+            finally:
+                state.restarting = False
             print(f"[ui] scanner restarted; allowed targets: {', '.join(hosts) or '(demo app only)'}",
                   file=sys.stderr, flush=True)
             self._json(200, state.allowlist())
@@ -526,7 +560,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[ui] port {a.port} is already in use (another chatbot UI running?). Stop it or pass "
                   f"--port.", file=sys.stderr)
             return 2
-        link = f"http://127.0.0.1:{a.port}/start?code={state.arm()}"
+        link = f"http://127.0.0.1:{a.port}/#code={state.arm()}"  # fragment: never sent to the server
         print(f"[ui] ScopeGuard MCP chatbot: {link}\n[ui] (single-use link, valid 10 minutes; Ctrl+C stops "
               f"everything)", file=sys.stderr, flush=True)
         print(f"LAUNCH LINK: {link}", flush=True)  # stdout too, so `docker compose logs` shows it

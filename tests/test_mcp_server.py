@@ -532,3 +532,44 @@ async def test_demo_and_git_scans_take_idempotency_keys(monkeypatch, fake_graph)
     with pytest.raises(ToolError, match="different start_scan request"):  # another repo or branch
         await _call("start_scan", {**git, "git_ref": "dev"})
     await mcp_mod.service().wait(first["scan_id"], 5)
+
+
+# ----------------------------------------------------------------- no LLM + shared LLM call counts
+@pytest.mark.parametrize("use_llm", [True, False])
+async def test_start_scan_passes_use_llm(fake_graph, use_llm):
+    args = {"target_url": "https://app.example.com/", "authorization_confirmed": True}
+    if not use_llm:
+        args["use_llm"] = False
+    started = await _call("start_scan", args)
+    await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
+    assert fake_graph.inputs["target"].get("use_llm", True) is use_llm
+
+
+async def test_scan_policy_shows_the_llm_and_the_shared_call_counts():
+    from pentest_agent import llm_quota
+
+    llm_quota.reset()
+    llm_quota.reserve("groq", via="a2a")
+    policy = await _call("scan_policy")
+    assert policy["llm"]["calls_today"]["by_via"]["a2a"] == 1
+    assert "use_llm=false" in policy["llm"]["how"]
+    tools = {t.name: t for t in await mcp_mod.mcp.list_tools()}
+    for name in ("start_scan", "start_demo_scan"):
+        assert tools[name].input_schema["properties"]["use_llm"]["default"] is True
+    llm_quota.reset()
+
+
+def test_the_mcp_server_starts_without_loading_the_agent_graph():
+    """Startup speed: the stdio MCP server must answer its client quickly, so importing it must not
+    load the agent graph (LangGraph / LangChain agents) or LangSmith; the first scan loads them."""
+    import subprocess
+    import sys
+
+    code = ("import sys\n"
+            "from pentest_agent.mcp_server import server\n"
+            "heavy = ['pentest_agent.graph', 'langgraph.graph', 'langchain.agents', 'langsmith.run_helpers']\n"
+            "print(','.join(m for m in heavy if m in sys.modules))\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip() == "", f"loaded at import: {out.stdout.strip()}"
+    assert scan_service.graph_module.build_graph  # still reachable (and patchable) on first use

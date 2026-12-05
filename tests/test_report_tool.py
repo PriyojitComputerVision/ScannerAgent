@@ -211,3 +211,40 @@ def test_all_severities_render_without_error(severity):
     md = _render_markdown(report)
 
     assert f"{severity.value.upper()}" in md
+
+
+def test_report_shows_the_end_to_end_time_in_utc(tmp_path, monkeypatch):
+    """Started at / ended at in UTC and the total span, in md, html, docx and json."""
+    import json
+
+    monkeypatch.setattr(report_tool.settings, "reports_dir", str(tmp_path))
+    report = _sample_report()  # 00:00:00 -> 00:10:00 UTC
+    cmd = render_final_report.invoke({"final_report_json": report.model_dump_json()})
+    md = Path(cmd.update["report_md_path"]).read_text(encoding="utf-8")
+    assert "- **Started at (UTC):** 2026-01-01 00:00:00 UTC" in md
+    assert "- **Ended at (UTC):** 2026-01-01 00:10:00 UTC" in md
+    assert "- **Total span:** 10m 00s (600.0 s)" in md
+    folder = Path(cmd.update["report_md_path"]).parent
+    page = (folder / "report.html").read_text(encoding="utf-8")
+    assert page.count("Started at (UTC)") and page.count("10m 00s (600.0 s)")
+    data = json.loads((folder / "report.json").read_text(encoding="utf-8"))
+    assert data["duration_seconds"] == 600.0
+    FinalReport.model_validate({k: v for k, v in data.items() if k != "duration_seconds"})
+    cells = [c.text for t in docx.Document(str(folder / "report.docx")).tables for row in t.rows for c in row.cells]
+    assert "Total span" in cells and "2026-01-01 00:10:00 UTC" in cells
+
+
+def test_timing_helpers():
+    from scopeguard.report import format_span, format_utc, result_timing, timing_rows
+
+    assert format_utc(dt.datetime(2026, 12, 5, 15, 4, 5, tzinfo=dt.timezone(dt.timedelta(hours=1)))) == \
+        "2026-12-05 14:04:05 UTC"
+    assert format_utc("2026-12-05T14:04:05") == "2026-12-05 14:04:05 UTC"  # naive = UTC
+    assert format_span(8.44) == "8.4s (8.4 s)"
+    assert format_span(3725) == "1h 02m 05s (3725.0 s)"
+    assert format_span(-1) == "0.0s (0.0 s)"
+    rows = timing_rows("2026-12-05T10:00:00+00:00", "2026-12-05T10:04:12+00:00")
+    assert rows[2] == ("Total span", "4m 12s (252.0 s)")
+    cli = result_timing({"started_at": "2026-12-05T10:00:00+00:00", "ended_at": "2026-12-05T10:00:30+00:00"})
+    assert [r[0] for r in cli] == ["Started at (UTC)", "Ended at (UTC)", "Total span"]
+    assert result_timing({"duration_seconds": 5})[2][1] == "5.0s (5.0 s)"  # older result, no timestamps

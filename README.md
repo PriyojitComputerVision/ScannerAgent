@@ -147,7 +147,9 @@ and website + code show every step.
 **Risk grade**: score = critical × 10 + high × 6 + medium × 3 + low × 1 (info counts 0); F for any
 critical finding or a score of 60 or more, D ≥ 30, C ≥ 12, B > 0, A = 0. The live counters, radar, grade
 and findings list count each issue once per URL, merged exactly as the report merges them
-(`pentest_agent/dedupe.py`: recon, DAST and the probes often report the same missing header), so the live
+(`pentest_agent/dedupe.py`: recon, DAST and the probes often report the same missing header; a finding
+titled `RULE_ID: ...` is keyed by its rule, so the DAST engine's and the sandbox check's JavaScript
+findings on the same script line, which word the rule differently, are one finding), so the live
 numbers match the final report; hover the gauge for the breakdown. The built-in target (`127.0.0.1` only) is offered as a
 one-click demo target. Flags: `--no-browser`, `--no-target`, `--host`, `--port`.
 
@@ -295,7 +297,8 @@ uv run python scripts/get_token.py       # creates keys/ if needed, saves a 60-m
 uv run python scripts/simulate_full.py   # whole pipeline against the built-in target (auth on)
 uv run pentest-agent                      # console at http://127.0.0.1:8765/ + ws://127.0.0.1:8765/ws?session_id=<id>
 uv run python scripts/ws_client.py --simulate   # Postman-free client for the running server (see --help)
-uv run pytest
+uv run pytest                             # add -n auto to run it in parallel on every CPU core
+uv run golden-check --no-llm              # golden data checks only: no LLM, judge off
 uv run golden-check                       # golden-dataset drift check (see below)
 ```
 
@@ -336,12 +339,23 @@ large context therefore takes minutes longer (0 = no gap). Every provider has a 
 `GROQ_DAILY_MAX_CALLS` (default 100) and `OPENROUTER_DAILY_MAX_CALLS` (default 50, the free models' daily
 request limit without credits); 0 = no cap. Every request counts, retries included (`OPENROUTER_MAX_RETRIES`,
 default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day and provider in one small SQLite file
-(`LLM_CALLS_DB`, only today's rows are kept) shared by the server, stdio MCP, the golden check and the chatbot;
-past a cap every LLM step uses its deterministic fallback until 00:00 UTC (stream event `llm_daily_cap`).
-The console's header has a **Groq | OpenRouter switch** (admin role, permission `llm:configure`; `GET /api/llm`,
-`POST /api/llm/provider`; refused while a scan runs; in memory until the server restarts, `.env` unchanged)
-with a note of the active provider's calls left today; the MCP chatbot's page has the same switch for its chat
-model and its scanner (`chatbots/README.md`). MCP and A2A callers see the same waits as `get_scan` `notices`
+(`LLM_CALLS_DB`) shared by the server (console, MCP over HTTP, A2A), the stdio MCP server, the golden check
+and the chatbot; past a cap every LLM step uses its deterministic fallback until 00:00 UTC (stream event
+`llm_daily_cap`). A relative `LLM_CALLS_DB` is taken from the repo root (or `SCOPEGUARD_HOME`), never the
+current folder, so a stdio MCP server started from another folder counts into the same file. Every request is
+counted, also for a provider without a cap, and once more per entry point (`ws` = console, `mcp`, `a2a`,
+`chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
+`scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
+
+The console's header has a **Groq | OpenRouter | No LLM switch** (admin role, permission `llm:configure`;
+`GET /api/llm`, `POST /api/llm/provider` with `groq`, `openrouter` or `none`; refused while a scan runs; in
+memory until the server restarts, `.env` unchanged) with the active provider's calls left today and today's
+calls per entry point. **No LLM** (`LLM_ENABLED=false`) sends nothing to any provider: the probe plan, message
+summaries and every other LLM step take their deterministic fallback. A single scan can run without the LLM
+too: the scan form's **LLM / No LLM** switch (LLM by default), `"use_llm": false` in the WebSocket request
+(`scripts/ws_client.py --no-llm`), MCP `start_scan` / `start_demo_scan(use_llm=false)` and A2A `"use_llm": false`.
+Even if a step forgot to check, `invoke_with_backoff` refuses to send (`LLMDisabled`). The MCP chatbot's page has
+the provider switch for its chat model and its scanner (`chatbots/README.md`). MCP and A2A callers see the same waits as `get_scan` `notices`
 (A2A task updates; the chatbot shows them as "note: ..." lines).
 
 Recon fetches a few pages at once (at most 3) and every page once (`/a#top` and `/a#faq` are one
@@ -349,6 +363,20 @@ page), in the same crawl order as before. It never strains the site: every 429, 
 request or response slower than 5 s takes one request off (3 → 2 → 1, never back up), and the report
 notes that. A page that fails is retried up to 3 times (growing pauses) before it is given up; DAST and
 the sandbox check retry failed pages the same way.
+
+A site behind a bot-protection challenge (Vercel Security Checkpoint, `X-Vercel-Mitigated:
+challenge`; Cloudflare's managed challenge, `cf-mitigated: challenge`) answers the scanner with the
+firewall's page instead of the app: 403, no links. Recon and DAST recognise it
+(`scopeguard/challenge.py`), take no findings from it, and raise an error-level red flag naming the
+protection and how to let the scanner in (Vercel: turn off Attack Challenge Mode or add a Firewall
+bypass rule for the scanner's IP; Cloudflare: a WAF skip rule), or wait and scan again. When every
+page is the challenge, DAST skips its checks. The scanner never tries to get around a challenge. A
+report with "1 page crawled" on a site that had 60 before usually means this: repeated scans can
+switch the challenge on.
+
+`HARDCODED_SECRET` (client-side JavaScript) skips values that are only lower-case words joined by
+`_`, `.` or `-`, such as `access_token: "access_token"` in a library's event table: those are names,
+not secrets. Real keys have digits or mixed case and are still reported.
 
 All scan steps cover the same pages: up to `MAX_CRAWL_PAGES` (60). DAST starts from the pages recon
 found (so a site whose links are built by JavaScript is still covered, not just its home page) and
@@ -455,6 +483,11 @@ before auth and rate limits, and `401`/`429` replies stay readable. `/healthz` s
 | --- | --- |
 | WebSocket server | `http://127.0.0.1:8765/reports/` (index), `/reports/<session_id>/` (HTML), `/reports/<id>/report.{md,json,docx}` |
 | CLI `--serve` | `http://127.0.0.1:<port>/` (index), `/<report-folder>/` (HTML) |
+
+Every report (md, html, docx; agent and CLI) shows the scan's end-to-end time: **Started at (UTC)**,
+**Ended at (UTC)** (e.g. `2026-12-05 14:03:27 UTC`) and **Total span** (e.g. `4m 12s (252.0 s)`; for an
+agent scan the span includes any pause for a human, such as sign-in or the source-code question).
+`report.json` has `started_at`, `finished_at` (CLI: `ended_at`) and `duration_seconds`.
 
 Downloads are named after the session id (CLI: the report folder), e.g. `money-dynocde-001.docx`,
 `.md`, `.json`; on disk they stay `report.*`.
@@ -700,7 +733,9 @@ source code and the website content it fetched from the target:
 well-known files are fetched on every in-scope origin. In-scope paths they reveal
 (including robots.txt Disallow entries and sitemap URLs) seed the crawl; other hosts
 they name are flagged and never visited. Sensitive robots paths, wildcard cross-domain
-policies and expired/missing security.txt become findings.
+policies and expired/missing security.txt become findings. "Missing" needs the site's own
+answer (404/410, or a page that is not a security.txt): a 403, a bot-protection challenge or a
+failed request proves nothing, so no "No security.txt" finding is reported then.
 
 **Attack coverage** (DAST): the live scan now also tests CORS bypasses (null / prefix /
 suffix origin, preflight), reflected / script-context / `javascript:`-URL XSS,
@@ -1013,6 +1048,9 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   Kubernetes / Calico works without editing `.env` (`.env` is not changed; install kubectl later and the next
   start tries Kubernetes again). The console's Source code card shows the auto-check line. By hand:
   `uv run python -m scopeguard.k8s --bootstrap`.
+  **Ctrl+C** also ends the `kubectl` a sandbox check is running at that moment: that is logged as
+  "Kubernetes sandbox check stopped: kubectl was interrupted (Ctrl+C) while the server stops" (info), never as
+  "sandbox not available". A failed `kubectl` that printed nothing is reported with its exit code.
 * **Retried until ready**: while the cluster is down (Docker or the kind node started later), the server retries
   the bring-up every `K8S_RETRY_SECONDS` (60; 0 = start-up only) and switches new scans to Kubernetes Jobs once
   it is ready, without a restart. The console's Source code SAST card refreshes itself (10 s while not ready, 30 s
@@ -1370,10 +1408,16 @@ It prints one strict verdict and exits with its code:
 | `NOT_EVALUATED` | 2 | no `GROQ_API_KEY`, judge error, or a case whose data could not be collected (crash/killed run): not drift |
 
 Results are written to `golden/results/golden-<timestamp>/golden_report.{json,md}` and
-`golden/results/latest.json` (git-ignored). `--allow-no-llm` runs data checks only; after an intentional
+`golden/results/latest.json` (git-ignored). `--allow-no-llm` runs data checks only when no key is set;
+`--no-llm` (or `LLM_ENABLED=false`) runs data checks only even with a key: no generator call and the
+LLM-as-a-judge disabled, so nothing is sent or counted. Each case prints a progress line as it finishes
+(`[2/6] sim-quick: data ok | model not run (no LLM, judge off)`). After an intentional
 scanner change, re-capture baselines with `uv run golden-check --record-baseline`. It flags each case whose
 reference needs review; rewrite those `reference_summary` texts, then run `uv run golden-check --approve-references`.
 `GOLDEN_LIVE=1 uv run pytest tests/test_golden_dataset.py` also runs the live judge inside pytest.
+GitHub Actions never uses an LLM: the `golden` job of `tests.yml` runs `golden-check --no-llm` (data
+baselines only, no generator, judge off), and the whole suite needs no secrets or variables
+(`tests/conftest.py` sets everything).
 
 ## MCP chatbot (`chatbots/`)
 
@@ -1383,8 +1427,9 @@ uses the scanner's MCP server as its tools:
 - **Streaming:** scan steps stream live.
 - **Results:** the scanner's own result block is shown, and the model explains it.
 - **Interfaces:** one command (`chatbots/ui/serve_ui.py`) starts the scanner, the
-  chatbot and a browser UI where you add any number of allowed targets. A terminal version
-  and a single Dockerfile are included.
+  chatbot and a browser UI where you add any number of allowed targets. The page stays
+  locked until the chatbot is up, and again while the scanner restarts with a new
+  allowlist. A terminal version and a single Dockerfile are included.
 - **Separate project:** it has its own uv project and venv, because `langchain-mcp-adapters`
   needs the MCP 1.x client.
 - **Settings:** it uses the Groq key and model from this repo's `.env`.
@@ -1392,6 +1437,12 @@ uses the scanner's MCP server as its tools:
   injection and prompt-leak attempts, approval bypass, SQL / shell / script / template
   payloads, path traversal, pasted secrets), tool arguments before every call, and answers
   on the way out (no prompt leakage, secrets redacted).
+- **Scanner LLM | No LLM switch** (page header, **No LLM by default**): the chat keeps its LLM, while the
+  scans it starts skip the scanner's own LLM steps (`use_llm=false`, set by the chatbot on every start
+  call, never by the model). Switch it to LLM to use them.
+- **Site + code in one message:** a site and a `.git` link (with a branch or tag) in one message are one
+  scan of both (website + source code); the chatbot puts a link the model left out back into the call,
+  and the approval card shows the repository and branch before you approve.
 - **Tool switches:** `CHATBOT_DISABLED_TOOLS` (or `--disable-tool`) turns chat tools off;
   tools the server disabled (`MCP_DISABLED_TOOLS`) are never offered.
 
@@ -1543,7 +1594,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

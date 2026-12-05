@@ -481,3 +481,91 @@ def test_openrouter_daily_limit_is_explained():
     info = sc.describe_error(E("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000"))
     assert info["kind"] == "rate_limit" and info["limit"] == "RPD"
     assert "daily request limit" in info["text"] and "used up" in info["text"]
+
+
+def test_scanner_llm_switch_defaults_to_no_llm_and_the_model_cannot_change_it():
+    assert sc.scanner_use_llm() is False  # the UI's Scanner switch starts on No LLM
+    assert sc.apply_scanner_llm({"target_url": "https://a.test/", "use_llm": True}) == {
+        "target_url": "https://a.test/", "use_llm": False}
+    sc.set_scanner_use_llm(True)
+    assert sc.apply_scanner_llm({"target_url": "https://a.test/", "use_llm": False}) == {
+        "target_url": "https://a.test/"}  # the scanner's own default: LLM steps on
+    assert sc.llm_view()["scanner_use_llm"] is True
+
+
+def test_approval_card_says_when_the_scanner_runs_without_llm():
+    call = {"name": "start_scan", "args": {"target_url": "https://a.test/"}}
+    assert "without its LLM steps" in sc.approval_description(call)
+    assert "without its LLM steps" in sc.approval_description({"name": "start_demo_scan", "args": {}})
+    sc.set_scanner_use_llm(True)
+    assert "without its LLM steps" not in sc.approval_description(call)
+
+
+@pytest.mark.parametrize("on", [False, True])
+async def test_the_switch_decides_use_llm_on_every_approved_scan(on):
+    seen: list[dict] = []
+
+    @tool("start_scan")
+    async def scan(target_url: str, authorization_confirmed: bool = False, idempotency_key: str | None = None,
+                   use_llm: bool = True) -> str:
+        """Start a scan."""
+        seen.append({"use_llm": use_llm})
+        return '{"scan_id": "mcp-1", "status": "running"}'
+
+    sc.set_scanner_use_llm(on)
+    call = AIMessage(content="", tool_calls=[{"name": "start_scan", "id": "c1", "args": {
+        "target_url": "https://app.example.test/", "use_llm": not on}}])  # the model tries the opposite
+    eng = sc.Engine(sc.build_agent([scan], model=ScriptedModel(messages=iter([call, AIMessage(content="ok")]))))
+    await eng.send("t1", "scan https://app.example.test/", lambda e: None)
+    await eng.decide("t1", [{"type": "approve"}], lambda e: None)
+    assert seen == [{"use_llm": on}]
+
+
+# ------------------------------------------------------------------ a site and a git link in one message
+SITE_AND_CODE = ("do a quick scan for https://syslab-blond.vercel.app/ and also check "
+                 "https://github.com/PriyojitComputerVision/ScannerAgent.git for the branch feat/accounts-admin-no-llm")
+
+
+def test_the_git_link_and_branch_a_user_names_are_found():
+    assert sc.code_named_in(SITE_AND_CODE) == {
+        "git_url": "https://github.com/PriyojitComputerVision/ScannerAgent.git", "git_ref": "feat/accounts-admin-no-llm"}
+    assert sc.code_named_in("check https://github.com/o/r.git, tag: v1.2.") == {
+        "git_url": "https://github.com/o/r.git", "git_ref": "v1.2"}
+    assert sc.code_named_in("scan https://github.com/o/r.git on the default branch") == {
+        "git_url": "https://github.com/o/r.git"}  # "branch" followed by nothing usable: default branch
+    assert sc.code_named_in("scan https://github.com/o/r (no .git link)") == {}
+    assert sc.code_named_in("scan https://a.test/ website only, not https://github.com/o/r.git") == {}
+    assert sc.code_named_in("branch --upload-pack=x https://github.com/o/r.git") == {
+        "git_url": "https://github.com/o/r.git"}  # never an option-like ref
+
+
+def test_named_code_is_added_but_never_replaces_what_the_model_chose():
+    named = {"git_url": "https://github.com/o/r.git", "git_ref": "dev"}
+    site = {"target_url": "https://a.test/", "profile": "quick", "scan_scope": "website"}
+    assert sc.with_named_code(site, named) == {**site, "scan_scope": "website_and_code", **named}
+    assert sc.with_named_code({"scan_scope": "website"}, named)["scan_scope"] == "code"  # no site: code only
+    assert sc.with_named_code({**site, "scan_scope": "code"}, named)["scan_scope"] == "code"
+    upload = {**site, "upload_id": "a" * 32}
+    assert sc.with_named_code(upload, named) == upload  # an attached .zip stays the code
+    other = {**site, "git_url": "https://github.com/o/other.git"}
+    assert sc.with_named_code(other, named) == other
+    assert sc.with_named_code({**site, "git_url": named["git_url"]}, named)["git_ref"] == "dev"
+
+
+async def test_a_scan_call_that_drops_the_named_git_link_gets_it_back_before_approval():
+    """The model called start_scan for the site only (scan_scope website, no git_url): the approval
+    card still shows the repository, its branch and website + code."""
+    call = AIMessage(content="", tool_calls=[{"name": "start_scan", "id": "c1", "args": {
+        "target_url": "https://syslab-blond.vercel.app/", "profile": "quick", "scan_scope": "website"}}])
+    eng = _engine([call, AIMessage(content="ok")])
+    events: list[dict] = []
+    await eng.send("t1", SITE_AND_CODE, events.append)
+    args = next(e for e in events if e["type"] == "approval")["requests"][0]["args"]
+    assert args["git_url"] == "https://github.com/PriyojitComputerVision/ScannerAgent.git"
+    assert args["git_ref"] == "feat/accounts-admin-no-llm"
+    assert args["scan_scope"] == "website_and_code" and args["target_url"] == "https://syslab-blond.vercel.app/"
+
+
+def test_the_prompt_says_a_site_and_a_git_link_are_one_scan():
+    text = sc.load_prompt()
+    assert "ONE scan of both" in text and "never set `website` unless they asked for the site only" in text

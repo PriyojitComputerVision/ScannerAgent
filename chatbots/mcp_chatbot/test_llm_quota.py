@@ -1,6 +1,8 @@
 """The chat side of the daily LLM caps: same SQLite counter and schema as the scanner."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import llm_quota
@@ -73,3 +75,160 @@ def test_ui_launcher_forwards_the_llm_switch():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     assert "llm" in mod.API_GET and "llm" in mod.API_POST
+
+
+def test_the_ui_scanner_starts_on_plain_http_and_waits_past_the_sandbox_bring_up(monkeypatch):
+    """TLS_MODE=auto/on in the repo .env must not make the private scanner speak https while the
+    launcher polls http://127.0.0.1:<port>/healthz (it would never look healthy)."""
+    import importlib.util
+    import pathlib
+
+    spec = importlib.util.spec_from_file_location("serve_ui", pathlib.Path(__file__).parents[1] / "ui" / "serve_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    seen = {}
+
+    class Proc:
+        def poll(self):
+            return None
+
+    def popen(cmd, **kw):
+        seen["env"] = kw["env"]
+        return Proc()
+
+    monkeypatch.setattr(mod.subprocess, "Popen", popen)
+    monkeypatch.setattr(mod, "healthy", lambda base: True)
+    monkeypatch.setattr(mod, "LOGS", pathlib.Path(__import__("tempfile").mkdtemp()))
+    scanner = mod.Scanner(12345, ["demo"], scanner_llm=True)
+    scanner.start()
+    assert seen["env"]["TLS_MODE"] == "off" and scanner.base.startswith("http://")
+    assert mod.SCANNER_START_SECONDS > 180  # K8S_STARTUP_WAIT_SECONDS default
+
+
+def test_launch_code_travels_in_the_fragment_and_is_swapped_by_a_same_origin_post():
+    """The link is /#code=...: the page POSTs the code to /login once and gets an HttpOnly cookie; no
+    /start?code= route (a query string lands in logs and history), no token in the browser."""
+    import importlib.util
+    import pathlib
+    import threading
+    import urllib.error
+    import urllib.request
+
+    spec = importlib.util.spec_from_file_location("serve_ui", pathlib.Path(__file__).parents[1] / "ui" / "serve_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class FakeScanner:
+        hosts = ("demo",)
+
+    httpd = mod.ThreadingHTTPServer(("127.0.0.1", 0), None)
+    port = httpd.server_address[1]
+    state = mod.State(port, 0, FakeScanner(), None)
+    httpd.RequestHandlerClass = mod.make_handler(state)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    origin = {"Origin": base, "Content-Type": "application/json"}
+
+    def call(path, data=None, headers=None):
+        req = urllib.request.Request(base + path, data=data, headers=headers or {}, method="POST" if data else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, dict(r.headers)
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers)
+
+    try:
+        code = state.arm()
+        assert call("/")[0] == 200  # the page holds no data
+        status, headers = call(f"/start?code={code}")  # the old query-string route is gone
+        assert status in (401, 404) and "Set-Cookie" not in headers
+        assert call("/api/allowlist")[0] == 401  # no session, no data
+        body = json.dumps({"code": code}).encode()
+        assert call("/login", body, {"Origin": "http://evil.example", "Content-Type": "application/json"})[0] == 403
+        status, headers = call("/login", body, origin)
+        assert status == 204
+        cookie = headers["Set-Cookie"]
+        assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and code not in cookie
+        assert call("/login", body, origin)[0] == 403  # single use
+        assert call("/api/allowlist", headers={"Cookie": cookie.split(";")[0]})[0] == 200
+        assert call("/login", json.dumps({"code": "nope"}).encode(), origin)[0] == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_ui_is_locked_while_the_scanner_restarts_with_a_new_allowlist():
+    """While the scanner restarts after an allowlist change, chat, approvals, uploads and switches are
+    refused (503), /api/allowlist says "restarting" (other tabs lock themselves), a second change is
+    refused (409); afterwards everything is open again. The page starts locked until the chatbot answers."""
+    import importlib.util
+    import pathlib
+    import threading
+    import urllib.error
+    import urllib.request
+
+    ui = pathlib.Path(__file__).parents[1] / "ui"
+    spec = importlib.util.spec_from_file_location("serve_ui", ui / "serve_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    release, entered = threading.Event(), threading.Event()
+
+    class FakeScanner:
+        def __init__(self):
+            self.hosts = ["demo"]
+
+        def set_hosts(self, hosts):
+            entered.set()
+            release.wait(10)
+            self.hosts = list(hosts)
+
+    httpd = mod.ThreadingHTTPServer(("127.0.0.1", 0), None)
+    port = httpd.server_address[1]
+    state = mod.State(port, 0, FakeScanner(), None)
+    httpd.RequestHandlerClass = mod.make_handler(state)
+    mod.backend_call = lambda st, method, path, body=None, **kw: (200, {"busy": False, "forwarded": path})
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+
+    def call(path, payload=None, cookie=None):
+        headers = {"Origin": base, "Content-Type": "application/json"}
+        if cookie:
+            headers["Cookie"] = cookie
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(base + path, data=data, headers=headers, method="POST" if data else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}"), dict(r.headers)
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read() or b"{}"), dict(exc.headers)
+
+    try:
+        _, _, headers = call("/login", {"code": state.arm()})
+        cookie = headers["Set-Cookie"].split(";")[0]
+        assert call("/api/allowlist", cookie=cookie)[1]["restarting"] is False
+        assert call("/api/send", {"thread_id": "t", "message": "hi"}, cookie)[0] == 200
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(r=call("/api/allowlist", {"add": "site.example"}, cookie)))
+        worker.start()
+        assert entered.wait(5)
+        assert call("/api/allowlist", cookie=cookie)[1]["restarting"] is True
+        for path, payload in (("/api/send", {"thread_id": "t", "message": "hi"}), ("/api/decide", {"answers": []}),
+                              ("/api/llm", {"provider": "groq"})):
+            status, body, _ = call(path, payload, cookie)
+            assert status == 503 and body["restarting"] is True, path
+        assert call("/api/allowlist", {"add": "other.example"}, cookie)[0] == 409
+        release.set()
+        worker.join(10)
+        assert result["r"][0] == 200 and result["r"][1]["hosts"] == ["demo", "site.example"]
+        assert result["r"][1]["restarting"] is False
+        assert call("/api/send", {"thread_id": "t", "message": "hi"}, cookie)[0] == 200
+    finally:
+        release.set()
+        httpd.shutdown()
+        httpd.server_close()
+
+    page = (ui / "static" / "app.js").read_text(encoding="utf-8")
+    assert "setReady('starting');" in page and "setReady('restarting');" in page and "setReady(null);" in page
+    assert "notReady !== null" in page  # Send stays off while locked
+    assert 'id="lock-note"' in (ui / "static" / "index.html").read_text(encoding="utf-8")

@@ -33,7 +33,10 @@ else's site is an attack on it, whatever the intent.
    - which hosts the operator allowlisted
    - which profiles your role may use
    - which credential profiles exist (names only)
-   - whether an LLM is configured
+   - whether an LLM is configured (`llm`: mode groq / openrouter / none, why it is off, and
+     `calls_today`, the LLM calls of every entry point from one shared counter). Scans use the LLM by
+     default; pass `use_llm=false` to `start_scan` / `start_demo_scan` when the user wants a scan with
+     no LLM at all (deterministic probe plan and summaries, nothing sent to the LLM provider)
    - which MCP tools the operator switched off (`disabled_tools`)
    - your own access attributes (`access_attributes`): the operator can limit each caller to
      some targets, profiles, scopes, entry points or credential profiles. `allowed_targets` and
@@ -144,6 +147,7 @@ Severity: critical N · high N · medium N · low N · info N
 ...
 
 **Red flags**: <coverage limits: no credentials, throttling, out-of-scope hosts>
+**Time**: <started at UTC> → <ended at UTC> (<total span>), from the report's header
 **Report**: <report_files.html URL>
 ```
 
@@ -190,7 +194,11 @@ After fixing, offer a re-scan with the same profile to confirm, and compare the 
 Source code is analysed as the scan's `code_sast` step. `start_scan(scan_scope=...)` chooses what is
 tested: `website_and_code` (the site, then the code; the default when code is given), `website` (the
 site only) or `code` (only the code: no website needed; `target_url` is optional and only labels the
-report). When the user gives both a site and code but doesn't say which, ask them. It needs
+report). When the user names both a site and code in one request (e.g. a site plus a `.git` link and a
+branch), that is **one scan of both**: `start_scan(target_url=..., git_url=..., git_ref=...,
+scan_scope="website_and_code")`. Never drop the code, never split it into two scans, and never pick
+`website` unless they asked for the site only. If the site's host is not in `allowed_targets`, tell them
+to have it allowlisted; offer a code-only scan only as their choice, never switch to it on your own. It needs
 the admin role (`scan:source`) and covers **Python projects only for now** (tell the user).
 
 1. Get the code to the scanner, either:
@@ -198,9 +206,12 @@ the admin role (`scan:source`) and covers **Python projects only for now** (tell
      GitLab, Bitbucket): `start_scan(..., git_url="https://github.com/owner/repo.git")`, plus
      `git_ref="<branch or tag>"` only if the user names one (default branch otherwise). A link without
      `.git` is refused: ask the user for the clone link. Never pass the `.git` link as `target_url`:
-     a website scan refuses it (it is code); `target_url` is the site's own address, or left out for `code`. Private repositories are not supported, and the
-     scan refuses links that are not reachable or a branch/tag that does not exist (the red flag names
-     the failed pre-guardrail, e.g. `git_reachable`); or
+     a website scan refuses it (it is code); `target_url` is the site's own address, or left out for `code`. Private repositories are not supported. `start_scan`
+     checks the link **before the scan starts** (network policy, reachable and public, the branch/tag
+     exists; one `git ls-remote`, nothing downloaded) and refuses a bad one, e.g. `Git link: branch/tag
+     'nope' does not exist in https://github.com/o/r.git (default branch: main)`: tell the user, suggest
+     the default branch it names, and ask before retrying. A repository that breaks later (during the
+     scan) shows up as a red flag naming the failed pre-guardrail (e.g. `git_reachable`); or
    - an upload: `upload_code(filename="src.zip", content_base64=...)` for a `.zip` (build it from the repo
      so secrets and `node_modules` stay out: `git archive -o src.zip HEAD`), or
      `upload_code(files=[{"name": "app/main.py", "content": "..."}])` for a few source files (relative

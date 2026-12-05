@@ -53,6 +53,13 @@ def test_uploaded_runs_are_redacted_and_nested(monkeypatch):
     monkeypatch.setattr(tracing.settings, "langsmith_tracing", True)
     monkeypatch.setattr(tracing.settings, "langsmith_api_key", "lsv2_pt_" + "f" * 32)
     monkeypatch.setattr(tracing.settings, "langsmith_endpoint", "http://127.0.0.1:9")
+    # The server info the client falls back to when the server cannot be asked. Without it, the
+    # client's background thread asks the (unreachable) endpoint as soon as the client exists:
+    # 4 refused connects + backoff = 11 s.
+    import langsmith.client
+    from langsmith import schemas as ls_schemas
+
+    monkeypatch.setattr(langsmith.client.Client, "info", property(lambda self: ls_schemas.LangSmithInfo()))
     tracing.get_client.cache_clear()
     client = tracing.get_client()
     sent: list[bytes] = []

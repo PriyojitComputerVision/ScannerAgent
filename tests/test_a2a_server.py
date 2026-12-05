@@ -184,3 +184,15 @@ def test_sso_pause_is_input_required_and_skip_sign_in_resumes(monkeypatch):
             "contextId": task["contextId"], "parts": [{"data": {"action": "skip_sign_in"}}]}}).json()
         assert reply["result"]["task"]["status"]["state"] == "TASK_STATE_COMPLETED", reply
         assert graph.resumed == {"action": "skip"}
+
+
+@pytest.mark.parametrize(("value", "expected"), [(None, True), (False, False), ("false", True), (0, True)])
+def test_use_llm_is_on_unless_the_json_false(a2a_env, value, expected):
+    data = {"action": "scan", "target_url": "https://app.example.com/", "authorization_confirmed": True,
+            "profile": "quick"}
+    if value is not None:
+        data["use_llm"] = value
+    with TestClient(websocket_server.app) as c:
+        task = _send(c, data).json()["result"]["task"]
+        assert task["status"]["state"] == "TASK_STATE_COMPLETED"
+    assert a2a_env.inputs["target"].get("use_llm", True) is expected
