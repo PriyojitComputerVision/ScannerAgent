@@ -127,15 +127,15 @@ SUMMARY_MAX_TOKENS = 600   # reply budget of the summarizer call
 DEFAULT_OPENROUTER_MAX_TOKENS = 65_536  # as the scanner's OPENROUTER_MAX_TOKENS default
 TRIM_TO_SUMMARIZE = 3_000  # approx. tokens of history the summarizer reads
 # The scanner's MCP as the chatbot sees it (chatbot.McpWatcher keeps it current): "connecting" (not
-# checked yet), "down" (scanner not answering, MCP not served, its tools did not load, or a REQUIRED
-# tool is not active), "off" (switched off: CHATBOT_MCP_ENABLED=false, --no-mcp or the page's MCP
+# checked yet), "reconnecting" (it was up and stopped answering: a restart or a dropped connection),
+# "down" (scanner not answering, MCP not served, its tools did not load, or a REQUIRED tool is not active), "off" (switched off: CHATBOT_MCP_ENABLED=false, --no-mcp or the page's MCP
 # panel), "up". The page shows up green, anything else red. With "up" a message reaches the scan
 # agent (MCP tools). Otherwise anything about a scan (a link or host, code in any form, a git /
 # repository link, scan words: guardrails.scan_topic) gets UNAVAILABLE_TEXT from the chatbot itself
 # (no LLM call), and other messages go to the offline agent (no tools, offline_prompt.md), which
 # answers normally. Each chat tool has its own state too (Engine.tool_states: up / off / down,
 # required or not).
-MCP_STATES = ("connecting", "down", "off", "up")
+MCP_STATES = ("connecting", "reconnecting", "down", "off", "up")
 UNAVAILABLE_TEXT = {
     "off": ("The scanner's MCP tools are switched off for this chatbot, so I cannot process this request now. "
             "Switch MCP on (the MCP status at the top of the page) and ask again once it is green."),
@@ -144,6 +144,11 @@ UNAVAILABLE_TEXT = {
              "of the page turns green."),
 }
 UNAVAILABLE_TEXT["connecting"] = UNAVAILABLE_TEXT["down"]
+# The scanner was up and stopped answering (restarting with a new allowlist, or a dropped connection):
+# the watcher keeps trying, so the user is asked to wait rather than told MCP is not available.
+UNAVAILABLE_TEXT["reconnecting"] = ("Please wait while we reconnect to the scanner. I cannot process this request "
+                                    "now; ask again once the MCP status at the top of the page turns green.")
+RECONNECTING_DETAIL = "please wait while we reconnect to the scanner"
 # A required tool is off or missing: MCP counts as down (what the user sees names the tool).
 REQUIRED_DOWN_TEXT = ("The scanner's MCP tools are not available right now: the required tool(s) {tools} "
                       "are not active, so I cannot process this request now. Ask again once the MCP status at "
@@ -507,8 +512,8 @@ def scanner_server(url: str, allow: list[str], start: bool, scanner_llm: bool = 
         yield base
         return
     if not allow and not start:
-        # Start anyway: MCP / A2A show red and the chat answers that it cannot process requests until
-        # the scanner answers (chatbot.IntegrationWatcher connects as soon as it does).
+        # Start anyway: MCP shows red, scan requests get the "cannot process" answer until the scanner
+        # answers (chatbot.McpWatcher connects as soon as it does); other questions are still answered.
         print(f"Note: no ScopeGuard server at {base} yet; the chatbot starts without its MCP tools and "
               f"connects once one answers (start one with `uv run pentest-agent`, or pass --start-server).",
               file=sys.stderr)

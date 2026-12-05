@@ -335,3 +335,30 @@ def test_the_page_has_no_a2a():
     static = pathlib.Path(__file__).parents[1] / "ui" / "static"
     for name in ("index.html", "app.js"):
         assert "a2a" not in (static / name).read_text(encoding="utf-8").lower()
+
+
+async def test_a_scanner_that_was_up_and_drops_is_reconnecting_with_a_please_wait_answer(monkeypatch):
+    engine, watcher, _built = _watcher(monkeypatch, healthz=None)
+    await watcher.check()  # never up yet: plain "down"
+    assert engine.mcp["status"] == "down"
+    monkeypatch.setattr(chatbot, "health", lambda base: UP)
+
+    async def load(base, minter):
+        return ALL
+
+    monkeypatch.setattr(chatbot, "load_mcp_tools", load)
+    await watcher.check()
+    assert engine.mcp_up
+    monkeypatch.setattr(chatbot, "health", lambda base: None)  # e.g. a restart with a new allowlist
+    await watcher.check()
+    view = engine.mcp_view()
+    assert view["status"] == "reconnecting" and not view["ok"]
+    assert "please wait while we reconnect" in view["detail"]
+    assert {t["why"] for t in view["tools"]} == {sc.RECONNECTING_DETAIL}
+    events: list[dict] = []
+    await engine.send("t1", "scan https://app.example.test/", events.append)
+    answer = next(e for e in events if e["type"] == "answer")["text"]
+    assert answer.startswith("Please wait while we reconnect") and "not available" not in answer
+    monkeypatch.setattr(chatbot, "health", lambda base: UP)
+    await watcher.check()
+    assert engine.mcp_up  # back, tools reloaded

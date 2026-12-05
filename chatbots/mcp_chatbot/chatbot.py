@@ -33,6 +33,7 @@ import sys
 
 from scopeguard_common import (
     MAX_FINDINGS,
+    RECONNECTING_DETAIL,
     REPO,
     Engine,
     TokenMinter,
@@ -258,8 +259,8 @@ class McpWatcher:
 
     MCP turns green once the tools are loaded and every required tool is active; then the chat agent
     is (re)built with them. When the scanner stops answering (stopped, or restarting with a new
-    allowlist) MCP turns red and the chat answers that it cannot process requests until it is green
-    again (tools reloaded on reconnect). Tool switches from the page apply at once."""
+    allowlist) MCP turns red: scan requests get the "cannot process this request now" answer and other
+    questions go to the tool-less offline agent until it is green again (tools reloaded on reconnect). Tool switches from the page apply at once."""
 
     def __init__(self, engine: Engine, base: str, minter: TokenMinter, disabled: set[str] | None = None,
                  required: set[str] | None = None, interval: float = 3.0):
@@ -268,6 +269,7 @@ class McpWatcher:
         self.required = set(required if required is not None else DEFAULT_REQUIRED_TOOLS)
         self.interval = max(0.5, interval)
         self.server_tools: dict | None = None  # the last loaded tools; None = not connected
+        self.was_up = False  # MCP was up once: a later drop is "reconnecting", not "down"
         engine.mcp["endpoint"] = f"{base}/mcp"
         engine.switch_tool = self.switch_tool
         self._disconnected("checking the scanner")
@@ -284,8 +286,12 @@ class McpWatcher:
             return
         data = await asyncio.to_thread(health, self.base)
         if data is None:
-            engine.set_mcp("down", f"the scanner at {self.base} is not answering (starting or stopped)")
-            self._disconnected("the scanner is not answering")
+            if self.was_up:  # a restart (new allowlist) or a dropped connection: keep trying, ask to wait
+                engine.set_mcp("reconnecting", RECONNECTING_DETAIL)
+                self._disconnected(RECONNECTING_DETAIL)
+            else:
+                engine.set_mcp("down", f"the scanner at {self.base} is not answering (starting or stopped)")
+                self._disconnected("the scanner is not answering")
         elif not ((data.get("integrations") or {}).get("mcp_http")):
             engine.set_mcp("down", "the scanner does not serve MCP over HTTP (switched off in its .env)")
             self._disconnected("the scanner does not serve MCP")
@@ -296,10 +302,15 @@ class McpWatcher:
         try:
             server_tools = {t.name: t for t in await load_mcp_tools(self.base, self.minter)}
         except Exception as exc:  # noqa: BLE001 - shown in the UI; retried on the next check
-            self.engine.set_mcp("down", f"MCP tools did not load yet ({type(exc).__name__})")
-            self._disconnected("MCP tools did not load")
+            if self.was_up:
+                self.engine.set_mcp("reconnecting", RECONNECTING_DETAIL)
+                self._disconnected(RECONNECTING_DETAIL)
+            else:
+                self.engine.set_mcp("down", f"MCP tools did not load yet ({type(exc).__name__})")
+                self._disconnected("MCP tools did not load")
             return
         self.server_tools = server_tools
+        self.was_up = True
         attach_tools(self.engine, server_tools, self.disabled, self.required)
 
     def switch_tool(self, name: str, enabled: bool) -> None:
