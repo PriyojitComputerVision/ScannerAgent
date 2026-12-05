@@ -276,6 +276,41 @@ def remediation_markdown(recommendations: list[dict]) -> list[str]:
     return (["", "## Remediation", ""] + L) if L else []
 
 
+def _as_utc(value: dt.datetime | str) -> dt.datetime:
+    """A datetime (or ISO string) in UTC; a naive value is taken as UTC already."""
+    t = dt.datetime.fromisoformat(value) if isinstance(value, str) else value
+    return t.replace(tzinfo=dt.UTC) if t.tzinfo is None else t.astimezone(dt.UTC)
+
+
+def format_utc(value: dt.datetime | str) -> str:
+    """e.g. "2026-12-05 14:03:27 UTC"."""
+    return _as_utc(value).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def format_span(seconds: float) -> str:
+    """End-to-end time in words and seconds, e.g. "4m 12s (252.0 s)" or "1h 02m 05s (3725.0 s)"."""
+    seconds = max(0.0, float(seconds))
+    whole = int(seconds)
+    h, rest = divmod(whole, 3600)
+    m, s = divmod(rest, 60)
+    words = f"{h}h {m:02d}m {s:02d}s" if h else f"{m}m {s:02d}s" if m else f"{seconds:.1f}s"
+    return f"{words} ({seconds:.1f} s)"
+
+
+def timing_rows(started: dt.datetime | str, ended: dt.datetime | str) -> list[tuple[str, str]]:
+    """Report rows for a scan's end-to-end time: started, ended (both UTC) and the total span."""
+    start, end = _as_utc(started), _as_utc(ended)
+    return [("Started at (UTC)", format_utc(start)), ("Ended at (UTC)", format_utc(end)),
+            ("Total span", format_span((end - start).total_seconds()))]
+
+
+def result_timing(result: dict) -> list[tuple[str, str]]:
+    """timing_rows for an engine result; older results without timestamps end now."""
+    ended = result.get("ended_at") or dt.datetime.now(dt.UTC)
+    started = result.get("started_at") or (_as_utc(ended) - dt.timedelta(seconds=float(result.get("duration_seconds") or 0)))
+    return timing_rows(started, ended)
+
+
 def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dict] | None = None) -> str:
     f = result["findings"]
     sources = sources if sources is not None else citations.build_sources(f)
@@ -283,10 +318,9 @@ def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dic
     summary = citations.deterministic_summary(target, sources, len(result["crawled_pages"]),
                                               len(result["red_flags"]))
     L = [f"# Security Scan Report: {target}", "",
-         f"- **Generated:** {dt.datetime.now(dt.UTC).isoformat(timespec='seconds')}",
+         *[f"- **{label}:** {value}" for label, value in result_timing(result)],
          f"- **Mode:** {mode}  |  **Profile:** {result['profile']}",
-         (f"- **Pages crawled:** {len(result['crawled_pages'])}  |  **Requests:** {result['requests_made']}"
-         f"  |  **Duration:** {result['duration_seconds']}s"),
+         f"- **Pages crawled:** {len(result['crawled_pages'])}  |  **Requests:** {result['requests_made']}",
          f"- **Out-of-scope links blocked (never fetched):** {len(result['external_links_blocked'])}",
          "", "## Summary", "", citations.to_markdown(summary, sources),
          "", "## Findings by severity", "", "| Severity | Count |", "|---|---|"]
@@ -324,11 +358,10 @@ def write_reports(out_dir: str, target: str, result: dict, mode: str) -> dict:
     paths = {"md": d / "report.md", "json": d / "report.json", "html": d / "report.html"}
     paths["md"].write_text(md, encoding="utf-8")
     paths["json"].write_text(json.dumps({**result, "sources": sources}, indent=2), encoding="utf-8")
-    meta = [("Generated", dt.datetime.now(dt.UTC).isoformat(timespec="seconds")),
+    meta = [*result_timing(result),
             ("Mode / profile", f"{mode} / {result['profile']}"),
             ("Pages crawled", str(len(result["crawled_pages"]))),
             ("Requests", str(result["requests_made"])),
-            ("Duration", f"{result['duration_seconds']}s"),
             ("Out-of-scope links blocked", str(len(result["external_links_blocked"])))]
     summary = citations.deterministic_summary(target, sources, len(result["crawled_pages"]),
                                               len(result["red_flags"]))

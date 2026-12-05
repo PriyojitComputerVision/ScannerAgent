@@ -11,6 +11,7 @@ Safety properties
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import http.client
 import json
 import re
@@ -1455,6 +1456,7 @@ class Scanner:
     # ---- orchestration ---------------------------------------------------
     def run(self) -> dict:
         t0 = time.time()
+        self.started_at = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         self.crawl()
         if not self.pages:
             self.red_flags.append("Crawl reached no pages; target unreachable or fully out of scope.")
@@ -1494,6 +1496,8 @@ class Scanner:
             "login_form_detected": any(
                 any(i["type"] == "password" for i in f["inputs"]) for p in self.pages for f in p.forms),
             "duration_seconds": round(time.time() - t0, 2),
+            "started_at": getattr(self, "started_at", ""),
+            "ended_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
             "attack_summary": self.coverage,
             "endpoints": sorted(self.endpoints),
             "profile": self.profile,

@@ -468,6 +468,11 @@ before auth and rate limits, and `401`/`429` replies stay readable. `/healthz` s
 | WebSocket server | `http://127.0.0.1:8765/reports/` (index), `/reports/<session_id>/` (HTML), `/reports/<id>/report.{md,json,docx}` |
 | CLI `--serve` | `http://127.0.0.1:<port>/` (index), `/<report-folder>/` (HTML) |
 
+Every report (md, html, docx; agent and CLI) shows the scan's end-to-end time: **Started at (UTC)**,
+**Ended at (UTC)** (e.g. `2026-12-05 14:03:27 UTC`) and **Total span** (e.g. `4m 12s (252.0 s)`; for an
+agent scan the span includes any pause for a human, such as sign-in or the source-code question).
+`report.json` has `started_at`, `finished_at` (CLI: `ended_at`) and `duration_seconds`.
+
 Downloads are named after the session id (CLI: the report folder), e.g. `money-dynocde-001.docx`,
 `.md`, `.json`; on disk they stay `report.*`.
 Each report belongs to the user who ran the scan (`owner.json` in the report folder, hashed into the
