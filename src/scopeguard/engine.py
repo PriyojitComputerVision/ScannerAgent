@@ -197,8 +197,11 @@ JS_RULES = [
      "Possible AWS access key id in client-side code.", "CWE-798"),
     ("PRIVATE_KEY", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "critical", A02,
      "Private key material in client-side code.", "CWE-321"),
+    # The value must not be a plain lower-case name (access_token: "access_token" in an event table,
+    # token_endpoint_auth_method: "client_secret_basic"): real secrets have digits or mixed case.
     ("HARDCODED_SECRET", re.compile(
-        r"""(?i)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|secret[_-]?key)\b\s*[:=]\s*['"][A-Za-z0-9_./+=-]{12,}['"]"""),
+        r"""(?i)\b(?:api[_-]?key|client[_-]?secret|access[_-]?token|secret[_-]?key)\b\s*[:=]\s*['"]"""
+        r"""(?!(?-i:[a-z]+(?:[_.-][a-z]+)*)['"])[A-Za-z0-9_./+=-]{12,}['"]"""),
      "high", A02, "Possible hardcoded secret/token.", "CWE-798"),
     ("JS_DOM_XSS", re.compile(
         r"(?:\.(?:inner|outer)HTML\s*=|document\.write(?:ln)?\s*\(|\.insertAdjacentHTML\s*\(|\beval\s*\()[^;\n]*"
@@ -1294,9 +1297,11 @@ class Scanner:
                             ev = f"Line {n}: {line.strip()[:200]}"
                             if rid in JS_SECRET_RULES:
                                 ev = f"Line {n}: <secret pattern {rid} matched; value redacted>"
+                            # '#L<n>' like the sandbox check's findings, so the same match on the
+                            # same line merges into one finding (dedupe.url_key keeps line anchors)
                             self.f.add(source="python_sast", category=cat, severity=sev,
                                        title=f"{rid}: potentially unsafe JavaScript pattern",
-                                       description=desc, url=url.split(" ")[0], evidence=ev, cwe=cwe,
+                                       description=desc, url=f"{url.split(' ')[0]}#L{n}", evidence=ev, cwe=cwe,
                                        confidence="medium",
                                        recommendation=JS_RECOMMENDATIONS.get(
                                            rid, "Review this pattern and remediate if it handles untrusted data."))

@@ -304,6 +304,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_guardrails.py` | Pre-run guardrail: authorization, scope (host + www + extra domains), untrusted-content wrapping. |
 | `tests/test_hitl_auth.py` | SSO / MFA sign-in with a human in the loop (LangGraph interrupt). |
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
+| `tests/test_js_secret_precision.py` | A client-side secret is reported once and only when it looks like one: an event table entry such as access_token: "access_token" (Supabase realtime) is a name, not a secret; the DAST engine's JS check and the sandbox check name the same rule on the same line, which dedupe merges into one finding. |
 | `tests/test_k8s_sandbox.py` | Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally. |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |

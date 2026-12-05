@@ -147,7 +147,9 @@ and website + code show every step.
 **Risk grade**: score = critical × 10 + high × 6 + medium × 3 + low × 1 (info counts 0); F for any
 critical finding or a score of 60 or more, D ≥ 30, C ≥ 12, B > 0, A = 0. The live counters, radar, grade
 and findings list count each issue once per URL, merged exactly as the report merges them
-(`pentest_agent/dedupe.py`: recon, DAST and the probes often report the same missing header), so the live
+(`pentest_agent/dedupe.py`: recon, DAST and the probes often report the same missing header; a finding
+titled `RULE_ID: ...` is keyed by its rule, so the DAST engine's and the sandbox check's JavaScript
+findings on the same script line, which word the rule differently, are one finding), so the live
 numbers match the final report; hover the gauge for the breakdown. The built-in target (`127.0.0.1` only) is offered as a
 one-click demo target. Flags: `--no-browser`, `--no-target`, `--host`, `--port`.
 
@@ -371,6 +373,10 @@ bypass rule for the scanner's IP; Cloudflare: a WAF skip rule), or wait and scan
 page is the challenge, DAST skips its checks. The scanner never tries to get around a challenge. A
 report with "1 page crawled" on a site that had 60 before usually means this: repeated scans can
 switch the challenge on.
+
+`HARDCODED_SECRET` (client-side JavaScript) skips values that are only lower-case words joined by
+`_`, `.` or `-`, such as `access_token: "access_token"` in a library's event table: those are names,
+not secrets. Real keys have digits or mixed case and are still reported.
 
 All scan steps cover the same pages: up to `MAX_CRAWL_PAGES` (60). DAST starts from the pages recon
 found (so a site whose links are built by JavaScript is still covered, not just its home page) and
