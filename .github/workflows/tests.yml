@@ -1,8 +1,7 @@
 # Lint and the full test suite on every supported Python, for pull requests, pushes to main, and as
 # the first stage of a release (publish.yml calls this workflow; nothing is uploaded unless it passes).
-# Tests make no real network or LLM calls (tests/conftest.py); no secrets are needed. The one
-# exception is the opt-in golden-live job: it reads the GROQ_API_KEY repository secret (pushes to
-# main and manual runs only) and skips itself when the secret is not set.
+# Tests make no real network or LLM calls (tests/conftest.py): no secrets or variables are needed.
+# The golden dataset is checked without an LLM too (data baselines only, no generator, no judge).
 
 name: Tests
 
@@ -11,7 +10,7 @@ on:
   push:
     branches: [main]
   workflow_call:
-  workflow_dispatch:   # Actions tab -> Tests -> Run workflow (also runs golden-live)
+  workflow_dispatch:   # Actions tab -> Tests -> Run workflow
 
 permissions:
   contents: read
@@ -119,11 +118,8 @@ jobs:
           export SCOPEGUARD_TEST_POSTGRES_URL="postgresql://scopeguard:${PG_CI_PASSWORD}@localhost:5432/checkpoints"
           uv run pytest -q -p no:cacheprovider tests/test_checkpointer_backends.py
 
-  golden-live:
-    name: Golden dataset (live LLM judge)
-    # Spends real LLM calls (Groq's daily cap): pushes to main and manual runs only, never PRs (forks
-    # get no secrets). Set the key once: gh secret set GROQ_API_KEY ; optional model: gh variable set GROQ_MODEL
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+  golden:
+    name: Golden dataset (no LLM, data baselines)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -136,14 +132,9 @@ jobs:
         run: python -m pip install --upgrade uv
       - name: Install the project
         run: uv sync --frozen
-      - name: Live golden dataset with the LLM judge
+      - name: golden-check --no-llm (exit 0 = no data drift; no generator, LLM judge off)
         env:
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}   # only in this step
-          GROQ_MODEL: ${{ vars.GROQ_MODEL }}
-        run: |
-          if [ -z "$GROQ_API_KEY" ]; then
-            echo "::notice::GROQ_API_KEY secret not set: live golden check skipped (gh secret set GROQ_API_KEY)"
-            exit 0
-          fi
-          if [ -z "$GROQ_MODEL" ]; then unset GROQ_MODEL; fi   # empty variable = the scanner's default model
-          GOLDEN_LIVE=1 uv run pytest -q -p no:cacheprovider tests/test_golden_dataset.py
+          LLM_ENABLED: "false"
+          GROQ_API_KEY: ""
+          OPENROUTER_API_KEY: ""
+        run: uv run golden-check --no-llm

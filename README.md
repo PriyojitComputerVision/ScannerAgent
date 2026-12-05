@@ -1394,10 +1394,9 @@ LLM-as-a-judge disabled, so nothing is sent or counted. Each case prints a progr
 scanner change, re-capture baselines with `uv run golden-check --record-baseline`. It flags each case whose
 reference needs review; rewrite those `reference_summary` texts, then run `uv run golden-check --approve-references`.
 `GOLDEN_LIVE=1 uv run pytest tests/test_golden_dataset.py` also runs the live judge inside pytest.
-In GitHub Actions the `golden-live` job of `tests.yml` does that on pushes to main and manual runs
-(Actions -> Tests -> Run workflow), never on pull requests: set the key once with `gh secret set GROQ_API_KEY`
-(optional model: `gh variable set GROQ_MODEL`); without the secret the job skips itself with a notice.
-The rest of the suite needs no secrets or variables (`tests/conftest.py` sets everything).
+GitHub Actions never uses an LLM: the `golden` job of `tests.yml` runs `golden-check --no-llm` (data
+baselines only, no generator, judge off), and the whole suite needs no secrets or variables
+(`tests/conftest.py` sets everything).
 
 ## MCP chatbot (`chatbots/`)
 
