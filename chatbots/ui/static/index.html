@@ -21,6 +21,11 @@
         <button type="button" class="llm-opt" data-provider="groq" aria-pressed="false">Groq</button>
         <button type="button" class="llm-opt" data-provider="openrouter" aria-pressed="false">OpenRouter</button>
       </span>
+      <span class="llm-label">Scanner</span>
+      <span class="llm-switch" id="scan-llm" role="group" aria-label="Scanner LLM steps (the chat keeps its LLM)">
+        <button type="button" class="scan-opt" data-on="true" aria-pressed="false">LLM</button>
+        <button type="button" class="scan-opt" data-on="false" aria-pressed="true">No LLM</button>
+      </span>
       <small class="llm-quota" id="llm-quota"></small>
     </div>
     <div class="conn" id="conn">connecting&hellip;</div>

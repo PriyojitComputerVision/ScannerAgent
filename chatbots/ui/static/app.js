@@ -871,10 +871,45 @@ function quotaText(q) {
   return q.remaining + '/' + q.limit + ' calls left today';
 }
 
+// Scanner LLM | No LLM: scans the chatbot starts skip the scanner's own LLM steps (probe plan,
+// summaries; deterministic fallbacks instead). The chat model keeps its LLM. The backend sets
+// use_llm on every start call, so the model cannot change it. Allowed any time; applies to scans
+// started afterwards.
+const scanLlmButtons = Array.from(document.querySelectorAll('#scan-llm .scan-opt'));
+
+function renderScanLlm(view) {
+  const scannerOff = !!view.scanner && view.scanner.mode === 'none'; // scanner started without LLM steps
+  const on = view.scanner_use_llm === true && !scannerOff;
+  for (const btn of scanLlmButtons) {
+    const pressed = (btn.dataset.on === 'true') === on;
+    btn.setAttribute('aria-pressed', String(pressed));
+    btn.disabled = pressed || scannerOff;
+    btn.title = scannerOff ? 'The scanner was started without LLM steps (CHATBOT_NO_SCANNER_LLM / --no-scanner-llm)'
+      : btn.dataset.on === 'true' ? 'Scans use the scanner\'s LLM steps (probe plan, summaries)'
+        : 'Scans run without the scanner\'s LLM steps; the chat still uses its LLM';
+  }
+}
+
+async function switchScanLlm(on) {
+  for (const btn of scanLlmButtons) btn.disabled = true;
+  const r = await api('POST', 'llm', { scanner_use_llm: on });
+  if (r.ok) {
+    renderLlm(r.data);
+    add(el('div', 'line', on ? 'note: scans use the scanner\'s LLM steps again.'
+      : 'note: No LLM for the scanner: scans started from now on skip its LLM steps (the chat keeps its LLM).'));
+  } else {
+    add(el('div', 'line err', 'Scanner LLM switch refused: ' + String(r.data.error || ('error ' + r.status)).slice(0, 300)));
+    if (llmState) renderLlm(llmState);
+  }
+}
+
+for (const btn of scanLlmButtons) btn.addEventListener('click', () => switchScanLlm(btn.dataset.on === 'true'));
+
 function renderLlm(view) {
   if (!view || !Array.isArray(view.providers)) return;
   llmState = view;
   llmBox.hidden = false;
+  renderScanLlm(view);
   const busy = !!view.busy || polling;
   for (const btn of llmButtons) {
     const p = view.providers.find((x) => x.id === btn.dataset.provider);

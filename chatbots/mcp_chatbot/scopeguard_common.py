@@ -194,6 +194,31 @@ _PROVIDER_OVERRIDE: str | None = None
 PROVIDERS = ("groq", "openrouter")
 
 
+# The UI's Scanner LLM | No LLM switch: whether scans this chatbot starts use the scanner's own LLM
+# steps (probe plan, summaries). The chat model keeps its LLM either way. Applied by
+# tool_guard_middleware to every start call (the model's value is replaced), so the model cannot turn
+# it back on; until the chatbot restarts.
+_SCANNER_USE_LLM = False  # No LLM by default; the UI switch turns the LLM steps on
+
+
+def set_scanner_use_llm(on: bool) -> None:
+    global _SCANNER_USE_LLM
+    _SCANNER_USE_LLM = bool(on)
+
+
+def scanner_use_llm() -> bool:
+    return _SCANNER_USE_LLM
+
+
+def apply_scanner_llm(args: dict | None) -> dict:
+    """A start call's arguments with the switch's value: no use_llm (the scanner's default, LLM on) or
+    use_llm=false (No LLM). Whatever the model put there is dropped."""
+    out = {k: v for k, v in (args or {}).items() if k != "use_llm"}
+    if not _SCANNER_USE_LLM:
+        out["use_llm"] = False
+    return out
+
+
 def set_provider_override(provider: str | None) -> None:
     global _PROVIDER_OVERRIDE
     if provider is not None and provider not in PROVIDERS:
@@ -354,6 +379,7 @@ def llm_view(s: Settings | None = None) -> dict:
         providers.append({"id": p, "label": llm_quota.LABELS[p], "model": models[p], "quota": quota,
                           "key_set": bool(key) and not key.lower().startswith(("test-key", "your_", "changeme"))})
     return {"provider": s.llm_provider, "model": s.model, "providers": providers,
+            "scanner_use_llm": scanner_use_llm(),
             "quota": next(p["quota"] for p in providers if p["id"] == s.llm_provider)}
 
 
@@ -521,6 +547,8 @@ def approval_description(tool_call: dict, state: Any = None, runtime: Any = None
                 "web findings." if args.get("upload_id") else
                 f" The git repository {args.get('git_url')} is cloned (public, shallow) and analysed in its code "
                 "SAST step; approve only if you own that code too." if args.get("git_url") else "")
+        if not scanner_use_llm():
+            code += " The scanner runs without its LLM steps (No LLM switch): default probe plan and summary."
         if args.get("scan_scope") == "code":
             site = (f"no request is sent to {args.get('target_url')}; its URL labels the report"
                     if args.get("target_url") else "no website is needed or contacted")
@@ -532,7 +560,8 @@ def approval_description(tool_call: dict, state: Any = None, runtime: Any = None
                 "Pick what to test in the card: website + code, website only, or code only.")
     if name == "start_demo_scan":
         return (f"Scan the built-in, deliberately vulnerable demo app ({args.get('profile', 'quick')} "
-                "profile, loopback only).")
+                "profile, loopback only)." + ("" if scanner_use_llm() else
+                                              " The scanner runs without its LLM steps (No LLM switch)."))
     if name == "cancel_scan":
         return f"Cancel scan {args.get('scan_id')}."
     return f"Run {name}."
@@ -566,7 +595,8 @@ def tool_guard_middleware():
         if call["name"] in IDEMPOTENT_TOOLS:
             # One key per approved tool call (its id is stable for that call), set here and never by the
             # model: a retried request returns the scan this call started, never a second one.
-            call = {**call, "args": {**(call.get("args") or {}),
+            # The UI's Scanner LLM | No LLM switch decides use_llm, never the model.
+            call = {**call, "args": {**apply_scanner_llm(call.get("args")),
                                      "idempotency_key": idempotency_key("call", str(call.get("id") or ""))}}
             request = request.override(tool_call=call)
         try:
@@ -1625,6 +1655,18 @@ class ApiServer:
                     body = json.loads(self.rfile.read(length) or b"{}")
                 except (ValueError, json.JSONDecodeError):
                     self._reply(400, {"error": "invalid JSON"})
+                    return
+                if self.path == "/api/llm" and "scanner_use_llm" in body:
+                    # Scanner LLM | No LLM: only scans started after the switch; allowed any time.
+                    if not isinstance(body["scanner_use_llm"], bool):
+                        self._reply(400, {"error": "scanner_use_llm must be true or false"})
+                        return
+                    set_scanner_use_llm(body["scanner_use_llm"])
+                    log.warning("Scanner LLM steps %s for scans the chatbot starts (until restart)",
+                                "on" if body["scanner_use_llm"] else "off")
+                    with api.lock:
+                        busy = bool(api.busy)
+                    self._reply(200, {**llm_view(), "busy": busy})
                     return
                 if self.path == "/api/llm":
                     self._switch_llm(body)

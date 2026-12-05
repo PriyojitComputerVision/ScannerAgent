@@ -481,3 +481,41 @@ def test_openrouter_daily_limit_is_explained():
     info = sc.describe_error(E("Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000"))
     assert info["kind"] == "rate_limit" and info["limit"] == "RPD"
     assert "daily request limit" in info["text"] and "used up" in info["text"]
+
+
+def test_scanner_llm_switch_defaults_to_no_llm_and_the_model_cannot_change_it():
+    assert sc.scanner_use_llm() is False  # the UI's Scanner switch starts on No LLM
+    assert sc.apply_scanner_llm({"target_url": "https://a.test/", "use_llm": True}) == {
+        "target_url": "https://a.test/", "use_llm": False}
+    sc.set_scanner_use_llm(True)
+    assert sc.apply_scanner_llm({"target_url": "https://a.test/", "use_llm": False}) == {
+        "target_url": "https://a.test/"}  # the scanner's own default: LLM steps on
+    assert sc.llm_view()["scanner_use_llm"] is True
+
+
+def test_approval_card_says_when_the_scanner_runs_without_llm():
+    call = {"name": "start_scan", "args": {"target_url": "https://a.test/"}}
+    assert "without its LLM steps" in sc.approval_description(call)
+    assert "without its LLM steps" in sc.approval_description({"name": "start_demo_scan", "args": {}})
+    sc.set_scanner_use_llm(True)
+    assert "without its LLM steps" not in sc.approval_description(call)
+
+
+@pytest.mark.parametrize("on", [False, True])
+async def test_the_switch_decides_use_llm_on_every_approved_scan(on):
+    seen: list[dict] = []
+
+    @tool("start_scan")
+    async def scan(target_url: str, authorization_confirmed: bool = False, idempotency_key: str | None = None,
+                   use_llm: bool = True) -> str:
+        """Start a scan."""
+        seen.append({"use_llm": use_llm})
+        return '{"scan_id": "mcp-1", "status": "running"}'
+
+    sc.set_scanner_use_llm(on)
+    call = AIMessage(content="", tool_calls=[{"name": "start_scan", "id": "c1", "args": {
+        "target_url": "https://app.example.test/", "use_llm": not on}}])  # the model tries the opposite
+    eng = sc.Engine(sc.build_agent([scan], model=ScriptedModel(messages=iter([call, AIMessage(content="ok")]))))
+    await eng.send("t1", "scan https://app.example.test/", lambda e: None)
+    await eng.decide("t1", [{"type": "approve"}], lambda e: None)
+    assert seen == [{"use_llm": on}]

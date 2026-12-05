@@ -68,6 +68,14 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
   conversation is kept) and the scanner the UI started (its `/api/llm/provider`, with a short admin token
   the chatbot mints for that call: it holds the operator's signing key). Backend `GET`/`POST /api/llm`,
   forwarded by `serve_ui.py`; refused while a reply or scan runs; in memory until restart (`.env` unchanged).
+- **Scanner LLM | No LLM switch** (header, next to the provider switch; **No LLM by default**): whether
+  the scans the chatbot starts use the scanner's own LLM steps (probe plan, summaries; without them the
+  scanner uses its deterministic fallbacks). The chat model keeps its LLM either way. The backend sets
+  `use_llm=false` on every `start_scan` / `start_demo_scan` call while it is on No LLM (the model's own
+  value is replaced, so the model cannot turn it back on), and the approval card says so. It applies to
+  scans started afterwards, can be switched any time (`POST /api/llm` `{"scanner_use_llm": true|false}`)
+  and lasts until the chatbot restarts. With `CHATBOT_NO_SCANNER_LLM=true` the scanner has no LLM steps
+  at all and the switch stays on No LLM.
 - **Sign-in:** automatic. The chatbot signs an API JWT with the scanner's key in `keys/`,
   so no token is copied anywhere. Create the keys once with `uv run pentest-auth keys` if
   you haven't.

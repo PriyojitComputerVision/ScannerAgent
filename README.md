@@ -1412,6 +1412,9 @@ uses the scanner's MCP server as its tools:
   injection and prompt-leak attempts, approval bypass, SQL / shell / script / template
   payloads, path traversal, pasted secrets), tool arguments before every call, and answers
   on the way out (no prompt leakage, secrets redacted).
+- **Scanner LLM | No LLM switch** (page header, **No LLM by default**): the chat keeps its LLM, while the
+  scans it starts skip the scanner's own LLM steps (`use_llm=false`, set by the chatbot on every start
+  call, never by the model). Switch it to LLM to use them.
 - **Tool switches:** `CHATBOT_DISABLED_TOOLS` (or `--disable-tool`) turns chat tools off;
   tools the server disabled (`MCP_DISABLED_TOOLS`) are never offered.
 
