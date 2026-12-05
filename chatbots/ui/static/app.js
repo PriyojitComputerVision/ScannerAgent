@@ -901,19 +901,21 @@ async function info() {
     if (r.ok) {
       const d = r.data;
       conn.className = 'conn ok';
-      conn.textContent = 'MCP ' + d.endpoint + ' · roles ' + (d.roles || []).join(',');
+      // the chatbot backend answers; whether the scanner's MCP / A2A are up is the lights' job
+      conn.textContent = 'Chatbot ready · roles ' + (d.roles || []).join(',');
       chatRoles = Array.isArray(d.roles) ? d.roles.map(String) : [];
       attachBtn.disabled = !isAdmin();
       attachBtn.title = isAdmin() ? 'Attach source code (.zip, max 10 MB; analysed in the web scan; Python only for now, other files marked partial)'
         : 'Code uploads ' + ADMIN_HINT;
       const tools = d.tools || {};
-      conn.title = 'Allowlisted: ' + (Array.isArray(d.allowlisted) ? d.allowlisted.join(', ') : d.allowlisted)
+      conn.title = 'Scanner MCP endpoint: ' + d.endpoint + '\nAllowlisted: ' + (Array.isArray(d.allowlisted) ? d.allowlisted.join(', ') : d.allowlisted)
         + (d.scanner_llm === false ? ' · scanner without LLM steps' : '')
         + '\nTools on: ' + ((tools.enabled || []).join(', ') || 'none')
         + ((tools.disabled_here || []).length ? '\nSwitched off here: ' + tools.disabled_here.join(', ') : '')
         + ((tools.not_offered_by_server || []).length
           ? '\nNot offered by the server: ' + tools.not_offered_by_server.join(', ') : '');
       loadLlm(); // the backend answers now: show the LLM switch (the first try may come before it is up)
+      renderLinks(d.integrations);
       setReady(null);
       return;
     }
@@ -923,6 +925,65 @@ async function info() {
     await new Promise((res) => setTimeout(res, 2000));
   }
 }
+// ---------------------------------------------------------------- MCP / A2A status
+// The page and the chatbot start before the scanner: MCP and A2A stay red until the scanner answers
+// (and, for MCP, its tools are loaded), then turn green. While MCP is red the chat answers that it
+// cannot process requests now (the backend does that without calling the model). Click a pill to
+// switch that integration off or on (until the chatbot restarts; CHATBOT_MCP_ENABLED /
+// CHATBOT_A2A_ENABLED set the start value).
+const LINK_NAMES = { mcp: 'MCP', a2a: 'A2A' };
+const LINK_STATE_TEXT = {
+  up: 'up', connecting: 'starting: waiting for the scanner', down: 'not available', off: 'switched off',
+};
+const linkPills = Array.from(document.querySelectorAll('#links .link-pill'));
+let linkState = null; // the last /api/integrations answer
+
+function renderLinks(view) {
+  if (!view || !view.mcp) return;
+  const before = linkState;
+  linkState = view;
+  for (const pill of linkPills) {
+    const v = view[pill.dataset.name] || {};
+    const label = LINK_NAMES[pill.dataset.name];
+    pill.classList.toggle('up', !!v.ok);
+    pill.classList.toggle('down', !v.ok);
+    pill.classList.toggle('off', v.enabled === false);
+    pill.setAttribute('aria-pressed', String(v.enabled !== false));
+    pill.title = label + ': ' + (LINK_STATE_TEXT[v.status] || v.status) + (v.detail ? ' (' + v.detail + ')' : '')
+      + (v.endpoint ? '\n' + v.endpoint : '')
+      + (pill.dataset.name === 'mcp' && v.ok ? '\nTools on: ' + ((v.tools || []).join(', ') || 'none') : '')
+      + '\nClick to switch ' + label + (v.enabled === false ? ' on.' : ' off.');
+    const was = before && before[pill.dataset.name];
+    if (was && was.ok !== v.ok) {
+      add(el('div', v.ok ? 'line' : 'line err', v.ok
+        ? 'note: ' + label + ' is up' + (pill.dataset.name === 'mcp' ? ': the chat can use the scanner now.' : '.')
+        : 'note: ' + label + ' is ' + (LINK_STATE_TEXT[v.status] || v.status)
+          + (pill.dataset.name === 'mcp' ? ': the chat cannot process requests until it is green again.' : '.')));
+    }
+  }
+}
+
+async function loadLinks() {
+  const r = await api('GET', 'integrations');
+  if (r.ok) renderLinks(r.data);
+}
+
+async function switchLink(name) {
+  const current = linkState && linkState[name];
+  const enabled = !(current && current.enabled !== false);
+  for (const pill of linkPills) pill.disabled = true;
+  const r = await api('POST', 'integrations', { name, enabled });
+  for (const pill of linkPills) pill.disabled = false;
+  if (r.ok) {
+    renderLinks(r.data); // adds the note when the light changes
+    if (enabled) add(el('div', 'line', 'note: ' + LINK_NAMES[name] + ' switched on: green once the scanner answers.'));
+  } else {
+    add(el('div', 'line err', LINK_NAMES[name] + ' switch refused: ' + String(r.data.error || ('error ' + r.status)).slice(0, 300)));
+  }
+}
+
+for (const pill of linkPills) pill.addEventListener('click', () => switchLink(pill.dataset.name));
+
 // ---------------------------------------------------------------- LLM provider switch
 // Groq | OpenRouter for the chat model and the scanner (POST /api/llm; until the chatbot restarts,
 // the repo's .env is unchanged). The note shows the active provider's calls left today (daily cap,
@@ -1046,6 +1107,7 @@ signIn().then(() => {
   loadLlm();
   setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
   setInterval(watchRestart, 3000);
+  setInterval(() => { if (!document.hidden && notReady !== 'starting') loadLinks(); }, 3000);
 });
 
 setReady('starting'); // locked until info() hears from the chatbot

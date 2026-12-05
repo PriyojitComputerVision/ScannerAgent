@@ -1427,9 +1427,12 @@ uses the scanner's MCP server as its tools:
 - **Streaming:** scan steps stream live.
 - **Results:** the scanner's own result block is shown, and the model explains it.
 - **Interfaces:** one command (`chatbots/ui/serve_ui.py`) starts the scanner, the
-  chatbot and a browser UI where you add any number of allowed targets. The page stays
-  locked until the chatbot is up, and again while the scanner restarts with a new
-  allowlist. A terminal version and a single Dockerfile are included.
+  chatbot and a browser UI where you add any number of allowed targets. The page opens at
+  once and the scanner starts in the background: the **MCP** and **A2A** lights in the header
+  are red until the scanner answers and green once it does (click one to switch it off or on;
+  `CHATBOT_MCP_ENABLED` / `CHATBOT_A2A_ENABLED`). While MCP is red the chat answers that it cannot
+  process the request now, without calling the model. The page is locked while the scanner
+  restarts with a new allowlist. A terminal version and a single Dockerfile are included.
 - **Separate project:** it has its own uv project and venv, because `langchain-mcp-adapters`
   needs the MCP 1.x client.
 - **Settings:** it uses the Groq key and model from this repo's `.env`.

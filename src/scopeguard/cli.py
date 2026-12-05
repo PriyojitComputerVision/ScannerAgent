@@ -180,6 +180,9 @@ def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
 
 def main(argv=None) -> int:
     """Run the CLI; every scan attempt (also refused ones) ends with an audit record."""
+    from scopeguard.pyversion import warn_if_unsupported
+
+    warn_if_unsupported()
     ctx: dict = {}
     started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     rc = None

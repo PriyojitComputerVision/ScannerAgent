@@ -94,6 +94,11 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
 - **`CHATBOT_NO_SCANNER_LLM=true`:** the scanner skips its own LLM steps (executive
   summary, probe plan), which is faster. The chat agent still uses the LLM.
 - **`CHATBOT_DISABLED_TOOLS`:** chat tools to switch off, comma separated (see below).
+- **`CHATBOT_MCP_ENABLED`** (default `true`): `false` starts the chatbot with the scanner's MCP
+  tools switched off (`--no-mcp`); it then answers every request with "I cannot process this
+  request now" until MCP is switched on in the page. **`CHATBOT_A2A_ENABLED`** (default `true`,
+  `--no-a2a`) does the same for the A2A status light.
+  **`CHATBOT_INTEGRATION_CHECK_SECONDS`** (default `3`, `--check-seconds`): how often both are checked.
 - **Groq limits:** Groq's on_demand tier allows 8,000 tokens per request and per minute, so
   results reach the model in compact form and old tool outputs are cleared from the
   history. Each turn may wait briefly for the rate limit. A tool result longer than one chunk
@@ -129,11 +134,29 @@ This one command starts three things, all on `127.0.0.1`:
 
 Ctrl+C stops all three. The first run installs the chatbot's own venv.
 
+The page and the chatbot open **at once**; the scanner starts in the background (its Kubernetes
+sandbox bring-up can take minutes). Until it answers, the chat works but cannot use the scanner.
+
 In the page:
 
 - **Allowed targets** (the bar under the title): type a host or URL and press **Add**.
   Add as many as you need, and use ✕ to remove one. Each change restarts only the
   scanner, in about 10 seconds; the chat stays.
+- **MCP and A2A status** (the two lights in the header): **red** while the scanner is starting,
+  restarting, stopped, does not serve that integration, or you switched it off; **green** once
+  it answers. MCP turns green only when its tools are loaded, A2A when the scanner's public agent
+  card answers. The backend checks every 3 seconds (`IntegrationWatcher` in `chatbot.py`:
+  `/healthz` `integrations`, the MCP tool list, `/.well-known/agent-card.json`) and the page asks
+  `GET /api/integrations` as often; hover a light for the reason and the tools that are on. A
+  note in the chat says when one changes.
+  - **While MCP is red**, every message gets the fixed answer "... I cannot process this request
+    now. Ask again once the MCP status ... turns green." The model is not called (no LLM call is
+    spent), uploads, sign-in answers, reports and the policy bar answer 503, and a pending
+    approval waits: answer it again once MCP is green. When MCP comes back (also after an
+    allowlist restart), the tools are loaded again and the chat uses them; the conversation stays.
+  - **Click a light** to switch MCP or A2A off or on (`POST /api/integrations {"name", "enabled"}`,
+    until the chatbot restarts; MCP not during a reply or scan). A2A is a status only: the chat's
+    tools come from MCP.
 - **Locked while not ready:** until the chatbot answers after start-up, and while the
   scanner restarts with a new allowlist, a note above the message box says so. The
   message box, Send, **+ Code**, the LLM switches, **New chat**, the allowlist and the
@@ -157,7 +180,9 @@ In the page:
 
 To use a pentest-agent you already run instead of starting one, pass
 `--url http://127.0.0.1:8765`. Its own `.env` (`MCP_ALLOWED_TARGETS`) then decides the
-allowlist, and the UI shows it read-only.
+allowlist, and the UI shows it read-only. If it is not up yet, the page still opens with MCP red
+and turns green when it answers. Adding a host while the scanner is still starting is refused (409);
+try again once MCP is green.
 
 The page is protected like the main console:
 - it binds to loopback only and checks the Host header;
@@ -180,7 +205,8 @@ uv run --project chatbots/mcp_chatbot python chatbots/mcp_chatbot/chatbot.py --a
 
 At the approval prompt, answer `a` (approve), `e` (edit the arguments as JSON) or `r`
 (reject). `/new` starts a new conversation; `/quit` exits. Without `--allow`, it uses the
-pentest-agent at `SCOPEGUARD_URL` (default `http://127.0.0.1:8765`). The scanner the UI starts itself
+pentest-agent at `SCOPEGUARD_URL` (default `http://127.0.0.1:8765`); if none answers yet, it starts
+anyway and prints the MCP / A2A state (requests get the "cannot process" answer until MCP is up). The scanner the UI starts itself
 always runs on loopback `http`, whatever `TLS_MODE` the repo's `.env` sets.
 
 ### With a pip-installed scanner

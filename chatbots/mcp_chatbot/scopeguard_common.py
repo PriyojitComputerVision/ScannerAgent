@@ -126,6 +126,22 @@ KEEP_MESSAGES = 6          # most recent messages kept word for word after a sum
 SUMMARY_MAX_TOKENS = 600   # reply budget of the summarizer call
 DEFAULT_OPENROUTER_MAX_TOKENS = 65_536  # as the scanner's OPENROUTER_MAX_TOKENS default
 TRIM_TO_SUMMARIZE = 3_000  # approx. tokens of history the summarizer reads
+# The scanner's agent integrations as the chatbot sees them (chatbot.IntegrationWatcher keeps them
+# current): "connecting" (not checked yet), "down" (scanner not answering, the integration not
+# mounted, or MCP's tools did not load), "off" (switched off: CHATBOT_MCP_ENABLED / CHATBOT_A2A_ENABLED
+# =false, --no-mcp / --no-a2a or the page's switch), "up". The page shows up green, anything else red.
+# MCP carries the chat's tools: only MCP "up" lets a message reach the model; otherwise the chatbot
+# answers UNAVAILABLE_TEXT itself (no LLM call). A2A is shown and checked (agent card) only.
+INTEGRATIONS = ("mcp", "a2a")
+LINK_STATES = ("connecting", "down", "off", "up")
+UNAVAILABLE_TEXT = {
+    "off": ("The scanner's MCP tools are switched off for this chatbot, so I cannot process this request now. "
+            "Switch MCP on (the MCP status at the top of the page) and ask again once it is green."),
+    "down": ("The scanner's MCP tools are not available right now (the scanner is starting, restarting or "
+             "stopped), so I cannot process this request now. Ask again once the MCP status at the top "
+             "of the page turns green."),
+}
+UNAVAILABLE_TEXT["connecting"] = UNAVAILABLE_TEXT["down"]
 
 
 def context_scale(s: Settings | None = None) -> int:
@@ -445,6 +461,31 @@ def healthy(base: str) -> bool:
         return False
 
 
+def health(base: str) -> dict | None:
+    """The scanner's /healthz JSON (None when it does not answer)."""
+    try:
+        url = f"{base.rstrip('/')}/healthz"
+        if urlsplit(url).scheme not in ("http", "https"):
+            return None
+        with urllib.request.urlopen(url, timeout=2) as r:  # nosec B310 - http(s) scheme checked above
+            data = json.loads(r.read() or b"{}") if r.status == 200 else None
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def a2a_card_ok(base: str) -> bool:
+    """The scanner's public A2A agent card answers (the A2A endpoint is mounted and serving)."""
+    try:
+        url = f"{base.rstrip('/')}/.well-known/agent-card.json"
+        if urlsplit(url).scheme not in ("http", "https"):
+            return False
+        with urllib.request.urlopen(url, timeout=2) as r:  # nosec B310 - http(s) scheme checked above
+            return r.status == 200 and isinstance(json.loads(r.read() or b"{}"), dict)
+    except (OSError, ValueError):
+        return False
+
+
 def free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -472,8 +513,13 @@ def scanner_server(url: str, allow: list[str], start: bool, scanner_llm: bool = 
         yield base
         return
     if not allow and not start:
-        raise SystemExit(f"No ScopeGuard server at {base}. Start one in the repo root with "
-                         f"`uv run pentest-agent`, or pass --start-server (or --allow HOST).")
+        # Start anyway: MCP / A2A show red and the chat answers that it cannot process requests until
+        # the scanner answers (chatbot.IntegrationWatcher connects as soon as it does).
+        print(f"Note: no ScopeGuard server at {base} yet; the chatbot starts without its MCP tools and "
+              f"connects once one answers (start one with `uv run pentest-agent`, or pass --start-server).",
+              file=sys.stderr)
+        yield base
+        return
     from urllib.parse import urlsplit
 
     port = free_port() if allow else (urlsplit(base).port or 8765)
@@ -1276,9 +1322,16 @@ class Engine:
     tool_call, tool_result, progress, approval, answer, error, done."""
 
     def __init__(self, agent, recursion_limit: int = 80):
+        # agent None = no MCP tools yet: chatbot.attach_tools builds it once the scanner's MCP answers
         self.agent = agent
         self.recursion_limit = recursion_limit
+        self.checkpointer = getattr(agent, "checkpointer", None)  # one conversation store for every rebuild
         self.tools: list = []
+        # MCP / A2A link state; an Engine built with an agent (tests, console) starts with MCP "up".
+        self.links: dict[str, dict[str, Any]] = {
+            name: {"enabled": True, "status": "up" if (agent is not None and name == "mcp") else "connecting",
+                   "detail": "", "since": time.time(), "endpoint": ""}
+            for name in INTEGRATIONS}
         self.scanner_llm: Callable[..., dict] | None = None  # the scanner's GET/POST /api/llm
         self.pending: dict[str, list[dict]] = {}  # thread -> action requests awaiting review
         self.policy: Callable[..., Any] | None = None  # optional async () -> dict: scan_policy (no LLM)
@@ -1298,7 +1351,63 @@ class Engine:
     def switch_provider(self, provider: str) -> None:
         """Rebuild the chat agent on another provider; the conversation (checkpointer) is kept."""
         set_provider_override(provider)
-        self.agent = build_agent(self.tools, checkpointer=getattr(self.agent, "checkpointer", None))
+        if self.agent is not None:  # no agent before MCP answers: attach_tools builds it on this provider
+            self.rebuild(self.tools)
+
+    def rebuild(self, tools: list) -> None:
+        """The chat agent with these tools, on the same conversation store."""
+        if self.checkpointer is None:
+            from langgraph.checkpoint.memory import InMemorySaver
+
+            self.checkpointer = InMemorySaver()
+        self.tools = list(tools)
+        self.agent = build_agent(self.tools, checkpointer=self.checkpointer)
+
+    # ------------------------------------------------------------------ MCP / A2A links
+    @property
+    def mcp_up(self) -> bool:
+        link = self.links["mcp"]
+        return bool(link["enabled"]) and link["status"] == "up" and self.agent is not None
+
+    def set_link(self, name: str, status: str, detail: str = "") -> bool:
+        """Record an integration's state; True when it changed (logged once per change)."""
+        if name not in INTEGRATIONS or status not in LINK_STATES:
+            raise ValueError(f"unknown integration state {name!r}/{status!r}")
+        link = self.links[name]
+        changed = link["status"] != status
+        link.update(status=status, detail=detail[:300])
+        if changed:
+            link["since"] = time.time()
+            log.warning("%s %s%s", name.upper(), status, f": {detail}" if detail else "")
+        return changed
+
+    def set_enabled(self, name: str, enabled: bool) -> None:
+        """The operator's switch for MCP or A2A; the watcher connects (or not) on its next check."""
+        if name not in INTEGRATIONS:
+            raise ValueError(f"unknown integration {name!r}")
+        self.links[name]["enabled"] = bool(enabled)
+        if not enabled:
+            self.set_link(name, "off", "switched off by the operator")
+        elif self.links[name]["status"] == "off":
+            self.set_link(name, "connecting", "switched on; checking the scanner")
+
+    def unavailable_text(self) -> str | None:
+        """The fixed answer while the chat's MCP tools are not usable, else None."""
+        if self.mcp_up:
+            return None
+        link = self.links["mcp"]
+        status = "off" if not link["enabled"] else str(link["status"])
+        return UNAVAILABLE_TEXT.get(status, UNAVAILABLE_TEXT["down"])
+
+    def links_view(self) -> dict:
+        """For GET /api/info and /api/integrations: per integration its state, why, since when."""
+        view = {}
+        for name, link in self.links.items():
+            ok = self.mcp_up if name == "mcp" else bool(link["enabled"]) and link["status"] == "up"
+            view[name] = {**{k: link.get(k) for k in ("enabled", "status", "detail", "since", "endpoint")},
+                          "ok": ok}
+        view["mcp"]["tools"] = (self.tools_report.get("enabled") or []) if self.mcp_up else []
+        return view
 
     def _config(self, thread_id: str) -> dict:
         return {"configurable": {"thread_id": thread_id}, "recursion_limit": self.recursion_limit}
@@ -1315,6 +1424,11 @@ class Engine:
             emit({"type": "done", "waiting_for_approval": False})
             return
         content = verdict.text
+        unavailable = self.unavailable_text()
+        if unavailable:  # no MCP tools: a fixed answer, the model is not called (no LLM call spent)
+            emit({"type": "answer", "text": unavailable, "replaced": False, "unavailable": "mcp"})
+            emit({"type": "done", "waiting_for_approval": bool(self.pending.get(thread_id))})
+            return
         if attachment:  # added after the input guardrail: these values come from the server, not the user
             content += (f"\n\n[Attached source code: {attachment['filename']} (upload_id {attachment['upload_id']}). "
                         "Call start_scan for the user's site with this upload_id: the code is analysed in the "
@@ -1329,6 +1443,11 @@ class Engine:
         requests = self.pending.get(thread_id)
         if not requests:
             emit({"type": "error", "text": "Nothing is waiting for approval."})
+            return
+        unavailable = self.unavailable_text()
+        if unavailable:  # the approval stays pending: answer it again once MCP is green
+            emit({"type": "error", "kind": "mcp_unavailable", "text": unavailable})
+            emit({"type": "done", "waiting_for_approval": True})
             return
         decisions = decisions_from_answers(requests, answers)
         self.pending.pop(thread_id, None)
@@ -1563,6 +1682,24 @@ class ApiServer:
                     return False
                 return True
 
+            def _mcp_unavailable(self) -> None:
+                self._reply(503, {"error": api.engine.unavailable_text() or "MCP is not available",
+                                  "integrations": api.engine.links_view()})
+
+            def _switch_integration(self, body: dict) -> None:
+                """{"name": "mcp" | "a2a", "enabled": bool}: switch an integration on or off (until restart).
+                MCP off makes the chat answer that it cannot process requests now; never during a turn."""
+                name, enabled = body.get("name"), body.get("enabled")
+                if name not in INTEGRATIONS or not isinstance(enabled, bool):
+                    self._reply(400, {"error": f"send {{\"name\": {' | '.join(INTEGRATIONS)}, \"enabled\": true | false}}"})
+                    return
+                with api.lock:
+                    if name == "mcp" and not enabled and api.busy:
+                        self._reply(409, {"error": "a reply or scan is running; switch MCP off after it finishes"})
+                        return
+                api.engine.set_enabled(name, enabled)
+                self._reply(200, api.engine.links_view())
+
             def _switch_llm(self, body: dict) -> None:
                 """Groq | OpenRouter for the chat model and the scanner, never during a turn."""
                 provider = str(body.get("provider") or "")
@@ -1599,7 +1736,12 @@ class ApiServer:
                 if u.path == "/api/info":
                     with api.lock:
                         busy = bool(api.busy)
-                    self._reply(200, {**api.info, "busy": busy})
+                    self._reply(200, {**api.info, "busy": busy, "tools": api.engine.tools_report,
+                                      "integrations": api.engine.links_view()})
+                elif u.path == "/api/integrations":
+                    self._reply(200, api.engine.links_view())
+                elif u.path in ("/api/policy", "/api/report") and not api.engine.mcp_up:
+                    self._mcp_unavailable()
                 elif u.path == "/api/llm":
                     with api.lock:
                         busy = bool(api.busy)
@@ -1731,6 +1873,9 @@ class ApiServer:
             def do_POST(self):
                 if not self._authorized():
                     return
+                if (self.path.startswith("/api/upload?") or self.path == "/api/sign_in") and not api.engine.mcp_up:
+                    self._mcp_unavailable()  # both go straight to MCP tools
+                    return
                 if self.path.startswith("/api/upload?"):
                     self._upload()
                     return
@@ -1754,6 +1899,9 @@ class ApiServer:
                     return
                 if self.path == "/api/llm":
                     self._switch_llm(body)
+                    return
+                if self.path == "/api/integrations":
+                    self._switch_integration(body if isinstance(body, dict) else {})
                     return
                 tid = str(body.get("thread_id") or "")[:64]
                 if not tid:

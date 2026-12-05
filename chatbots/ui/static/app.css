@@ -67,6 +67,15 @@ code { background: var(--panel-2); padding: 1px 5px; border-radius: 5px; }
 .llm-quota.warn { color: var(--amber); }
 .llm-quota.bad { color: var(--crit); }
 .conn.bad { border-color: rgba(255, 77, 109, 0.5); color: var(--crit); }
+/* MCP / A2A status: green = up, red = starting, down or switched off (click to switch) */
+.links { display: inline-flex; gap: 6px; }
+.link-pill { display: inline-flex; align-items: center; gap: 6px; background: transparent; border: 1px solid rgba(255, 77, 109, 0.5);
+  color: var(--crit); border-radius: 999px; padding: 3px 10px; font: 600 12px var(--mono); cursor: pointer; }
+.link-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--crit); box-shadow: 0 0 6px rgba(255, 77, 109, 0.7); }
+.link-pill.up { border-color: rgba(60, 240, 180, 0.45); color: var(--accent); }
+.link-pill.up .dot { background: var(--accent); box-shadow: 0 0 6px rgba(60, 240, 180, 0.7); }
+.link-pill.off { text-decoration: line-through; opacity: 0.8; }
+.link-pill:disabled { opacity: 0.45; cursor: not-allowed; }
 
 button {
   font: inherit;

@@ -9,8 +9,11 @@ Standard library only. It starts, all on 127.0.0.1:
 3. this page server, which forwards the page's API calls to the backend with a per-run
    secret the browser never sees.
 
-Adding or removing an allowed host in the UI restarts only the scanner (same port), so
-the chatbot and the conversation keep running. Every scan still needs your approval.
+The page and the chatbot start at once; the scanner starts in the background. Until its MCP
+answers, the page shows MCP (and A2A) red and the chat answers that it cannot process requests
+now; they turn green when the scanner is up. Adding or removing an allowed host in the UI restarts
+only the scanner (same port), so the chatbot and the conversation keep running (MCP is red
+meanwhile). Every scan still needs your approval.
 
     uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py
     uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --allow site-a.example --allow site-b.example
@@ -62,8 +65,8 @@ FILES = {  # whitelist: URL path -> (file, content type)
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
-API_GET = ("info", "events", "policy", "llm")
-API_POST = ("send", "decide", "detach", "llm")
+API_GET = ("info", "events", "policy", "llm", "integrations")
+API_POST = ("send", "decide", "detach", "llm", "integrations")
 RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
@@ -191,8 +194,23 @@ class Scanner:
         self.base = f"http://127.0.0.1:{port}"
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
+        self.state = "stopped"  # stopped | starting | up | failed (shown on the page)
+        self.error = ""
+
+    def start_in_background(self) -> threading.Thread:
+        """start() in a thread: the page and the chatbot do not wait for the scanner."""
+        def run() -> None:
+            with self.lock:
+                try:
+                    self.start()
+                except RuntimeError as exc:
+                    print(f"[ui] {exc}", file=sys.stderr, flush=True)
+        thread = threading.Thread(target=run, name="scanner-start", daemon=True)
+        thread.start()
+        return thread
 
     def start(self) -> None:
+        self.state, self.error = "starting", ""
         env = {"MCP_ALLOWED_TARGETS": ",".join(self.hosts), "A2A_ALLOWED_TARGETS": ",".join(self.hosts),
                "TLS_MODE": "off"}  # this private scanner stays on loopback http, whatever .env says (env beats .env)
         if not self.scanner_llm:
@@ -208,8 +226,11 @@ class Scanner:
         deadline = time.monotonic() + SCANNER_START_SECONDS
         while not healthy(self.base):
             if self.proc.poll() is not None or time.monotonic() > deadline:
-                raise RuntimeError(f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}")
+                self.state, self.error = "failed", f"the scanner did not start; see {LOGS / 'chatbot-scanner.log'}"
+                raise RuntimeError(self.error)
             time.sleep(0.5)
+        self.state = "up"
+        print(f"[ui] scanner up on {self.base}", file=sys.stderr, flush=True)
 
     def set_hosts(self, hosts: list[str]) -> None:
         with self.lock:
@@ -261,7 +282,8 @@ class State:
             return {"editable": False, "hosts": hosts,
                     "note": f"Set by the running pentest-agent ({setting} in its .env; restart it to change)."
                             if status == 200 else "The chatbot is still starting..."}
-        return {"editable": True, "hosts": list(self.scanner.hosts), "restarting": self.restarting}
+        return {"editable": True, "hosts": list(self.scanner.hosts), "restarting": self.restarting,
+                "scanner": getattr(self.scanner, "state", "up")}
 
 
 def start_backend(state: State, scanner_url: str, roles: str | None,
@@ -478,6 +500,9 @@ def make_handler(state: State):
             if hosts == state.scanner.hosts:
                 self._json(200, state.allowlist())
                 return
+            if getattr(state.scanner, "state", "up") == "starting":
+                self._json(409, {"error": "the scanner is still starting; change the allowlist once MCP is green"})
+                return
             with state.lock:
                 if state.restarting:
                     self._json(409, {"error": RESTARTING_TEXT, "restarting": True})
@@ -523,10 +548,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.url:
             scanner_url = a.url.rstrip("/")
-            if not healthy(scanner_url):
-                print(f"[ui] no ScopeGuard server at {scanner_url}", file=sys.stderr)
+            if urlsplit(scanner_url).scheme not in ("http", "https"):
+                print(f"[ui] --url must be an http(s) URL: {scanner_url}", file=sys.stderr)
                 return 2
-            print(f"[ui] using the scanner at {scanner_url}", file=sys.stderr)
+            print(f"[ui] using the scanner at {scanner_url}"
+                  + ("" if healthy(scanner_url) else " (not answering yet: MCP shows red until it does)"),
+                  file=sys.stderr)
         else:
             initial = a.allow if a.allow is not None else (env.get("CHATBOT_ALLOW") or "").split(",")
             hosts = []
@@ -539,10 +566,9 @@ def main(argv: list[str] | None = None) -> int:
                         return 2
             scanner_llm = not (a.no_scanner_llm or env.get("CHATBOT_NO_SCANNER_LLM", "").lower() == "true")
             scanner = Scanner(a.scanner_port or free_port(), hosts, scanner_llm)
-            print(f"[ui] starting the scanner on {scanner.base} (allowed: {', '.join(hosts) or 'demo app only'}"
-                  f"{'' if scanner_llm else '; without its own LLM steps'}) - log: {LOGS / 'chatbot-scanner.log'}",
-                  file=sys.stderr, flush=True)
-            scanner.start()
+            print(f"[ui] starting the scanner on {scanner.base} in the background (allowed: "
+                  f"{', '.join(hosts) or 'demo app only'}{'' if scanner_llm else '; without its own LLM steps'}) - "
+                  f"log: {LOGS / 'chatbot-scanner.log'}; MCP shows red until it is up", file=sys.stderr, flush=True)
             scanner_url = scanner.base
         for port in (a.port, a.backend_port):
             with socket.socket() as sock:
@@ -554,6 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[ui] starting the chatbot backend on 127.0.0.1:{a.backend_port} - log: "
               f"{LOGS / 'chatbot-mcp-api.log'}", file=sys.stderr, flush=True)
         procs.append(start_backend(state, scanner_url, a.roles, a.disable_tool))
+        if scanner:  # after the port checks: nothing is left running when the launcher gives up early
+            scanner.start_in_background()
         try:
             server = ExclusiveServer((a.host, a.port), make_handler(state))
         except OSError:

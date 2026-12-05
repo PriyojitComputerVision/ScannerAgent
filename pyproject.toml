@@ -109,6 +109,7 @@ scopeguard-mcp = "pentest_agent.mcp_server.server:main"
 scopeguard-mcp-client = "pentest_agent.clients.mcp_client:main"
 scopeguard-a2a-client = "pentest_agent.clients.a2a_client:main"
 scopeguard-files = "pentest_agent.bundled:main"
+scopeguard-pycheck = "scopeguard.pyversion:main"
 
 [project.optional-dependencies]
 postgres = [
