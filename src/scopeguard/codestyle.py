@@ -297,8 +297,35 @@ def _lint_checks(tree: ast.Module, hits: dict[str, list[int]]) -> None:
             _unused_variables(node, hits)
 
 
+_NOQA = re.compile(r"#\s*noqa(?::\s*(?P<codes>[A-Z]+[0-9]+(?:[\s,]+[A-Z]+[0-9]+)*))?", re.IGNORECASE)
+
+
+def _suppressed(lines: list[str], line_no: int, code: str) -> bool:
+    """True when that line carries ruff's '# noqa' (every rule) or '# noqa: CODE, ...' naming this code."""
+    if not 0 < line_no <= len(lines):
+        return False
+    m = _NOQA.search(lines[line_no - 1])
+    if not m:
+        return False
+    codes = m.group("codes")
+    return not codes or code.upper() in {c.upper() for c in re.split(r"[\s,]+", codes) if c}
+
+
+def _without_noqa(text: str, hits: dict[str, list[int]]) -> dict[str, list[int]]:
+    """Drops what a '# noqa' comment suppresses, as ruff does (a syntax error is never suppressed)."""
+    lines = text.splitlines()
+    out: dict[str, list[int]] = {}
+    for rid, line_nos in hits.items():
+        code = STYLE_RULES[rid][0]
+        kept = line_nos if rid == "STYLE_SYNTAX_ERROR" else [n for n in line_nos if not _suppressed(lines, n, code)]
+        if kept:
+            out[rid] = kept
+    return out
+
+
 def check_python(text: str) -> dict[str, list[int]]:
-    """Rule id -> line numbers (1-based) of PEP 8 and ruff lint issues in one Python file."""
+    """Rule id -> line numbers (1-based) of PEP 8 and ruff lint issues in one Python file;
+    '# noqa' / '# noqa: CODE' comments are honoured like ruff's."""
     hits: dict[str, list[int]] = {}
     _line_checks(text, hits)
     try:
@@ -309,7 +336,7 @@ def check_python(text: str) -> dict[str, list[int]]:
     _indent_checks(text, hits)
     _Visitor(hits).visit(tree)
     _lint_checks(tree, hits)
-    return hits
+    return _without_noqa(text, hits)
 
 
 def findings_for_file(text: str, where: str) -> list[dict]:

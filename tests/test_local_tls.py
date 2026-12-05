@@ -299,3 +299,12 @@ def test_own_certificate_gives_https_even_on_a_managed_device(own_dir, monkeypat
     assert use_tls is True and notes[0].count("scopeguard.corp.example")
     monkeypatch.setattr(settings, "tls_enabled", True)
     assert local_tls.browser_host("127.0.0.1") == "scopeguard.corp.example"  # open it by its name
+
+
+def test_browser_host_keeps_loopback_or_any_interface_when_the_certificate_covers_127(monkeypatch):
+    monkeypatch.setattr(local_tls.settings, "tls_enabled", True)
+    monkeypatch.setattr(local_tls, "own_certificate", lambda: True)
+    monkeypatch.setattr(local_tls, "cert_names", lambda: ["scanner.example", "127.0.0.1"])
+    for host in ("127.0.0.1", "0.0.0.0", "::", "[::]"):  # nosec B104 - test values, nothing is bound
+        assert local_tls.browser_host(host) == host
+    assert local_tls.browser_host("10.0.0.5") == "scanner.example"

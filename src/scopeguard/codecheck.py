@@ -659,11 +659,17 @@ _STRING_CONTENT_RULES = frozenset({"PIPE_TO_SHELL", "TROJAN_SOURCE_BIDI", "OBFUS
 # (AKIAIOSFODNN7EXAMPLE), "sk_live_FAKE...", "changeme", ... (secret scanners such as gitleaks skip
 # these too). Source SAST only: the website scan still reports what a site serves.
 _PLACEHOLDER_SECRET = re.compile(r"(?i)example|fake|dummy|placeholder|changeme|redacted")
+# A password that only names itself, e.g. postgresql://user:password@host/db in docs and error text.
+_PLACEHOLDER_PASSWORD = re.compile(
+    r"(?i)^(?:<[^<>]*>|\*+|x{3,}|\.{3}|pass|passw(?:or)?d|pwd|secret|your[-_]?\w*|pw|\[[^\[\]]*\])$")
 
 
 def _real_secret(rid: str, m: re.Match | None) -> re.Match | None:
     """``m`` unless it is a secret rule's match on a placeholder value."""
     if m is not None and rid in _SECRET_RULE_IDS and _PLACEHOLDER_SECRET.search(m.group(0)):
+        return None
+    if (m is not None and rid == "DB_URL_WITH_PASSWORD" and "v" in m.re.groupindex
+            and _PLACEHOLDER_PASSWORD.match(m.group("v") or "")):
         return None
     return m
 

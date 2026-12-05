@@ -2,6 +2,8 @@
 BroadcastChannel, 'del x') and the post-guardrail that re-checks every finding against the source."""
 from __future__ import annotations
 
+import pytest
+
 from pentest_agent import code_guardrails
 from scopeguard import codecheck, codestyle
 
@@ -366,3 +368,23 @@ def test_a_verified_bundle_is_a_note_not_a_red_flag():
     for flags in (red_flags_from_result(result), code_upload.red_flags(result)):  # website check / upload paths
         assert not any("bundle" in f for f in flags) and any("large" in f for f in flags)
     assert code_upload.info_notes(result) == [result["notices"][0]["detail"]]
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://user:password@host:5432/dbname?sslmode=require",
+    "postgres://user:pass@db/x", "mysql://root:<password>@localhost/app", "redis://u:***@cache:6379",
+    "mongodb+srv://me:YOUR_PASSWORD@cluster0.x.net/db", "amqp://guest:[password]@mq//",
+])
+def test_db_urls_with_a_placeholder_password_are_not_credentials(url):
+    assert "DB_URL_WITH_PASSWORD" not in _rules(f'# {url}\nDSN = "{url}"\n', "a.py")
+    assert "DB_URL_WITH_PASSWORD" not in _rules(f"DATABASE_URL={url}\n", ".env.example")
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql://scopeguard:ci-only-throwaway@localhost:5432/checkpoints",
+    "mysql://root:S3cr3tPassw0rd!@db.internal/app", "postgres://app:passwordless1@h/d",
+])
+def test_db_urls_with_a_real_looking_password_still_count(url):
+    assert "DB_URL_WITH_PASSWORD" in _rules(f'DSN = "{url}"\n', "a.py")
+    res = _verify(f'DSN = "{url}"\n', [_finding("DB_URL_WITH_PASSWORD", 1)])
+    assert len(res.findings) == 1
