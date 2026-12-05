@@ -648,7 +648,35 @@ let blockedUntil = 0; // while a rate limit runs, Send stays disabled
 let limitTimer = null;
 
 function sendLocked() {
-  return Date.now() < blockedUntil;
+  return notReady !== null || Date.now() < blockedUntil;
+}
+
+// ---------------------------------------------------------------- not ready: starting / restarting
+// Until the chatbot answers (start-up) and while the scanner restarts with a new allowlist, the page
+// is locked: composer, + Code, LLM switches, New chat and the allowlist are inert (no clicks, no
+// typing); the log stays readable and its approval buttons are greyed out (body.locked). The server
+// refuses the same calls (503) while it restarts, so another tab cannot slip a message in; every tab
+// polls /api/allowlist and locks itself too.
+let notReady = 'starting'; // 'starting' | 'restarting' | null (ready)
+let restartingHere = false; // this tab started the restart (it unlocks after the restart answers)
+const LOCK_TEXT = {
+  starting: 'The chatbot is starting… the page unlocks when it answers.',
+  restarting: 'Restarting the scanner with the new allowlist… the page unlocks when it is ready.',
+};
+const lockNote = document.getElementById('lock-note');
+const lockTargets = ['llm', 'new-chat', 'allow-list', 'allow-form', 'attachment', 'composer']
+  .map((id) => document.getElementById(id));
+
+function setReady(reason) {
+  notReady = reason;
+  const locked = reason !== null;
+  for (const node of lockTargets) node.inert = locked;
+  document.body.classList.toggle('locked', locked);
+  lockNote.hidden = !locked;
+  lockNote.textContent = locked ? LOCK_TEXT[reason] : '';
+  input.placeholder = locked ? LOCK_TEXT[reason]
+    : 'Message the scanner agent (Enter to send, Shift+Enter for a new line)';
+  sendBtn.disabled = polling || sendLocked();
 }
 
 function clock(seconds) {
@@ -683,7 +711,7 @@ function showLimitNotice(ev) {
       count.textContent = 'You can send again now.';
       box.classList.add('cleared');
       sendBtn.title = '';
-      if (!polling) sendBtn.disabled = false;
+      if (!polling) sendBtn.disabled = sendLocked();
       return;
     }
     count.textContent = 'You can send again in ' + clock(left);
@@ -820,6 +848,8 @@ async function changeAllowlist(body) {
   const buttons = allowForm.querySelectorAll('button, input');
   buttons.forEach((b) => { b.disabled = true; });
   setAllowStatus('restarting the scanner with the new allowlist…', false);
+  restartingHere = true;
+  setReady('restarting');
   try {
     const r = await api('POST', 'allowlist', body);
     if (!r.ok) { setAllowStatus(r.data.error || ('error ' + r.status), true); return; }
@@ -828,6 +858,23 @@ async function changeAllowlist(body) {
     allowInput.value = '';
   } finally {
     buttons.forEach((b) => { b.disabled = false; });
+    restartingHere = false;
+    await info(); // unlocks once the chatbot answers again
+  }
+}
+
+// Another tab may restart the scanner: lock this one while the server says so.
+async function watchRestart() {
+  if (document.hidden || restartingHere || notReady === 'starting') return;
+  const r = await api('GET', 'allowlist');
+  if (!r.ok) return;
+  if (r.data.restarting && notReady === null) {
+    setReady('restarting');
+    setAllowStatus('another tab is restarting the scanner with a new allowlist…', false);
+  } else if (!r.data.restarting && notReady === 'restarting') {
+    renderAllowlist(r.data);
+    setAllowStatus('scanner ready', false);
+    info();
   }
 }
 
@@ -867,6 +914,7 @@ async function info() {
         + ((tools.not_offered_by_server || []).length
           ? '\nNot offered by the server: ' + tools.not_offered_by_server.join(', ') : '');
       loadLlm(); // the backend answers now: show the LLM switch (the first try may come before it is up)
+      setReady(null);
       return;
     }
     conn.className = 'conn bad';
@@ -997,4 +1045,7 @@ signIn().then(() => {
   loadProfiles();
   loadLlm();
   setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
+  setInterval(watchRestart, 3000);
 });
+
+setReady('starting'); // locked until info() hears from the chatbot

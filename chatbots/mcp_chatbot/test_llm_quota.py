@@ -155,3 +155,80 @@ def test_launch_code_travels_in_the_fragment_and_is_swapped_by_a_same_origin_pos
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_ui_is_locked_while_the_scanner_restarts_with_a_new_allowlist():
+    """While the scanner restarts after an allowlist change, chat, approvals, uploads and switches are
+    refused (503), /api/allowlist says "restarting" (other tabs lock themselves), a second change is
+    refused (409); afterwards everything is open again. The page starts locked until the chatbot answers."""
+    import importlib.util
+    import pathlib
+    import threading
+    import urllib.error
+    import urllib.request
+
+    ui = pathlib.Path(__file__).parents[1] / "ui"
+    spec = importlib.util.spec_from_file_location("serve_ui", ui / "serve_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    release, entered = threading.Event(), threading.Event()
+
+    class FakeScanner:
+        def __init__(self):
+            self.hosts = ["demo"]
+
+        def set_hosts(self, hosts):
+            entered.set()
+            release.wait(10)
+            self.hosts = list(hosts)
+
+    httpd = mod.ThreadingHTTPServer(("127.0.0.1", 0), None)
+    port = httpd.server_address[1]
+    state = mod.State(port, 0, FakeScanner(), None)
+    httpd.RequestHandlerClass = mod.make_handler(state)
+    mod.backend_call = lambda st, method, path, body=None, **kw: (200, {"busy": False, "forwarded": path})
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+
+    def call(path, payload=None, cookie=None):
+        headers = {"Origin": base, "Content-Type": "application/json"}
+        if cookie:
+            headers["Cookie"] = cookie
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(base + path, data=data, headers=headers, method="POST" if data else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read() or b"{}"), dict(r.headers)
+        except urllib.error.HTTPError as exc:
+            return exc.code, json.loads(exc.read() or b"{}"), dict(exc.headers)
+
+    try:
+        _, _, headers = call("/login", {"code": state.arm()})
+        cookie = headers["Set-Cookie"].split(";")[0]
+        assert call("/api/allowlist", cookie=cookie)[1]["restarting"] is False
+        assert call("/api/send", {"thread_id": "t", "message": "hi"}, cookie)[0] == 200
+        result = {}
+        worker = threading.Thread(target=lambda: result.update(r=call("/api/allowlist", {"add": "site.example"}, cookie)))
+        worker.start()
+        assert entered.wait(5)
+        assert call("/api/allowlist", cookie=cookie)[1]["restarting"] is True
+        for path, payload in (("/api/send", {"thread_id": "t", "message": "hi"}), ("/api/decide", {"answers": []}),
+                              ("/api/llm", {"provider": "groq"})):
+            status, body, _ = call(path, payload, cookie)
+            assert status == 503 and body["restarting"] is True, path
+        assert call("/api/allowlist", {"add": "other.example"}, cookie)[0] == 409
+        release.set()
+        worker.join(10)
+        assert result["r"][0] == 200 and result["r"][1]["hosts"] == ["demo", "site.example"]
+        assert result["r"][1]["restarting"] is False
+        assert call("/api/send", {"thread_id": "t", "message": "hi"}, cookie)[0] == 200
+    finally:
+        release.set()
+        httpd.shutdown()
+        httpd.server_close()
+
+    page = (ui / "static" / "app.js").read_text(encoding="utf-8")
+    assert "setReady('starting');" in page and "setReady('restarting');" in page and "setReady(null);" in page
+    assert "notReady !== null" in page  # Send stays off while locked
+    assert 'id="lock-note"' in (ui / "static" / "index.html").read_text(encoding="utf-8")

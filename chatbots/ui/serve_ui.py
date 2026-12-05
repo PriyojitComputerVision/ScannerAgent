@@ -64,6 +64,7 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
 COOKIE = "sg_chatbot"
 API_GET = ("info", "events", "policy", "llm")
 API_POST = ("send", "decide", "detach", "llm")
+RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
 REPORT_TYPES = {  # file -> (content type, shown inline)
@@ -233,6 +234,9 @@ class State:
         self.sessions: set[str] = set()
         self.launch_codes: dict[str, float] = {}  # sha256(code) -> expiry
         self.lock = threading.Lock()
+        # True while the scanner restarts with a new allowlist: chat, approvals, uploads and switches are
+        # refused (503) and every open page locks its controls (GET /api/allowlist "restarting")
+        self.restarting = False
 
     def arm(self) -> str:
         code = secrets.token_urlsafe(24)
@@ -257,7 +261,7 @@ class State:
             return {"editable": False, "hosts": hosts,
                     "note": f"Set by the running pentest-agent ({setting} in its .env; restart it to change)."
                             if status == 200 else "The chatbot is still starting..."}
-        return {"editable": True, "hosts": list(self.scanner.hosts)}
+        return {"editable": True, "hosts": list(self.scanner.hosts), "restarting": self.restarting}
 
 
 def start_backend(state: State, scanner_url: str, roles: str | None,
@@ -407,6 +411,9 @@ def make_handler(state: State):
                 return
             if not self._session_ok():
                 return
+            if state.restarting and self.path != "/api/allowlist":
+                self._json(503, {"error": RESTARTING_TEXT, "restarting": True})
+                return
             if self.path.startswith("/api/upload?"):
                 self._upload()
                 return
@@ -471,11 +478,18 @@ def make_handler(state: State):
             if hosts == state.scanner.hosts:
                 self._json(200, state.allowlist())
                 return
+            with state.lock:
+                if state.restarting:
+                    self._json(409, {"error": RESTARTING_TEXT, "restarting": True})
+                    return
+                state.restarting = True
             try:
                 state.scanner.set_hosts(hosts)
             except RuntimeError as exc:
                 self._json(500, {"error": str(exc)})
                 return
+            finally:
+                state.restarting = False
             print(f"[ui] scanner restarted; allowed targets: {', '.join(hosts) or '(demo app only)'}",
                   file=sys.stderr, flush=True)
             self._json(200, state.allowlist())

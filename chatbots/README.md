@@ -29,6 +29,8 @@ shows the scanner's verified result and explains it.
   still checks that the report is this chatbot's (owner = its token subject).
 - **Allowed targets:** any number of hosts. Add or remove them in the UI. Each change
   restarts only the scanner, so the conversation keeps going.
+- **Locked until ready:** the page is locked while the chatbot starts and while the scanner
+  restarts with a new allowlist (see [In the page](#in-the-page)).
 - **Guardrails:** messages are checked before they reach the model, tool arguments before
   every call, and answers on the way out (see [Guardrails](#guardrails)).
 - **Long chats:** `SummarizationMiddleware` replaces older messages with a short summary,
@@ -132,6 +134,13 @@ In the page:
 - **Allowed targets** (the bar under the title): type a host or URL and press **Add**.
   Add as many as you need, and use ✕ to remove one. Each change restarts only the
   scanner, in about 10 seconds; the chat stays.
+- **Locked while not ready:** until the chatbot answers after start-up, and while the
+  scanner restarts with a new allowlist, a note above the message box says so. The
+  message box, Send, **+ Code**, the LLM switches, **New chat**, the allowlist and the
+  approval buttons stay off until then. `serve_ui.py` also refuses chat, approval, upload
+  and switch calls during the restart (503 "the scanner is restarting with the new
+  allowlist"), and a second allowlist change waits for the first (409). Other open tabs
+  check `/api/allowlist` every 3 seconds (`"restarting": true`) and lock themselves too.
 - **The chat:** send for example `scan https://syslab-blond.vercel.app/ with the standard
   profile`, or ask for `a quick demo scan`.
 - **Approval:** the chatbot stops at a small form instead of running anything.

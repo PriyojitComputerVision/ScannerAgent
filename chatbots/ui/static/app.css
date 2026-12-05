@@ -280,3 +280,18 @@ details.line pre { white-space: pre-wrap; color: var(--text-2); margin: 4px 0 6p
 .signin .btn-link { display: inline-block; margin: 6px 0; font-weight: 600; }
 
 .code-source { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; word-break: break-all; padding: 4px 0; }
+
+/* Locked while the chatbot starts or the scanner restarts with a new allowlist (setReady in app.js) */
+.lock-note {
+  padding: 8px 20px;
+  border-top: 1px solid var(--line);
+  background: rgba(255, 181, 71, 0.08);
+  color: var(--amber);
+  font-size: 13px;
+}
+body.locked .composer, body.locked .llm, body.locked #new-chat,
+body.locked .allow-form, body.locked .attachment { opacity: 0.5; }
+body.locked .approval button, body.locked .approval input, body.locked .approval select {
+  pointer-events: none;
+  opacity: 0.5;
+}
