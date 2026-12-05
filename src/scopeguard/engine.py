@@ -274,6 +274,7 @@ class Response:
     body: str = ""
     error: str | None = None
     dropped: str = ""  # why the body was discarded unread (file/attachment/binary), if it was
+    refused: bool = False  # the connection was refused: nothing listens there, a retry cannot help
 
     @property
     def ctype(self) -> str:
@@ -301,6 +302,7 @@ class ScopedClient:
         # Session cookie header for authenticated scans (e.g. after SSO/MFA sign-in).
         self.cookie = cookie if cookie and not any(c in cookie for c in "\r\n\x00") else None
         self.count = 0
+        self.answered = 0  # requests that got an HTTP answer (any status)
         self.max_retries = max_retries
         self.max_wait = max_wait
         self._sleep = sleep
@@ -391,7 +393,9 @@ class ScopedClient:
             resp_obj = e
         except (urllib.error.URLError, OSError, ValueError) as e:
             self.log.append((method, url, 0))
-            return Response(url=url, error=f"{type(e).__name__}: {e}"[:200])
+            refused = isinstance(getattr(e, "reason", e), ConnectionRefusedError)
+            return Response(url=url, error=f"{type(e).__name__}: {e}"[:200], refused=refused)
+        self.answered += 1  # an HTTP answer (any status): the target is up
 
         dropped = ""
         try:
@@ -641,8 +645,8 @@ class Scanner:
                 # A page that did not answer (or answered 502/503/504) is retried up to PAGE_RETRIES
                 # times with a growing pause, still within the request budget.
                 for attempt in range(PAGE_RETRIES):
-                    if not (resp.error or resp.status in (502, 503, 504)):
-                        break
+                    if resp.refused or not (resp.error or resp.status in (502, 503, 504)):
+                        break  # answered, or refused (nothing listens: retrying cannot help)
                     self._sleep(PAGE_RETRY_DELAY * (2 ** attempt))
                     resp = self.client.get(url)
             except BudgetExceeded as e:
@@ -1454,6 +1458,12 @@ class Scanner:
         self.crawl()
         if not self.pages:
             self.red_flags.append("Crawl reached no pages; target unreachable or fully out of scope.")
+        if self.client.count and not self.client.answered:
+            # Not one HTTP answer: every later check would only wait on the same dead host (each
+            # refused connect costs about 2 s on Windows), and none of them could find anything.
+            self.red_flags.append(f"Target never answered ({self.client.count} request(s) failed); the "
+                                  "remaining DAST checks were skipped.")
+            return self._result(t0)
         self.passive()
         self.sast()
         self.probe_endpoints()
@@ -1471,6 +1481,9 @@ class Scanner:
             self._cov("File downloads refused (body discarded unread)", tested=len(self.client.dropped))
             for url, why in self.client.dropped[:10]:
                 self._cov("File downloads refused (body discarded unread)", note=f"{url}: {why}")
+        return self._result(t0)
+
+    def _result(self, t0: float) -> dict:
         return {
             "findings": self.f.all(),
             "crawled_pages": [p.url for p in self.pages],
