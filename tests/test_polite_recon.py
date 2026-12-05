@@ -152,6 +152,9 @@ def test_crawl_never_fetches_more_pages_than_allowed(site, monkeypatch):
 
 def test_a_struggling_site_gets_one_request_at_a_time(site, monkeypatch):
     site.status = 503                         # every page but the home page answers 503
+    # recon._get's real policy (3 retries per page), without its 1/2/4 s backoff: the slow-down is
+    # decided by the 5xx answers, not by the waiting (the real waits made this test take 75 s).
+    monkeypatch.setattr(recon._get.retry, "sleep", lambda seconds: None)
     out = _crawl(site, monkeypatch, width=3)
     crawl_paths = [p for p in site.paths if p.startswith("/p")]
     assert crawl_paths                        # the crawl went on, slowly

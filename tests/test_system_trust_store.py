@@ -52,6 +52,7 @@ def test_server_side_tls_is_left_alone(restore_ssl, tmp_path, monkeypatch):
         conn, _ = srv.accept()
         with server_ctx.wrap_socket(conn, server_side=True) as s:
             s.recv(1)
+            s.sendall(b"y")  # the client waits for this, so it never closes mid-handshake (busy machine)
 
     t = threading.Thread(target=serve, daemon=True)
     t.start()
@@ -61,6 +62,7 @@ def test_server_side_tls_is_left_alone(restore_ssl, tmp_path, monkeypatch):
     with socket.create_connection(srv.getsockname()[:2]) as raw, \
             client.wrap_socket(raw, server_hostname="127.0.0.1") as s:
         s.send(b"x")
+        assert s.recv(1) == b"y"
         assert s.version() in ("TLSv1.2", "TLSv1.3")                              # the server still works
     t.join(5)
     srv.close()

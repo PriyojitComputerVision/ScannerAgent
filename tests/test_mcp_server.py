@@ -557,3 +557,19 @@ async def test_scan_policy_shows_the_llm_and_the_shared_call_counts():
     for name in ("start_scan", "start_demo_scan"):
         assert tools[name].input_schema["properties"]["use_llm"]["default"] is True
     llm_quota.reset()
+
+
+def test_the_mcp_server_starts_without_loading_the_agent_graph():
+    """Startup speed: the stdio MCP server must answer its client quickly, so importing it must not
+    load the agent graph (LangGraph / LangChain agents) or LangSmith; the first scan loads them."""
+    import subprocess
+    import sys
+
+    code = ("import sys\n"
+            "from pentest_agent.mcp_server import server\n"
+            "heavy = ['pentest_agent.graph', 'langgraph.graph', 'langchain.agents', 'langsmith.run_helpers']\n"
+            "print(','.join(m for m in heavy if m in sys.modules))\n")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120, check=False)
+    assert out.returncode == 0, out.stderr[-2000:]
+    assert out.stdout.strip() == "", f"loaded at import: {out.stdout.strip()}"
+    assert scan_service.graph_module.build_graph  # still reachable (and patchable) on first use
