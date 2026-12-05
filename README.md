@@ -1418,6 +1418,9 @@ uses the scanner's MCP server as its tools:
 - **Scanner LLM | No LLM switch** (page header, **No LLM by default**): the chat keeps its LLM, while the
   scans it starts skip the scanner's own LLM steps (`use_llm=false`, set by the chatbot on every start
   call, never by the model). Switch it to LLM to use them.
+- **Site + code in one message:** a site and a `.git` link (with a branch or tag) in one message are one
+  scan of both (website + source code); the chatbot puts a link the model left out back into the call,
+  and the approval card shows the repository and branch before you approve.
 - **Tool switches:** `CHATBOT_DISABLED_TOOLS` (or `--disable-tool`) turns chat tools off;
   tools the server disabled (`MCP_DISABLED_TOOLS`) are never offered.
 

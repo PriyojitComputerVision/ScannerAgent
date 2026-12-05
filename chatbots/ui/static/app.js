@@ -254,6 +254,10 @@ const SCOPES = [
   { value: 'code', label: 'Source code only', desc: 'Only your code (sandbox). No request is sent to the site; its URL only labels the report.' },
 ];
 
+// The request's own scope is kept: code named in it (a git link or an upload) means a code scope,
+// never a silent fall back to "Website only", which would drop the code. Whether the chatbot may use
+// code scopes (admin) is checked when you press Run, not when the card is drawn (the role may still
+// be loading then).
 function scopeSelect(args) {
   const sel = el('select');
   const hasCode = !!(args.upload_id || args.git_url);
@@ -261,13 +265,19 @@ function scopeSelect(args) {
     const codeScope = s.value !== 'website';
     const opt = el('option', null, s.label + (codeScope && !hasCode ? ' (attach code first)' : ''));
     opt.value = s.value;
-    opt.disabled = codeScope && (!hasCode || !isAdmin());
+    opt.disabled = codeScope && !hasCode;
     sel.appendChild(opt);
   });
   const wanted = SCOPES.some((s) => s.value === args.scan_scope) ? args.scan_scope : (hasCode ? 'website_and_code' : 'website');
-  const usable = Array.from(sel.options).filter((o) => !o.disabled).map((o) => o.value);
-  sel.value = usable.indexOf(wanted) >= 0 ? wanted : 'website';
+  sel.value = hasCode || wanted === 'website' ? wanted : 'website';
   return sel;
+}
+
+// The code a request names, shown in the card so the reviewer sees what will be analysed.
+function codeSourceText(args) {
+  if (args.git_url) return args.git_url + (args.git_ref ? '  ·  branch/tag ' + args.git_ref : '  ·  default branch');
+  if (args.upload_id) return 'attached .zip (upload ' + args.upload_id + ')';
+  return '';
 }
 
 function scopeField(sel, args) {
@@ -321,23 +331,32 @@ function approvalForm(req) {
     const scope = scopeSelect(args);
     const auth = checkbox('I own this site (and the code, if any) or am authorized to test it', false);
     const hint = el('div', 'hint');
+    const codeText = codeSourceText(args);
     const check = () => {
       const host = hostOf(target.value.trim());
       const allowed = host && allowedHosts.some((h) => h === host || h === host.split(':')[0]);
       const codeOnly = scope.value === 'code';
       target.placeholder = codeOnly ? 'optional for code only (labels the report)' : 'https://your-site.example/';
-      hint.textContent = !host ? (codeOnly && !target.value.trim() ? '' : 'Enter a full URL (https://...).')
-        : (allowed || !allowedHosts.length ? '' : host + ' is not in Allowed targets: the scanner will refuse it.');
+      const notes = [];
+      if (!host && !(codeOnly && !target.value.trim())) notes.push('Enter a full URL (https://...).');
+      if (host && !codeOnly && allowedHosts.length && !allowed) {
+        notes.push(host + ' is not in Allowed targets: add it there first, or the scanner will refuse it.');
+      }
+      if (codeText && scope.value === 'website') notes.push('Website only leaves the source code out of this scan.');
+      if (scope.value !== 'website' && !isAdmin()) notes.push('Code scopes ' + ADMIN_HINT + '.');
+      hint.textContent = notes.join(' ');
     };
     target.addEventListener('input', check);
     scope.addEventListener('change', check);
     check();
-    node.append(field('Target', target), list, scopeField(scope, args), profileField(profile), auth.wrap, hint);
+    node.append(field('Target', target), list);
+    if (codeText) node.append(field('Source code', el('div', 'code-source', codeText)));
+    node.append(scopeField(scope, args), profileField(profile), auth.wrap, hint);
     return {
       node,
       run: 'Run scan',
       ready: () => auth.box.checked && (scope.value === 'code' || !!hostOf(target.value.trim())) && profileOk(profile)
-        && !scope.options[scope.selectedIndex].disabled,
+        && !scope.options[scope.selectedIndex].disabled && (scope.value === 'website' || isAdmin()),
       watch: [auth.box, target, profile, scope],
       collect: () => {
         const out = { ...args, target_url: target.value.trim(), profile: profile.value, scan_scope: scope.value };
@@ -372,7 +391,7 @@ function approvalForm(req) {
 function showApproval(requests) {
   const answers = new Array(requests.length).fill(null);
   const box = add(el('div', 'approval'));
-  const titles = { start_scan: 'Scan a website', start_demo_scan: 'Scan the demo app', cancel_scan: 'Cancel a scan' };
+  const titles = { start_scan: 'Scan a website and/or source code', start_demo_scan: 'Scan the demo app', cancel_scan: 'Cancel a scan' };
   requests.forEach((req, idx) => {
     const part = el('div', 'approval-part');
     part.appendChild(el('h3', null, titles[req.name] || ('Approve ' + req.name)));

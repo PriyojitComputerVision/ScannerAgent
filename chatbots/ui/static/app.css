@@ -278,3 +278,5 @@ details.line pre { white-space: pre-wrap; color: var(--text-2); margin: 4px 0 6p
 .secret-field > .reveal:hover, .secret-field > .reveal:focus-visible { opacity: 1; }
 .secret-field > .reveal svg { width: 18px; height: 18px; }
 .signin .btn-link { display: inline-block; margin: 6px 0; font-weight: 600; }
+
+.code-source { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12px; word-break: break-all; padding: 4px 0; }

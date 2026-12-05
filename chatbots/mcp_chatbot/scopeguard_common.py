@@ -575,6 +575,86 @@ def hitl_middleware():
                                     description_prefix="Human approval needed")
 
 
+# A .git clone link in the user's message (the same shape guardrails.check_tool_args accepts).
+_MESSAGE_GIT_LINK = re.compile(r"https://[a-z0-9.-]{1,253}(?:/[A-Za-z0-9_.-]{1,100}){1,5}/[A-Za-z0-9_.-]{1,100}\.git\b",
+                               re.IGNORECASE)
+# "branch feat/x", "the branch: main", "tag v1.2", "ref `dev`"
+_MESSAGE_GIT_REF = re.compile(r"\b(?:branch|tag|ref)\b\s*(?:named\s+|called\s+|[:=]\s*)?[`'\"]?"
+                              r"((?!-)[A-Za-z0-9][A-Za-z0-9._/-]{0,199})", re.IGNORECASE)
+_SITE_ONLY = re.compile(r"\b(?:web)?site\s+only\b|\bonly\s+(?:the\s+)?(?:web)?site\b|\bwithout\s+(?:the\s+)?code\b",
+                        re.IGNORECASE)
+_NOT_REFS = {"the", "a", "an", "of", "for", "and", "or", "to", "in", "on", "is", "name", "named", "called"}
+
+
+def code_named_in(text: str) -> dict:
+    """The .git link (and branch/tag) a user message names, for start_scan: {} when there is none or
+    the user asked for the website only."""
+    if not text or _SITE_ONLY.search(text):
+        return {}
+    link = _MESSAGE_GIT_LINK.search(text)
+    if not link:
+        return {}
+    out = {"git_url": link.group(0)}
+    for m in _MESSAGE_GIT_REF.finditer(text):
+        ref = m.group(1).rstrip("./")
+        if ref and ref.lower() not in _NOT_REFS and guardrails.valid_git_ref(ref):
+            out["git_ref"] = ref
+            break
+    return out
+
+
+def with_named_code(args: dict | None, named: dict) -> dict:
+    """A start_scan call's arguments with the code the user named: the model may not drop it. Only
+    fills in what is missing (an upload or a git link the model chose is kept); website-only becomes
+    website + code (code only without a site). The approval card shows all of it to the reviewer."""
+    out = dict(args or {})
+    if not named or out.get("upload_id"):
+        return out
+    if out.get("git_url") and out["git_url"] != named["git_url"]:
+        return out
+    out["git_url"] = named["git_url"]
+    if named.get("git_ref") and not out.get("git_ref"):
+        out["git_ref"] = named["git_ref"]
+    if out.get("scan_scope") in (None, "", "website"):
+        out["scan_scope"] = "website_and_code" if out.get("target_url") else "code"
+    return out
+
+
+def _last_user_text(messages: list) -> str:
+    for msg in reversed(messages or []):
+        if getattr(msg, "type", "") == "human":
+            content = msg.content
+            return content if isinstance(content, str) else _content_text(content)
+    return ""
+
+
+def named_code_middleware():
+    """Before the approval card is built: a start_scan call that leaves out the .git link (and branch)
+    the user gave in their message gets them back (with_named_code). Listed after the approval
+    middleware: after_model hooks run in reverse order, so this one runs first."""
+    from langchain.agents.middleware import after_model
+
+    @after_model
+    def fill(state, runtime):
+        messages = state.get("messages") or []
+        last = messages[-1] if messages else None
+        calls = getattr(last, "tool_calls", None) or []
+        if not calls or not any(c.get("name") == "start_scan" for c in calls):
+            return None
+        named = code_named_in(_last_user_text(messages[:-1]))
+        if not named:
+            return None
+        fixed = [{**c, "args": with_named_code(c.get("args"), named)} if c.get("name") == "start_scan" else c
+                 for c in calls]
+        if fixed == calls:
+            return None
+        log.warning("start_scan left out the git link the user gave; added %s%s", named["git_url"],
+                    f" (branch/tag {named['git_ref']})" if named.get("git_ref") else "")
+        return {"messages": [last.model_copy(update={"tool_calls": fixed})]}
+
+    return fill
+
+
 def tool_guard_middleware():
     """Pre-guardrail on every tool call's arguments (the model's own calls and calls a
     reviewer edited), then: tool errors become messages the model can explain (instead
@@ -1059,7 +1139,11 @@ def build_agent(tools: list, extra_middleware: list | None = None, model=None, s
         model=model or make_llm(load_settings()),
         tools=tools,
         system_prompt=load_prompt() + tool_note,
-        middleware=[summarization_middleware(summary_model or model), hitl_middleware(), tool_guard_middleware(),
+        middleware=[summarization_middleware(summary_model or model), hitl_middleware(),
+                    # after_model hooks run in reverse order: this one (listed after hitl) runs before the
+                    # approval card is built, so a .git link the model left out is shown and approved
+                    named_code_middleware(),
+                    tool_guard_middleware(),
                     # keep only the latest tool output once the history grows (token limit)
                     ContextEditingMiddleware(edits=[ClearToolUsesEdit(trigger=CLEAR_TOOLS_AT * context_scale(), keep=1)]),
                     # a 413 (request above the model's limit): tool results summarized smaller, retried

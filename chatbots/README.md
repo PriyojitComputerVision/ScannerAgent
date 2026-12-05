@@ -76,6 +76,14 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
   scans started afterwards, can be switched any time (`POST /api/llm` `{"scanner_use_llm": true|false}`)
   and lasts until the chatbot restarts. With `CHATBOT_NO_SCANNER_LLM=true` the scanner has no LLM steps
   at all and the switch stays on No LLM.
+- **A site and a git link in one message = one scan of both:** "scan https://my.site/ and
+  https://github.com/me/app.git branch dev" becomes one `start_scan` with the site, the `.git` link,
+  the branch and "Website + source code". The prompt asks the model for that; if it still leaves the
+  link out, the chatbot adds the link and the branch/tag it finds in your message before the approval
+  card is shown (`named_code_middleware`; never when you said "website only", never over an attached
+  .zip or another link the model chose). The card shows a **Source code** row (link + branch/tag, or
+  the attached upload) and keeps the requested scope: it never falls back to "Website only" by itself,
+  and says so when you pick it ("Website only leaves the source code out of this scan").
 - **Sign-in:** automatic. The chatbot signs an API JWT with the scanner's key in `keys/`,
   so no token is copied anywhere. Create the keys once with `uv run pentest-auth keys` if
   you haven't.

@@ -207,6 +207,11 @@ _GIT_URL_RE = re.compile(r"^https://[a-z0-9.-]{1,253}(?:/[A-Za-z0-9_.-]{1,100}){
 _GIT_REF_RE = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,200}$")
 
 
+def valid_git_ref(value: str) -> bool:
+    """A branch or tag name the scanner accepts (no option-like '-x', no '..')."""
+    return bool(_GIT_REF_RE.match(value or ""))
+
+
 def _check_id(value, field: str) -> str | None:
     if not isinstance(value, str) or not _ID_RE.match(value):
         return f"{field} must be a scan id like mcp-1a2b3c4d5e6f"
