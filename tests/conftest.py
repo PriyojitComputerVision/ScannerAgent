@@ -142,6 +142,26 @@ def _no_kubectl(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_git(monkeypatch):
+    """git may be installed on the test machine: tests never reach a real repository. Every
+    ``git ls-remote`` answers "reachable, default branch main, every ref asked for exists"; any other
+    git command fails. Tests that need other answers or a clone fake ``code_source._run_git`` themselves."""
+    import subprocess
+
+    from pentest_agent import code_source
+
+    def offline(args, *, cwd, env, watch, limit, timeout):
+        if args and args[0] == "ls-remote":
+            wanted = [a for a in args if a.startswith("refs/")]
+            out = b"ref: refs/heads/main\tHEAD\n" + b"a" * 40 + b"\tHEAD\n"
+            out += b"".join(b"a" * 40 + b"\t" + r.encode() + b"\n" for r in wanted)
+            return subprocess.CompletedProcess(args, 0, out, b"")
+        return subprocess.CompletedProcess(args, 128, b"", b"fatal: no real git in tests\n")
+
+    monkeypatch.setattr(code_source, "_run_git", offline)
+
+
+@pytest.fixture(autouse=True)
 def _reset_backend_rate_limits():
     """Each test starts with fresh per-client backend limits (all TestClient
     requests share the 'testclient' key)."""
