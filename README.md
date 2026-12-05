@@ -295,7 +295,8 @@ uv run python scripts/get_token.py       # creates keys/ if needed, saves a 60-m
 uv run python scripts/simulate_full.py   # whole pipeline against the built-in target (auth on)
 uv run pentest-agent                      # console at http://127.0.0.1:8765/ + ws://127.0.0.1:8765/ws?session_id=<id>
 uv run python scripts/ws_client.py --simulate   # Postman-free client for the running server (see --help)
-uv run pytest
+uv run pytest                             # add -n auto to run it in parallel on every CPU core
+uv run golden-check --no-llm              # golden data checks only: no LLM, judge off
 uv run golden-check                       # golden-dataset drift check (see below)
 ```
 
@@ -336,12 +337,23 @@ large context therefore takes minutes longer (0 = no gap). Every provider has a 
 `GROQ_DAILY_MAX_CALLS` (default 100) and `OPENROUTER_DAILY_MAX_CALLS` (default 50, the free models' daily
 request limit without credits); 0 = no cap. Every request counts, retries included (`OPENROUTER_MAX_RETRIES`,
 default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day and provider in one small SQLite file
-(`LLM_CALLS_DB`, only today's rows are kept) shared by the server, stdio MCP, the golden check and the chatbot;
-past a cap every LLM step uses its deterministic fallback until 00:00 UTC (stream event `llm_daily_cap`).
-The console's header has a **Groq | OpenRouter switch** (admin role, permission `llm:configure`; `GET /api/llm`,
-`POST /api/llm/provider`; refused while a scan runs; in memory until the server restarts, `.env` unchanged)
-with a note of the active provider's calls left today; the MCP chatbot's page has the same switch for its chat
-model and its scanner (`chatbots/README.md`). MCP and A2A callers see the same waits as `get_scan` `notices`
+(`LLM_CALLS_DB`) shared by the server (console, MCP over HTTP, A2A), the stdio MCP server, the golden check
+and the chatbot; past a cap every LLM step uses its deterministic fallback until 00:00 UTC (stream event
+`llm_daily_cap`). A relative `LLM_CALLS_DB` is taken from the repo root (or `SCOPEGUARD_HOME`), never the
+current folder, so a stdio MCP server started from another folder counts into the same file. Every request is
+counted, also for a provider without a cap, and once more per entry point (`ws` = console, `mcp`, `a2a`,
+`chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
+`scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
+
+The console's header has a **Groq | OpenRouter | No LLM switch** (admin role, permission `llm:configure`;
+`GET /api/llm`, `POST /api/llm/provider` with `groq`, `openrouter` or `none`; refused while a scan runs; in
+memory until the server restarts, `.env` unchanged) with the active provider's calls left today and today's
+calls per entry point. **No LLM** (`LLM_ENABLED=false`) sends nothing to any provider: the probe plan, message
+summaries and every other LLM step take their deterministic fallback. A single scan can run without the LLM
+too: the scan form's **LLM / No LLM** switch (LLM by default), `"use_llm": false` in the WebSocket request
+(`scripts/ws_client.py --no-llm`), MCP `start_scan` / `start_demo_scan(use_llm=false)` and A2A `"use_llm": false`.
+Even if a step forgot to check, `invoke_with_backoff` refuses to send (`LLMDisabled`). The MCP chatbot's page has
+the provider switch for its chat model and its scanner (`chatbots/README.md`). MCP and A2A callers see the same waits as `get_scan` `notices`
 (A2A task updates; the chatbot shows them as "note: ..." lines).
 
 Recon fetches a few pages at once (at most 3) and every page once (`/a#top` and `/a#faq` are one
@@ -1370,7 +1382,10 @@ It prints one strict verdict and exits with its code:
 | `NOT_EVALUATED` | 2 | no `GROQ_API_KEY`, judge error, or a case whose data could not be collected (crash/killed run): not drift |
 
 Results are written to `golden/results/golden-<timestamp>/golden_report.{json,md}` and
-`golden/results/latest.json` (git-ignored). `--allow-no-llm` runs data checks only; after an intentional
+`golden/results/latest.json` (git-ignored). `--allow-no-llm` runs data checks only when no key is set;
+`--no-llm` (or `LLM_ENABLED=false`) runs data checks only even with a key: no generator call and the
+LLM-as-a-judge disabled, so nothing is sent or counted. Each case prints a progress line as it finishes
+(`[2/6] sim-quick: data ok | model not run (no LLM, judge off)`). After an intentional
 scanner change, re-capture baselines with `uv run golden-check --record-baseline`. It flags each case whose
 reference needs review; rewrite those `reference_summary` texts, then run `uv run golden-check --approve-references`.
 `GOLDEN_LIVE=1 uv run pytest tests/test_golden_dataset.py` also runs the live judge inside pytest.

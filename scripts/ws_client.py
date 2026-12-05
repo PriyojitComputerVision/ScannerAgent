@@ -190,6 +190,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--session-id", help="session id (default: ws-<timestamp>)")
     p.add_argument("--resume", action="store_true", help='send {"resume": true} for --session-id')
     p.add_argument("--force-refresh", action="store_true", help="ignore a cached result for the same request")
+    p.add_argument("--no-llm", action="store_true",
+                   help="scan without any LLM (use_llm=false: deterministic probe plan and summaries)")
     p.add_argument("--allow-domain", action="append", default=[], metavar="DOMAIN",
                    help="extra in-scope domain (repeatable)")
     p.add_argument("--notes", help="free-text notes stored with the scan")
@@ -552,6 +554,8 @@ def build_payload(args: argparse.Namespace, target_url: str | None) -> dict:
                       (args.ask_scope, "ask_scan_scope"), (args.ask_for_code, "ask_for_code")):
         if flag:
             body[key] = True
+    if getattr(args, "no_llm", False):
+        body["use_llm"] = False  # left out = the LLM is used (default)
     return body
 
 

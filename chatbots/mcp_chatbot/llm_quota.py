@@ -5,7 +5,10 @@ LLM_CALLS_DB (the repo's main .env, default ./data/llm/llm_calls.sqlite from the
 one row per (UTC day, provider); every write deletes earlier days. The caps are
 GROQ_DAILY_MAX_CALLS (default 100) and OPENROUTER_DAILY_MAX_CALLS (default 50); 0 = no cap. The
 chat model's httpx clients count every request in a request hook, SDK retries included, before it
-is sent; past the cap the hook raises QuotaExhausted and nothing is sent.
+is sent; past the cap the hook raises QuotaExhausted and nothing is sent. Every request is also
+counted under the entry point "chatbot" (table llm_calls_by_via, the scanner keeps and prunes it), so
+the console, MCP scan_policy and A2A show the chatbot's calls next to their own; calls are counted
+also for a provider without a cap.
 """
 from __future__ import annotations
 
@@ -21,6 +24,9 @@ LABELS = {"groq": "Groq", "openrouter": "OpenRouter"}
 DEFAULT_DB = "./data/llm/llm_calls.sqlite"
 _SCHEMA = ("CREATE TABLE IF NOT EXISTS llm_calls (day TEXT NOT NULL, provider TEXT NOT NULL, "
            "calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, provider))")
+_SCHEMA_BY_VIA = ("CREATE TABLE IF NOT EXISTS llm_calls_by_via (day TEXT NOT NULL, provider TEXT NOT NULL, "
+                  "via TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, provider, via))")
+VIA = "chatbot"
 
 
 class QuotaExhausted(RuntimeError):
@@ -50,6 +56,7 @@ def _db(path: Path, write: bool) -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
     try:
         conn.execute(_SCHEMA)
+        conn.execute(_SCHEMA_BY_VIA)
         if write:
             conn.execute("BEGIN IMMEDIATE")
         try:
@@ -71,19 +78,19 @@ def _calls(conn: sqlite3.Connection, provider: str) -> int:
 
 
 def reserve(path: Path, provider: str, cap: int) -> int:
-    """Count one request; returns the calls left after it, -1 without a cap."""
-    if cap <= 0:
-        return -1
+    """Count one request (also without a cap); returns the calls left after it, -1 without a cap."""
     today = _today()
     with _db(path, write=True) as conn:
         calls = _calls(conn, provider)
-        if calls >= cap:
+        if cap > 0 and calls >= cap:
             raise QuotaExhausted(f"{LABELS[provider]} daily cap reached: {calls}/{cap} calls today "
                                  f"({SETTING[provider]} in the repo's .env); resets at 00:00 UTC")
         conn.execute("DELETE FROM llm_calls WHERE day <> ?", (today,))
         conn.execute("INSERT INTO llm_calls (day, provider, calls) VALUES (?, ?, ?) "
                      "ON CONFLICT (day, provider) DO UPDATE SET calls = excluded.calls", (today, provider, calls + 1))
-    return cap - calls - 1
+        conn.execute("INSERT INTO llm_calls_by_via (day, provider, via, calls) VALUES (?, ?, ?, 1) "
+                     "ON CONFLICT (day, provider, via) DO UPDATE SET calls = calls + 1", (today, provider, VIA))
+    return cap - calls - 1 if cap > 0 else -1
 
 
 def used(path: Path, provider: str) -> int:

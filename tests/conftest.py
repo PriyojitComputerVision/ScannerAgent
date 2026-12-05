@@ -11,11 +11,33 @@ underlying pure-logic helper is tested directly instead of the tool wrapper.
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import tempfile
+import time
 from pathlib import Path
 
-_TMP_ROOT = Path(tempfile.mkdtemp(prefix="pentest-agent-test-"))
+_TMP_PREFIX = "pentest-agent-test-"
+_STALE_TMP_SECONDS = 6 * 3600  # never a folder of a run that may still be going
+
+
+def _remove_stale_test_dirs() -> None:
+    """Folders left by earlier runs that were killed (no atexit): older than 6 h, ours by prefix."""
+    cutoff = time.time() - _STALE_TMP_SECONDS
+    for old in Path(tempfile.gettempdir()).glob(f"{_TMP_PREFIX}*"):
+        try:
+            if old.is_dir() and not old.is_symlink() and old.stat().st_mtime < cutoff:
+                shutil.rmtree(old, ignore_errors=True)
+        except OSError:
+            pass
+
+
+_remove_stale_test_dirs()
+_TMP_ROOT = Path(tempfile.mkdtemp(prefix=_TMP_PREFIX))
+# One folder per test process (each pytest-xdist worker has its own); removed when the process
+# exits, so runs never leave checkpoints, reports, keys or logs behind in the system temp folder.
+atexit.register(shutil.rmtree, _TMP_ROOT, ignore_errors=True)
 
 os.environ.setdefault("GROQ_API_KEY", "test-key-not-a-real-credential")
 os.environ["TLS_MODE"] = "off"  # a local .env with HTTPS on must not change the tests

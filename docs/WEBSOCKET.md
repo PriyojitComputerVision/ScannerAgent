@@ -107,6 +107,7 @@ Strict JSON object: unknown keys are refused (`422`), booleans must be real `tru
 | `git_url` / `git_ref` | string | Public `.git` clone link (+ branch/tag) on `GIT_ALLOWED_HOSTS`. |
 | `ask_for_code` | bool | Pause at the SAST step and ask for code. |
 | `force_refresh` | bool | Ignore a cached result for the same request. |
+| `use_llm` | bool | Left out / `true` (default): the LLM plans extra probes and writes summaries. `false`: no LLM for this scan; every LLM step uses its deterministic fallback and nothing is sent to (or counted against) the LLM provider. The console's scan form has an LLM / No LLM switch for it. |
 | `access_token` | string | Your API token (removed before anything else sees the message). |
 
 ```json

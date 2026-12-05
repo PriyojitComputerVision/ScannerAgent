@@ -33,7 +33,10 @@ else's site is an attack on it, whatever the intent.
    - which hosts the operator allowlisted
    - which profiles your role may use
    - which credential profiles exist (names only)
-   - whether an LLM is configured
+   - whether an LLM is configured (`llm`: mode groq / openrouter / none, why it is off, and
+     `calls_today`, the LLM calls of every entry point from one shared counter). Scans use the LLM by
+     default; pass `use_llm=false` to `start_scan` / `start_demo_scan` when the user wants a scan with
+     no LLM at all (deterministic probe plan and summaries, nothing sent to the LLM provider)
    - which MCP tools the operator switched off (`disabled_tools`)
    - your own access attributes (`access_attributes`): the operator can limit each caller to
      some targets, profiles, scopes, entry points or credential profiles. `allowed_targets` and
