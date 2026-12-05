@@ -149,6 +149,10 @@ In the page:
   you switched MCP off; **green** once all is well. The backend checks every 3 seconds
   (`McpWatcher` in `chatbot.py`: `/healthz` `integrations.mcp_http` and the MCP tool list) and the
   page asks `GET /api/mcp` as often. A note in the chat says when it changes.
+  - **Reconnecting:** once MCP has been green, a drop (the scanner restarting with a new
+    allowlist, or a lost connection) shows **reconnecting: please wait** instead of "not
+    available"; the chat note and the answer to a scan request say "Please wait while we
+    reconnect to the scanner", and the chatbot keeps trying every 3 seconds until it is green.
   - **While MCP is red**, the chat still answers ordinary questions (greetings, how the page
     works, general questions) through a tool-less agent with its own prompt
     (`mcp_chatbot/offline_prompt.md`). Anything about a security scan gets the fixed answer
@@ -195,7 +199,7 @@ and turns green when it answers.
 
 You can add or remove hosts on the **Allowed targets** bar while the scanner is still starting
 (MCP red): the list is saved at once, the page and the message box stay usable, and the scanner
-restarts once with the new list as soon as it is up (MCP turns red for that restart, then green).
+restarts once with the new list as soon as it is up (MCP shows "reconnecting: please wait" for that restart, then green).
 
 The page is protected like the main console:
 - it binds to loopback only and checks the Host header;

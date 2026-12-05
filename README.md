@@ -1435,10 +1435,13 @@ uses the scanner's MCP server as its tools:
   once and the scanner starts in the background: the **MCP** light in the header is red until
   the scanner's MCP answers with every required tool (`CHATBOT_REQUIRED_TOOLS`) and green once
   it does. Click it for the MCP panel: switch MCP or any single chat tool off or on
-  (`CHATBOT_MCP_ENABLED`, `CHATBOT_DISABLED_TOOLS` set the start). While MCP is red the chat answers
-  that it cannot process the request now, without calling the model; a tool that is off is named
-  in the model's prompt as not active. The page is locked while the scanner
-  restarts with a new allowlist. A terminal version and a single Dockerfile are included.
+  (`CHATBOT_MCP_ENABLED`, `CHATBOT_DISABLED_TOOLS` set the start); MCP only, no A2A in the chatbot.
+  While MCP is red, ordinary questions are still answered (a tool-less assistant,
+  `offline_prompt.md`), and anything about a scan (a website link, code in any form, a git link,
+  scan words) gets "I cannot process this request now" without calling the model. A tool that is
+  off is named in the model's prompt as not active. Hosts added while the scanner is still starting
+  are kept and applied once it is up; adding one later restarts the scanner (MCP shows "reconnecting: please wait" for a moment,
+  the page locked until it is back). A terminal version and a single Dockerfile are included.
 - **Separate project:** it has its own uv project and venv, because `langchain-mcp-adapters`
   needs the MCP 1.x client.
 - **Settings:** it uses the Groq key and model from this repo's `.env`.
@@ -1473,7 +1476,14 @@ scopeguard --simulate                      # self-test (exit 0 = all 14 planted 
 pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
+scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
+
+Latest release: **0.3.6** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
+[wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
+and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
+accepted for further development.
 
 Every command has `--help`. The prompts, `k8s/sandbox.yaml`, `k8s/kind-calico.yaml` and
 `golden/golden_dataset.json` ship inside the wheel (`pentest_agent/_data/`, listed in

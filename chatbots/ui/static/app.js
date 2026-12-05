@@ -952,7 +952,8 @@ async function info() {
 // restarts). A required tool switched off makes MCP red; another tool switched off is only left out,
 // and the model is told it is not active (it then says it cannot process requests that need it).
 const MCP_STATE_TEXT = {
-  up: 'up', connecting: 'starting: waiting for the scanner', down: 'not available', off: 'switched off',
+  up: 'up', connecting: 'starting: waiting for the scanner', reconnecting: 'reconnecting: please wait',
+  down: 'not available', off: 'switched off',
 };
 const mcpPill = document.getElementById('mcp-pill');
 const mcpPanel = document.getElementById('mcp-panel');
@@ -1003,10 +1004,15 @@ function renderMcp(view) {
   mcpToggle.textContent = view.enabled === false ? 'Turn MCP on' : 'Turn MCP off';
   mcpTools.replaceChildren(...(view.tools || []).map(toolRow));
   if (before && before.ok !== view.ok) {
-    add(el('div', view.ok ? 'line' : 'line err', view.ok
-      ? 'note: MCP is up: the chat can use the scanner now.'
-      : 'note: MCP is ' + text + (view.detail ? ' (' + view.detail + ')' : '')
-        + ': the chat cannot process requests until it is green again.'));
+    // A restart (new allowlist) or a dropped connection: the chatbot keeps trying, so ask to wait
+    // instead of reporting a failure.
+    const restarting = view.status === 'reconnecting' || restartingHere || notReady === 'restarting';
+    let note;
+    if (view.ok) note = 'note: MCP is up: the chat can use the scanner now.';
+    else if (restarting) note = 'note: please wait while we reconnect to the scanner.';
+    else note = 'note: MCP is ' + text + (view.detail ? ' (' + view.detail + ')' : '')
+      + ': scan requests wait until it is green again; other questions are still answered.';
+    add(el('div', view.ok || restarting ? 'line' : 'line err', note));
   }
 }
 
