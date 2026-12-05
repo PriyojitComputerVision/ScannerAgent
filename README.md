@@ -1030,6 +1030,9 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   Kubernetes / Calico works without editing `.env` (`.env` is not changed; install kubectl later and the next
   start tries Kubernetes again). The console's Source code card shows the auto-check line. By hand:
   `uv run python -m scopeguard.k8s --bootstrap`.
+  **Ctrl+C** also ends the `kubectl` a sandbox check is running at that moment: that is logged as
+  "Kubernetes sandbox check stopped: kubectl was interrupted (Ctrl+C) while the server stops" (info), never as
+  "sandbox not available". A failed `kubectl` that printed nothing is reported with its exit code.
 * **Retried until ready**: while the cluster is down (Docker or the kind node started later), the server retries
   the bring-up every `K8S_RETRY_SECONDS` (60; 0 = start-up only) and switches new scans to Kubernetes Jobs once
   it is ready, without a restart. The console's Source code SAST card refreshes itself (10 s while not ready, 30 s

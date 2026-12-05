@@ -107,8 +107,27 @@ def base_cmd(cfg: K8sConfig) -> list[str]:
     return cmd + ["-n", cfg.namespace]
 
 
+# Exit codes of a process ended by Ctrl+C: Windows STATUS_CONTROL_C_EXIT (0xC000013A, unsigned and
+# signed), POSIX SIGINT (128 + 2, or -2 from subprocess). Ctrl+C in the server's console reaches the
+# kubectl / kind / docker processes it is running too: that is the server stopping, not a cluster fault.
+INTERRUPTED_EXIT_CODES = frozenset({0xC000013A, 0xC000013A - (1 << 32), 130, -2})
+
+
+class CommandInterrupted(OSError):
+    """kubectl / kind / docker was ended by Ctrl+C (the server is stopping)."""
+
+
 def _run(args: list[str], *, input_: bytes | None = None, timeout: float = 60.0) -> subprocess.CompletedProcess:
-    return subprocess.run(args, input=input_, capture_output=True, timeout=timeout, check=False)  # nosec B603 - kubectl/kind/docker argument lists built here, no shell
+    done = subprocess.run(args, input=input_, capture_output=True, timeout=timeout, check=False)  # nosec B603 - kubectl/kind/docker argument lists built here, no shell
+    if done.returncode in INTERRUPTED_EXIT_CODES:
+        raise CommandInterrupted(f"{os.path.basename(str(args[0]))} was interrupted (Ctrl+C)")
+    return done
+
+
+def _failure(done: subprocess.CompletedProcess) -> str:
+    """A failed command's own error text, or its exit code when it printed none."""
+    text = (done.stderr or b"").decode("utf-8", "replace").strip()
+    return text[-300:] if text else f"exit code {done.returncode}, no error message"
 
 
 def analyzer_files() -> dict[str, str]:
@@ -157,8 +176,7 @@ def ensure_analyzer_configmap(cfg: K8sConfig) -> str:
         if made.returncode == 0:
             return name
         if b"AlreadyExists" not in (made.stderr or b""):  # else: made concurrently, verify it
-            raise K8sError("could not create the analyzer ConfigMap: "
-                           f"{made.stderr.decode('utf-8', 'replace')[-300:]}")
+            raise K8sError(f"could not create the analyzer ConfigMap: {_failure(made)}")
     raise K8sError("could not create or verify the analyzer ConfigMap")
 
 
@@ -510,6 +528,8 @@ def _api_ready(cfg: K8sConfig, timeout: int = 5) -> bool:
         r = _run([*base_cmd(cfg)[:-2], "get", "--raw", "/readyz", f"--request-timeout={timeout}s"],
                  timeout=timeout + 5)
         return r.returncode == 0 and b"ok" in (r.stdout or b"")
+    except CommandInterrupted:  # Ctrl+C: bootstrap reports it as an interruption
+        raise
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -620,6 +640,8 @@ def _create_kind_cluster(cluster: str, kind_config: str | None, cfg: K8sConfig, 
         args += ["--config", kind_config]
     try:
         made = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=KIND_CREATE_TIMEOUT, check=False)  # nosec B603 - resolved kind binary, no shell
+    except CommandInterrupted:  # Ctrl+C: bootstrap reports it as an interruption
+        raise
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"kind create failed: {exc.__class__.__name__}"
     if made.returncode != 0:
@@ -650,6 +672,8 @@ def _start_kind_node(cluster: str, wait_seconds: int, cfg: K8sConfig) -> str:
                                      check=False)
             if started.returncode != 0:
                 return f"could not start {node}: {started.stderr.strip()[-200:]}"
+    except CommandInterrupted:  # Ctrl+C: bootstrap reports it as an interruption
+        raise
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"docker failed: {exc.__class__.__name__}"
     deadline = time.monotonic() + wait_seconds
@@ -718,6 +742,8 @@ def bootstrap(cfg: K8sConfig, *, kind_cluster: str = "", manifests: str | None =
             actions.append("re-probed after the NetworkPolicy settled")
         actions.append("isolation probe passed" if ok else "readiness check failed")
         return {"ready": ok, "reason": why, "actions": actions}
+    except CommandInterrupted as exc:  # Ctrl+C: the server is stopping; not a reason to fall back
+        return {"ready": False, "interrupted": True, "reason": f"{exc} while the server stops", "actions": actions}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ready": False, "reason": f"kubectl failed ({exc.__class__.__name__})", "actions": actions}
 

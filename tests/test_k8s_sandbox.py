@@ -1,6 +1,13 @@
 """Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally."""
 from __future__ import annotations
 
+import pytest
+
+from scopeguard import k8s as _k8s
+
+# The real function, taken before conftest's _no_kubectl replaces it for every test.
+_REAL_BOOTSTRAP = _k8s.bootstrap
+
 
 def test_isolation_probe_catches_a_hole_fast_and_waits_only_seconds_when_blocked():
     """The probe's attempts run in parallel: one reachable address = "connected" (not isolated); with
@@ -27,3 +34,31 @@ def test_isolation_probe_catches_a_hole_fast_and_waits_only_seconds_when_blocked
     assert result["internet"] == "connected"
     assert result["api"].startswith("blocked:")
     assert took < 15, took
+
+
+@pytest.mark.parametrize("code", [0xC000013A, 0xC000013A - (1 << 32), 130, -2])
+def test_ctrl_c_ending_kubectl_is_an_interruption_not_a_cluster_fault(monkeypatch, code):
+    """Ctrl+C in the server's console also ends the kubectl it runs: bring-up reports "interrupted"
+    (logged quietly while the server stops), never "Kubernetes sandbox not available"."""
+    import subprocess
+
+    from scopeguard import k8s
+
+    monkeypatch.setattr(k8s, "_kubectl", lambda: "kubectl")
+    monkeypatch.setattr(k8s.subprocess, "run",
+                        lambda args, **kw: subprocess.CompletedProcess(args, code, b"", b""))
+    with pytest.raises(k8s.CommandInterrupted):
+        k8s._run(["kubectl", "version"])
+    result = _REAL_BOOTSTRAP(k8s.K8sConfig())
+    assert result["ready"] is False and result["interrupted"] is True
+    assert "interrupted (Ctrl+C)" in result["reason"]
+
+
+def test_a_failure_without_an_error_message_names_its_exit_code():
+    import subprocess
+
+    from scopeguard import k8s
+
+    assert k8s._failure(subprocess.CompletedProcess([], 1, b"", b"")) == "exit code 1, no error message"
+    assert k8s._failure(subprocess.CompletedProcess([], 1, b"", b"Error from server (Forbidden)\n")) == \
+        "Error from server (Forbidden)"
