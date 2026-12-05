@@ -851,7 +851,7 @@ async function info() {
       return;
     }
     conn.className = 'conn bad';
-    conn.textContent = r.status === 401 ? 'session expired: restart serve_ui.py' : 'starting the chatbot…';
+    conn.textContent = r.status === 401 ? 'not signed in: open the link printed by serve_ui.py' : 'starting the chatbot…';
     if (r.status === 401) return;
     await new Promise((res) => setTimeout(res, 2000));
   }
@@ -953,8 +953,29 @@ async function switchLlm(provider) {
 
 for (const btn of llmButtons) btn.addEventListener('click', () => switchLlm(btn.dataset.provider));
 
-info();
-loadAllowlist();
-loadProfiles();
-loadLlm();
-setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
+// ---------------------------------------------------------------- sign-in (launch link)
+// serve_ui.py prints http://127.0.0.1:<port>/#code=<single-use code>. The #fragment is never sent to
+// a server; the page swaps it once (same-origin POST /login) for an HttpOnly session cookie, which
+// script cannot read, and removes it from the address bar and history. No token in the page.
+async function signIn() {
+  const code = new URLSearchParams(location.hash.slice(1)).get('code');
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (!code) return;
+  try {
+    const r = await fetch('/login', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
+    });
+    if (!r.ok) add(el('div', 'line err', 'This launch link was used or has expired: restart serve_ui.py and open the new link.'));
+  } catch (e) {
+    add(el('div', 'line err', 'Sign-in failed: the chatbot UI is not reachable.'));
+  }
+}
+
+signIn().then(() => {
+  info();
+  loadAllowlist();
+  loadProfiles();
+  loadLlm();
+  setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
+});

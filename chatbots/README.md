@@ -114,8 +114,8 @@ This one command starts three things, all on `127.0.0.1`:
 1. **the scanner** (pentest-agent) on a free port, allowing the hosts you passed (or
    `CHATBOT_ALLOW`), so it never clashes with a console you already run on 8765;
 2. **the chatbot backend**, which uses that scanner's MCP server as its tools;
-3. **the web page**, opened in your browser through a single-use launch link (valid for
-   10 minutes).
+3. **the web page**, opened in your browser through a single-use launch link
+   (`http://127.0.0.1:8800/#code=<code>`, valid for 10 minutes).
 
 Ctrl+C stops all three. The first run installs the chatbot's own venv.
 
@@ -146,7 +146,11 @@ The page is protected like the main console:
 - it binds to loopback only and checks the Host header;
 - it has a strict CSP, with no inline code and no third-party loads;
 - it renders text only, never HTML;
-- the launch link sets an HttpOnly, SameSite=Strict session cookie;
+- the launch link carries its code in the `#fragment`, which the browser never sends to a server (so it
+  is never in request logs or a Referer); the page removes it from the address bar and history and swaps
+  it once, by a same-origin `POST /login`, for an HttpOnly, SameSite=Strict session cookie. The page
+  never holds a token: the chatbot's JWT (`Authorization: Bearer`) stays in the backend, which calls the
+  scanner's MCP endpoint;
 - POSTs must come from the same origin;
 - host names are strictly validated (no user info, no wildcards);
 - the browser never sees a token.

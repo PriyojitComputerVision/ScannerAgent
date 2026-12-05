@@ -17,8 +17,9 @@ the chatbot and the conversation keep running. Every scan still needs your appro
     uv run --project chatbots/mcp_chatbot python chatbots/ui/serve_ui.py --url http://127.0.0.1:8765  # own scanner
 
 Security: loopback only, Host header checked (no DNS rebinding), strict CSP (no inline
-code, no third-party loads), a single-use launch link (10 min) swapped for an HttpOnly
-SameSite=Strict cookie, POSTs must come from this origin, host names strictly validated.
+code, no third-party loads), a single-use launch code (10 min) in the link's #fragment (never sent
+to a server, so never in request logs or a Referer) that the page swaps by a same-origin POST /login
+for an HttpOnly SameSite=Strict cookie (the browser never holds a token), POSTs must come from this origin, host names strictly validated.
 The page never sees a token or the backend secret.
 """
 from __future__ import annotations
@@ -41,7 +42,7 @@ import webbrowser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 CHATBOTS = HERE.parent
@@ -339,17 +340,7 @@ def make_handler(state: State):
             if not self._host_ok():
                 return
             u = urlsplit(self.path)
-            if u.path == "/start":
-                session = state.redeem((parse_qs(u.query).get("code") or [""])[0])
-                if not session:
-                    self._json(403, {"error": "this launch link was used or expired; restart serve_ui.py"})
-                    return
-                self._headers(303, "text/plain", 0, {
-                    "Location": "/", "Set-Cookie": f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/"})
-                return
-            if u.path in FILES:
-                if u.path == "/" and not self._session_ok():
-                    return
+            if u.path in FILES:  # the page itself holds no data: every /api/ call needs the session cookie
                 path, ctype = FILES[u.path]
                 data = path.read_bytes()
                 self._headers(200, ctype, len(data))
@@ -387,11 +378,34 @@ def make_handler(state: State):
             self._headers(200, ctype, len(body), extra)
             self.wfile.write(body)
 
+        def _login(self) -> None:
+            """POST /login {"code"}: the launch code from the link's #fragment (read by the page, never
+            sent in a URL) -> HttpOnly SameSite=Strict session cookie. Single use, 10 minutes."""
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                self._json(415, {"error": "JSON only"})
+                return
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1024)) or b"{}")
+            except (ValueError, json.JSONDecodeError):
+                body = {}
+            code = body.get("code") if isinstance(body, dict) else None
+            session = state.redeem(code) if isinstance(code, str) and 0 < len(code) <= 128 else None
+            if not session:
+                self._json(403, {"error": "this launch link was used or expired; restart serve_ui.py"})
+                return
+            self._headers(204, "text/plain", 0, {
+                "Set-Cookie": f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/"})
+
         def do_POST(self):
-            if not self._host_ok() or not self._session_ok():
+            if not self._host_ok():
                 return
             if self.headers.get("Origin", "") not in allowed_origins:
                 self._json(403, {"error": "cross-origin request refused"})
+                return
+            if self.path == "/login":
+                self._login()
+                return
+            if not self._session_ok():
                 return
             if self.path.startswith("/api/upload?"):
                 self._upload()
@@ -413,7 +427,7 @@ def make_handler(state: State):
         def _upload(self) -> None:
             """Raw .zip (MIME + size + signature checked here, again in the backend and on the
             scanner), forwarded with ?thread_id=&filename=."""
-            from urllib.parse import parse_qs, urlencode, urlsplit
+            from urllib.parse import parse_qs
 
             ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
             if ctype not in ZIP_TYPES:
@@ -532,7 +546,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[ui] port {a.port} is already in use (another chatbot UI running?). Stop it or pass "
                   f"--port.", file=sys.stderr)
             return 2
-        link = f"http://127.0.0.1:{a.port}/start?code={state.arm()}"
+        link = f"http://127.0.0.1:{a.port}/#code={state.arm()}"  # fragment: never sent to the server
         print(f"[ui] ScopeGuard MCP chatbot: {link}\n[ui] (single-use link, valid 10 minutes; Ctrl+C stops "
               f"everything)", file=sys.stderr, flush=True)
         print(f"LAUNCH LINK: {link}", flush=True)  # stdout too, so `docker compose logs` shows it

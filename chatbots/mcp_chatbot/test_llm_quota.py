@@ -1,6 +1,8 @@
 """The chat side of the daily LLM caps: same SQLite counter and schema as the scanner."""
 from __future__ import annotations
 
+import json
+
 import pytest
 
 import llm_quota
@@ -101,3 +103,55 @@ def test_the_ui_scanner_starts_on_plain_http_and_waits_past_the_sandbox_bring_up
     scanner.start()
     assert seen["env"]["TLS_MODE"] == "off" and scanner.base.startswith("http://")
     assert mod.SCANNER_START_SECONDS > 180  # K8S_STARTUP_WAIT_SECONDS default
+
+
+def test_launch_code_travels_in_the_fragment_and_is_swapped_by_a_same_origin_post():
+    """The link is /#code=...: the page POSTs the code to /login once and gets an HttpOnly cookie; no
+    /start?code= route (a query string lands in logs and history), no token in the browser."""
+    import importlib.util
+    import pathlib
+    import threading
+    import urllib.error
+    import urllib.request
+
+    spec = importlib.util.spec_from_file_location("serve_ui", pathlib.Path(__file__).parents[1] / "ui" / "serve_ui.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    class FakeScanner:
+        hosts = ("demo",)
+
+    httpd = mod.ThreadingHTTPServer(("127.0.0.1", 0), None)
+    port = httpd.server_address[1]
+    state = mod.State(port, 0, FakeScanner(), None)
+    httpd.RequestHandlerClass = mod.make_handler(state)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+    origin = {"Origin": base, "Content-Type": "application/json"}
+
+    def call(path, data=None, headers=None):
+        req = urllib.request.Request(base + path, data=data, headers=headers or {}, method="POST" if data else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, dict(r.headers)
+        except urllib.error.HTTPError as exc:
+            return exc.code, dict(exc.headers)
+
+    try:
+        code = state.arm()
+        assert call("/")[0] == 200  # the page holds no data
+        status, headers = call(f"/start?code={code}")  # the old query-string route is gone
+        assert status in (401, 404) and "Set-Cookie" not in headers
+        assert call("/api/allowlist")[0] == 401  # no session, no data
+        body = json.dumps({"code": code}).encode()
+        assert call("/login", body, {"Origin": "http://evil.example", "Content-Type": "application/json"})[0] == 403
+        status, headers = call("/login", body, origin)
+        assert status == 204
+        cookie = headers["Set-Cookie"]
+        assert "HttpOnly" in cookie and "SameSite=Strict" in cookie and code not in cookie
+        assert call("/login", body, origin)[0] == 403  # single use
+        assert call("/api/allowlist", headers={"Cookie": cookie.split(";")[0]})[0] == 200
+        assert call("/login", json.dumps({"code": "nope"}).encode(), origin)[0] == 403
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
