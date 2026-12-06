@@ -116,6 +116,18 @@ Without a terminal (a service, Docker), set `SCOPEGUARD_ADMIN_USERNAME` and
 for the first start. The password is never shown, logged or passed as an argument, and only its
 scrypt hash is stored.
 
+**Your profile: your own LLM key.** Click the person icon next to your name. In **My LLM key**, enter
+a Groq or OpenRouter key and model; the scanner tests it (key, model, one call) before it saves it,
+sealed. In **LLM source for my scans**, pick:
+
+- **My key**: your scans use your key and have no daily scan limit (your provider's own limits
+  apply). This covers console scans, MCP / A2A client scans, and scans you approve on the MCP chat
+  page.
+- **System LLM**: the server's LLM and the daily allowances, with today's count as it stands.
+
+The choice is stored with your account (Postgres when `ACCOUNTS_BACKEND=postgres`) and applies to
+your next scan; a running scan keeps the source it started with.
+
 `pentest-agent` waits up to 180 s at start-up when `kubectl` is installed, to bring up the
 Kubernetes code sandbox. Without a cluster, set `SANDBOX_BACKEND=process` to skip the wait; code
 is then analysed in the Python process sandbox.
@@ -290,7 +302,9 @@ The chatbot signs its API token with the scanner's key, so point it at the same 
 `JWT_PRIVATE_KEY_PATH` and `JWT_PUBLIC_KEY_PATH` in the repo's main `.env` = the scanner's
 `keys/jwt_private.pem` and `keys/jwt_public.pem`. With `--url` the scanner's `.env` decides the
 allowlist. The chat page opens even before the scanner is up: its MCP light stays red
-until it answers. See [`chatbots/README.md`](../chatbots/README.md).
+until it answers. Its person symbol opens the same profile as the console (allowances, My LLM key,
+LLM source); with **My key**, scans you approve in the chat run on your key with no daily limit. See
+[`chatbots/README.md`](../chatbots/README.md).
 
 ## Upgrading and uninstalling
 
