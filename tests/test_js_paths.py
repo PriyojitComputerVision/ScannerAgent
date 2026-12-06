@@ -84,3 +84,16 @@ def test_script_reading_stays_within_the_page_budget(site, monkeypatch):
     monkeypatch.setattr(recon.settings, "max_crawl_pages", 2)
     update = recon.recon_and_crawl.invoke({"target_url": url, "allowed_domains": [host]}).update
     assert len(update["crawled_pages"]) <= 2
+
+
+def test_pages_crawled_counts_only_real_pages(site, monkeypatch):
+    """A path a script names that answers 404 (or a redirect, or a challenge) costs a request of the
+    MAX_CRAWL_PAGES budget but is not a page: the scan shows the pages really crawled, never the cap."""
+    url, host, hits = site
+    monkeypatch.setitem(PAGES, "/js/zoom.js", ("application/javascript", 'go("/gone.html"); go("/also-gone.html");'))
+    monkeypatch.setattr(recon.settings, "max_crawl_pages", 60)
+    update = recon.recon_and_crawl.invoke({"target_url": url, "allowed_domains": [host]}).update
+    paths = {p.split(host, 1)[1] for p in update["crawled_pages"]}
+    assert "/gone.html" in hits and "/also-gone.html" in hits      # requested (named by a script)
+    assert "/gone.html" not in paths and "/also-gone.html" not in paths
+    assert len(update["crawled_pages"]) == len(paths) == 6         # /, help, auth/me, dashboard, login, pending

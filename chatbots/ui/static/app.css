@@ -320,7 +320,12 @@ body.locked .approval button, body.locked .approval input, body.locked .approval
 }
 
 /* account sign-in (accounts with mcp_user or admin) */
-.who { color: var(--text-2); font-size: 12.5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; }
+.who { display: inline-flex; align-items: center; gap: 6px; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text-2); font-size: 12.5px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; }
+/* profile symbol, drawn in CSS (the page's CSP allows no data: images): head + shoulders */
+.who::before { content: ""; flex: none; width: 14px; height: 14px; color: var(--text-2);
+  background: radial-gradient(circle at 50% 30%, currentColor 0 3px, transparent 3.6px),
+              radial-gradient(ellipse 6px 5px at 50% 100%, currentColor 0 96%, transparent 100%); }
 .signin { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(6, 10, 19, 0.92); }
 .signin[hidden] { display: none; }
 .signin-card { width: min(420px, 92vw); padding: 22px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
@@ -330,6 +335,35 @@ body.locked .approval button, body.locked .approval input, body.locked .approval
 .signin-card input { padding: 8px 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 .signin-error { min-height: 1.2em; margin: 10px 0 0; color: var(--crit); font-size: 13px; }
 .small { font-size: 12.5px; }
+
+/* profile (person symbol): allowances and LLM source */
+.who[hidden] { display: none; }
+button.who { cursor: pointer; background: transparent; font: inherit; min-height: 0; }
+button.who:hover, button.who:focus-visible { border-color: var(--accent); color: var(--text); }
+.profile .signin-card { width: min(520px, 94vw); max-height: calc(100dvh - 24px); overflow-y: auto; }
+.profile-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.profile-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 12px 0; font-size: 13px; }
+.profile-facts dt { color: var(--text-2); }
+.profile-facts dd { margin: 0; overflow-wrap: anywhere; }
+.llm-source { margin: 8px 0; padding: 10px 12px 4px; border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.llm-source legend { padding: 0 6px; font-size: 12.5px; font-weight: 600; }
+.llm-source label { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 8px; font-size: 13px; color: var(--text-2); cursor: pointer; }
+.llm-source input { flex: none; margin-top: 2px; width: 18px; height: 18px; }
+.llm-source span { overflow-wrap: anywhere; }
+.llm-source em { font-style: normal; color: var(--text-2); opacity: 0.8; }
+.llm-source input:disabled + span { opacity: 0.55; cursor: not-allowed; }
+
+.llm-key { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 8px 0 10px; }
+.llm-key[hidden] { display: none; }
+.llm-key h3 { grid-column: 1 / -1; margin: 4px 0 0; font-size: 14px; }
+.llm-key label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); }
+.llm-key label:nth-of-type(3), .pk-actions, .pk-steps, .pk-show { grid-column: 1 / -1; }
+.llm-key .pk-show { display: flex; align-items: center; gap: 6px; }
+.llm-key input:not([type="checkbox"]), .llm-key select { padding: 8px 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; min-width: 0; }
+.pk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pk-steps { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--text-2); }
+.pk-steps li { overflow-wrap: anywhere; }
+.pk-steps .ok { color: var(--accent); } .pk-steps .bad { color: var(--crit); } .pk-steps .warn { color: var(--amber, #ffb547); }
 
 /* ----------------------------------------------------------------- phones */
 @media (max-width: 760px) {
@@ -350,4 +384,13 @@ body.locked .approval button, body.locked .approval input, body.locked .approval
   .composer textarea, .approval input:not([type="checkbox"]), .approval select, .signin-card input, .allow-form input { font-size: 16px; }
   button { min-height: 40px; }
   .signin-card { padding: 18px 16px; }
+  .who { max-width: 60vw; }
+  .profile { align-items: start; padding: 8px; }
+  .profile .signin-card { width: 100%; }
+  .profile-facts { grid-template-columns: 1fr; gap: 0; }
+  .profile-facts dt { margin-top: 6px; }
+  .llm-source label { min-height: 40px; }
+  .llm-key { grid-template-columns: 1fr; }
+  .llm-key input:not([type="checkbox"]), .llm-key select { font-size: 16px; }
+  .pk-actions button { flex: 1 1 auto; min-height: 42px; }
 }

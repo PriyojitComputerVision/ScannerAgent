@@ -77,7 +77,7 @@ Every command has `--help` with its options and examples (`<command> --help`).
 | `scopeguard-mcp-client` | Runs one scan through MCP (stdio, or `--http`) and prints every event. |
 | `scopeguard-a2a-client` | Runs one scan as an A2A task against `pentest-agent` and prints every event. |
 | `scopeguard-files` | Lists the bundled files (prompts, manifests, dataset), copies them out to edit. |
-| `pentest-auth` | API keys and tokens: `keys`, `token`, client secrets, ABAC attributes (`attrs`). |
+| `pentest-auth` | API keys and tokens: `keys`, `token`, client secrets, ABAC attributes (`attrs`), user accounts (`users create-admin`, `users add`, `users approve`, ...), bot bypass headers (`bypass`). |
 | `pentest-audit` | Verifies and reads the hash-chained audit log (`verify`, `list`, `show`). |
 | `golden-check` | Golden-dataset drift check of the LLM summaries (needs an LLM key; `--allow-no-llm` offline; `--no-llm` data checks only with the judge off, even with a key). |
 
@@ -87,8 +87,34 @@ Every command has `--help` with its options and examples (`<command> --help`).
 cd ~/scopeguard
 scopeguard --simulate          # self-test: exit 0 = all 14 planted issues found, no LLM needed
 pentest-auth keys              # optional: the server also creates the key pair on first start
-pentest-agent                  # opens the console with a one-time sign-in
+pentest-agent                  # opens the console on sign-in / create account (one-time link without accounts)
 ```
+
+**Your admin account.** The console starts at sign-in and every new account waits for an admin's
+approval, so a new install needs one admin first. On its first start `pentest-agent` sees that no
+admin exists and asks in the terminal:
+
+```text
+[console] No admin account yet. Create the first admin now (it signs in and approves new users).
+Admin user name: alice
+E-mail (optional, Enter to skip): alice@example.com
+New password:
+Repeat it:
+[console] admin alice created (password stored as a scrypt hash only).
+```
+
+Then sign in on the console with that user name (or e-mail) and password. You can also create it
+before starting, or add more admins later (at most `ACCOUNTS_MAX_ADMINS`, default 3):
+
+```bash
+pentest-auth users create-admin                  # asks user name, e-mail and password
+pentest-auth users create-admin alice --password-env MY_ADMIN_PW   # scripted: password from a variable
+```
+
+Without a terminal (a service, Docker), set `SCOPEGUARD_ADMIN_USERNAME` and
+`SCOPEGUARD_ADMIN_PASSWORD` (optional `SCOPEGUARD_ADMIN_EMAIL`) in the environment, not in `.env`,
+for the first start. The password is never shown, logged or passed as an argument, and only its
+scrypt hash is stored.
 
 `pentest-agent` waits up to 180 s at start-up when `kubectl` is installed, to bring up the
 Kubernetes code sandbox. Without a cluster, set `SANDBOX_BACKEND=process` to skip the wait; code
@@ -105,10 +131,11 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `LLM_PROVIDER` | `groq` | `groq` or `openrouter`: which provider every LLM call uses (the console and chatbot page can switch it until restart). |
 | `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Empty = deterministic offline mode. |
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
-| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider, retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
+| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider and API key (counted per key hash, so a new key starts at 0), retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
 | `LLM_ENABLED` | `true` | `false` = No LLM: every LLM step uses its deterministic fallback (the console's switch has a No LLM choice; a scan can also pass `use_llm=false`). |
-| `LLM_CALLS_DB` / `LLM_CALLS_KEEP_DAYS` | `./data/llm/llm_calls.sqlite` / `30` | The one LLM call counter of every process (relative to `SCOPEGUARD_HOME`), with per-entry-point counts (console, MCP, A2A, chatbot, CLI) kept this many days. |
-| `LLM_CALLS_DB` | `./data/llm/llm_calls.sqlite` | Today's call counts, shared by every process in this working folder. |
+| `LLM_CALLS_BACKEND` | `auto` | Where the LLM call counts live: `postgres` = the account store's database (`ACCOUNTS_POSTGRES_URL`, else `CHECKPOINT_POSTGRES_URL`; needs `pentest-agent[postgres]`), shared by every machine on it; `sqlite` = `LLM_CALLS_DB`; `auto` = Postgres when that URL is set (an unreachable Postgres is skipped for a minute, counting in SQLite). |
+| `LLM_CALLS_DB` / `LLM_CALLS_KEEP_DAYS` | `./data/llm/llm_calls.sqlite` / `30` | The SQLite counter (relative to `SCOPEGUARD_HOME`), with per-entry-point counts (console, MCP, A2A, chatbot, CLI) kept this many days. |
+| `HTTP_MAX_ACTIVE` | `50` | HTTP requests the server runs at once; more wait in a queue (`HTTP_MAX_QUEUE`) and get 429 after `HTTP_QUEUE_TIMEOUT_SECONDS`. |
 | `CHECKPOINT_BACKEND` | `auto` | Where scan checkpoints live (pause/resume, crash recovery). `auto`: Postgres when `CHECKPOINT_POSTGRES_URL` is set and reachable, else SQLite (`CHECKPOINT_DB_PATH`), else memory (lost on restart); each fallback is logged. `postgres`, `sqlite`, `memory`: exactly that store, or a clear error. |
 | `CHECKPOINT_POSTGRES_URL` / `CHECKPOINT_POSTGRES_POOL_SIZE` | empty / `5` | `postgresql://user:password@host:5432/db?sslmode=require` (needs `pentest-agent[postgres]`; a secret, never logged) and its connection pool size. |
 | `GOLDEN_JUDGE_PROVIDER` | empty | Provider of the golden check's judge (`groq` keeps its calls off OpenRouter's daily cap). |

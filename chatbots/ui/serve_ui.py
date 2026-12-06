@@ -33,6 +33,12 @@ rest). Before each chat message the account's daily MCP chat allowance is taken
 (/api/account/usage/mcp-message), and approving a start_scan takes its daily scan allowance
 (/api/account/usage/chat-scan); past it the page shows the scanner's "allowance used" answer. The
 allowlist, LLM and MCP switches are for admins (the operator link or an admin account).
+Profile (the person symbol): GET /api/profile shows the account's allowances today and its LLM
+source; POST /api/profile/llm-source {source: own|system} stores the choice on the scanner (the same
+setting as the console's profile); My LLM key: POST /api/profile/llm-key/test and /api/profile/llm-key
+{provider, model, api_key} (the scanner checks the key, then stores it sealed), /api/profile/llm-key/delete. The chat page's scans run as the chatbot on the server's LLM, so
+they keep the daily MCP scan allowance whatever the source; "own" frees the account's console and
+MCP client scans.
 """
 from __future__ import annotations
 
@@ -612,6 +618,102 @@ def make_handler(state: State):
                                 "waiting": bool(data.get("pending")), "started": int(entry["started"])})
             self._json(200, {"threads": out})
 
+        def _profile(self) -> None:
+            """GET /api/profile: who is signed in, today's allowances and the account's LLM source
+            (provider, model and key hint only; the key never leaves the scanner)."""
+            base = {"kind": self.sess["kind"], "user": self.sess["user"], "roles": self.sess["roles"],
+                    "admin": self._is_admin()}
+            if self.sess.get("kind") != "account":
+                self._json(200, {**base, "note": "Signed in with the operator's launch link (not an account): "
+                                                 "no allowances, the server's LLM."})
+                return
+            token = account_token(state, self.sess)
+            if token is None:
+                self._drop_session()
+                self._json(401, {"error": "your session ended; sign in again", "signed_out": True})
+                return
+            status, data = scanner_call(state, "GET", "/api/account", None, token)
+            if status != 200:
+                self._json(status, {"error": detail_of(data, "your profile could not be loaded")})
+                return
+            key = data.get("llm_key") or None
+            quota = data.get("quota") or {}
+            self._json(200, {**base, "quota": quota, "llm_source": quota.get("llm_source") or "system",
+                             "llm_access": data.get("llm_access") or {},
+                             "llm_key": {k: key.get(k) for k in ("provider", "model", "key_hint", "enabled", "set_via")} if key else None})
+
+        def _profile_source(self, raw: bytes) -> None:
+            """POST /api/profile/llm-source {source}: own key (no daily limit on console and MCP / A2A
+            client scans) or the system LLM; stored by the scanner with the account."""
+            try:
+                body = json.loads(raw or b"{}")
+            except (ValueError, json.JSONDecodeError):
+                body = None
+            source = body.get("source") if isinstance(body, dict) else None
+            if source not in ("own", "system"):
+                self._json(400, {"error": "source must be own or system"})
+                return
+            if self.sess.get("kind") != "account":
+                self._json(409, {"error": "the operator's launch link is not an account: it has no LLM source"})
+                return
+            token = account_token(state, self.sess)
+            if token is None:
+                self._drop_session()
+                self._json(401, {"error": "your session ended; sign in again", "signed_out": True})
+                return
+            status, data = scanner_call(state, "POST", "/api/account/llm/source",
+                                        {"source": source, "set_via": "mcp"}, token)
+            if status != 200:
+                self._json(status, {"error": detail_of(data, "the choice was not saved")})
+                return
+            self._json(200, {"llm_source": data.get("llm_source"), "quota": data.get("quota") or {}})
+
+        def _profile_key(self, action: str, raw: bytes) -> None:
+            """The profile's My LLM key, like the console's: test (provider, model, key: every check
+            step), save (the scanner checks again, then stores it sealed) or delete. The key passes
+            through to the scanner only; it is never stored, logged or sent back to the page."""
+            if self.sess.get("kind") != "account":
+                self._json(409, {"error": "the operator's launch link is not an account: it has no LLM key"})
+                return
+            token = account_token(state, self.sess)
+            if token is None:
+                self._drop_session()
+                self._json(401, {"error": "your session ended; sign in again", "signed_out": True})
+                return
+            if action == "delete":
+                status, data = scanner_call(state, "DELETE", "/api/account/llm", None, token)
+                self._json(200 if status in (200, 204) else status,
+                           {"deleted": status in (200, 204)} if status in (200, 204)
+                           else {"error": detail_of(data, "not deleted")})
+                return
+            try:
+                body = json.loads(raw or b"{}")
+            except (ValueError, json.JSONDecodeError):
+                body = None
+            if not isinstance(body, dict):
+                self._json(400, {"error": "invalid JSON"})
+                return
+            provider, model, key = body.get("provider"), body.get("model"), body.get("api_key", "")
+            if provider not in ("groq", "openrouter") or not isinstance(model, str) or not 0 < len(model) <= 200 \
+                    or not isinstance(key, str) or len(key) > 400:
+                self._json(400, {"error": "provider groq or openrouter, a model id and the API key (or empty to "
+                                          "re-check the saved one)"})
+                return
+            out = {"provider": provider, "model": model.strip(), "api_key": key.strip()}
+            path = "/api/account/llm/test" if action == "test" else "/api/account/llm"
+            if action == "save":
+                out.update(enabled=True, set_via="mcp")   # sg_llm_keys.set_via: set on the MCP chat page
+            status, data = scanner_call(state, "POST", path, out, token, timeout=60)
+            check = data.get("check") if action == "save" else data
+            steps = [{"name": str(x.get("name", ""))[:20], "ok": bool(x.get("ok")), "detail": str(x.get("detail", ""))[:300]}
+                     for x in (check or {}).get("steps", []) if isinstance(x, dict)][:8] if isinstance(check, dict) else []
+            reply = {"ok": status == 200 and (action == "save" or bool(data.get("ok"))), "steps": steps,
+                     "warnings": [str(w)[:300] for w in (check or {}).get("warnings", [])][:4] if isinstance(check, dict) else [],
+                     "models": [str(m)[:200] for m in (data.get("models") or [])][:400] if action == "test" else []}
+            if status != 200:
+                reply["error"] = detail_of(data, "the check did not pass" if action == "test" else "not saved")
+            self._json(200 if status in (200, 422) else status, reply)
+
         def _account_gate(self, path: str, raw: bytes) -> bool:
             """Accounts: still approved and active, the right role, and the daily allowances."""
             if self.sess.get("kind") != "account":
@@ -733,6 +835,9 @@ def make_handler(state: State):
                 self._json(200, {"kind": self.sess["kind"], "user": self.sess["user"],
                                  "roles": self.sess["roles"], "admin": self._is_admin()})
                 return
+            if u.path == "/api/profile":
+                self._profile()
+                return
             if u.path == "/api/allowlist":
                 self._json(200, state.allowlist())
                 return
@@ -816,6 +921,13 @@ def make_handler(state: State):
                 return
             length = min(int(self.headers.get("Content-Length") or 0), 64_000)
             raw = self.rfile.read(length)
+            if self.path == "/api/profile/llm-source":
+                self._profile_source(raw)
+                return
+            if self.path in ("/api/profile/llm-key/test", "/api/profile/llm-key", "/api/profile/llm-key/delete"):
+                self._profile_key({"/api/profile/llm-key/test": "test", "/api/profile/llm-key": "save"}.get(
+                    self.path, "delete"), raw)
+                return
             try:
                 named = json.loads(raw or b"{}")
                 tid = str(named.get("thread_id") or "") if isinstance(named, dict) else ""

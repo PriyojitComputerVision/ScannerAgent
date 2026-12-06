@@ -42,10 +42,37 @@
       </div>
     </div>
     <div class="conn" id="conn">connecting&hellip;</div>
-    <span class="who" id="who" hidden></span>
+    <button type="button" class="who" id="who" hidden aria-haspopup="dialog" aria-controls="profile" aria-expanded="false" title="Your profile"></button>
     <button type="button" id="sign-out" class="ghost" hidden>Sign out</button>
     <button type="button" id="new-chat" class="ghost">New chat</button>
   </header>
+
+  <section class="signin profile" id="profile" hidden role="dialog" aria-modal="true" aria-labelledby="profile-h">
+    <div class="signin-card">
+      <div class="profile-top"><h2 id="profile-h" class="who-h">Your profile</h2><button type="button" class="ghost" id="profile-close" aria-label="Close (Esc)">Close</button></div>
+      <dl class="profile-facts" id="profile-facts"></dl>
+      <form class="llm-key" id="profile-key" novalidate autocomplete="off">
+        <h3>My LLM key <span class="muted small">your own Groq or OpenRouter key and model; tested before it is saved</span></h3>
+        <label>Provider<select id="pk-provider"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option></select></label>
+        <label>Model id<input id="pk-model" type="text" list="pk-models" maxlength="200" spellcheck="false" placeholder="openai/gpt-oss-20b"><datalist id="pk-models"></datalist></label>
+        <label>API key <em id="pk-hint" class="muted small">not saved</em><input id="pk-key" type="password" maxlength="400" spellcheck="false" autocomplete="off" placeholder="paste your API key" title="Leave empty to re-check the saved key"></label>
+        <label class="pk-show"><input type="checkbox" id="pk-show"> show key</label>
+        <div class="pk-actions">
+          <button type="button" class="ghost" id="pk-test">Test key and model</button>
+          <button type="button" id="pk-save" disabled title="Test first: only a key and model that pass every check are saved">Save and use</button>
+          <button type="button" class="danger" id="pk-delete" hidden>Delete saved key</button>
+        </div>
+        <ol class="pk-steps" id="pk-steps" aria-live="polite"></ol>
+      </form>
+      <fieldset class="llm-source" id="profile-source">
+        <legend>LLM source for my scans</legend>
+        <label><input type="radio" name="profile-source" value="own" id="ps-own"><span><b>My key</b> <em id="ps-own-what">save a key first</em> &middot; no daily limit on my console and MCP client scans</span></label>
+        <label><input type="radio" name="profile-source" value="system" id="ps-system"><span><b>System LLM</b> &middot; the server's LLM with the daily allowances, today's count as it stands</span></label>
+      </fieldset>
+      <p class="muted small" id="profile-note">Saved with your account (the same setting as the console's profile). Scans started from this chat run through the chatbot on the server's LLM, so they use your daily MCP scan allowance either way. Your key is checked and stored sealed by the scanner; this page never keeps it.</p>
+      <p class="signin-error" id="profile-error" role="alert"></p>
+    </div>
+  </section>
 
   <section class="signin" id="signin" hidden aria-label="Sign in">
     <div class="signin-card">

@@ -1204,6 +1204,7 @@ async function signIn() {
   document.getElementById('signin').hidden = true;
   const who = document.getElementById('who');
   who.textContent = pageUser.kind === 'operator' ? 'operator (launch link)' : pageUser.user + ' · ' + pageUser.roles.join(', ');
+  who.title = 'Your profile: ' + who.textContent + ' (allowances, LLM source)';
   who.hidden = false;
   document.getElementById('sign-out').hidden = false;
   document.getElementById('allow-form').hidden = !pageUser.admin;
@@ -1270,3 +1271,116 @@ signIn().then(() => {
 });
 
 setReady('starting'); // locked until info() hears from the chatbot
+
+// ---------------------------------------------------------------- profile (person symbol)
+// Today's allowances and the account's LLM source (own key = no daily limit on console and
+// MCP client scans; system = the server's LLM and the allowances). Stored by the scanner.
+const profileBox = document.getElementById('profile');
+const profileBtn = document.getElementById('who');
+function profileError(text) { document.getElementById('profile-error').textContent = text ? String(text).slice(0, 300) : ''; }
+function allowanceText(x, label) {
+  if (!x) return '–';
+  return x.limit ? x.used + ' of ' + x.limit + ' ' + label + ' used today (resets 00:00 UTC)' : x.used + ' ' + label + ' today, no limit';
+}
+function renderProfile(d) {
+  const dl = document.getElementById('profile-facts');
+  dl.replaceChildren();
+  const fact = (k, v) => { dl.append(el('dt', '', k), el('dd', '', v === undefined || v === null || v === '' ? '–' : String(v))); };
+  fact('Signed in as', d.user);
+  fact('Roles', (d.roles || []).join(', '));
+  const account = d.kind === 'account';
+  document.getElementById('profile-source').hidden = !account;
+  document.getElementById('profile-key').hidden = !account;
+  if (!account) { fact('Account', d.note || 'operator launch link'); return; }
+  const q = d.quota || {};
+  const own = q.own_used || {};
+  fact('Chat messages', allowanceText(q.mcp_message, 'message(s)'));
+  fact('MCP scans (system)', allowanceText(q.mcp_scan, 'scan(s)'));
+  fact('Scans on my key', (own.scan || 0) + (own.mcp_scan || 0) + ' today, no limit');
+  const k = d.llm_key;
+  const acc = d.llm_access || {};
+  const ownOk = !!k && acc.own_key !== false;
+  fact('My LLM key', k ? k.provider + ' · ' + k.model + ' (' + k.key_hint + ')' : 'none saved');
+  document.getElementById('ps-own').checked = ownOk && d.llm_source === 'own';
+  document.getElementById('ps-system').checked = !(ownOk && d.llm_source === 'own');
+  document.getElementById('ps-own').disabled = !ownOk;
+  document.getElementById('ps-system').disabled = !k;
+  document.getElementById('ps-own-what').textContent = acc.own_key === false ? 'own keys are switched off by an admin'
+    : k ? '(' + k.provider + ' · ' + k.model + ')' : 'save a key below first';
+  document.getElementById('profile-key').hidden = false;
+  if (k) { document.getElementById('pk-provider').value = k.provider; document.getElementById('pk-model').value = k.model; }
+  const via = { scanner: 'the console', mcp: 'this MCP chat' };
+  document.getElementById('pk-hint').textContent = k ? 'saved: ' + k.key_hint + ', set in ' + (via[k.set_via] || 'an agent client') : 'not saved';
+  document.getElementById('pk-delete').hidden = !k;
+  document.getElementById('pk-save').disabled = true;
+  profileTested = null;
+}
+let profileTested = null;
+function pkInputs() {
+  return { provider: document.getElementById('pk-provider').value, model: document.getElementById('pk-model').value.trim(),
+    api_key: document.getElementById('pk-key').value.trim() };
+}
+const pkSig = (b) => b.provider + '|' + b.model + '|' + b.api_key;
+function pkSteps(d) {
+  const ol = document.getElementById('pk-steps');
+  ol.replaceChildren();
+  for (const s of d.steps || []) ol.append(el('li', s.ok ? 'ok' : 'bad', (s.ok ? '✓ ' : '✗ ') + s.name + ' ' + s.detail));
+  for (const w of d.warnings || []) ol.append(el('li', 'warn', '! ' + w));
+  const dl = document.getElementById('pk-models');
+  dl.replaceChildren();
+  for (const m of (d.models || []).slice(0, 400)) { const o = document.createElement('option'); o.value = m; dl.append(o); }
+}
+async function pkRun(save) {
+  profileError('');
+  const body = pkInputs();
+  if (!body.model) { profileError('Enter a model id.'); return; }
+  if (save && profileTested !== pkSig(body)) { profileError('The inputs changed since the test: test again first.'); document.getElementById('pk-save').disabled = true; return; }
+  const btn = document.getElementById(save ? 'pk-save' : 'pk-test');
+  btn.disabled = true;
+  document.getElementById('pk-steps').replaceChildren(el('li', '', save ? 'Checking again, then saving...' : 'Checking the key, the model and one test call...'));
+  const r = await api('POST', save ? 'profile/llm-key' : 'profile/llm-key/test', body);
+  btn.disabled = false;
+  pkSteps(r.data || {});
+  if (!r.ok || !r.data.ok) { profileError(r.data.error || (save ? 'Not saved.' : 'The check did not pass.')); document.getElementById('pk-save').disabled = true; return; }
+  if (save) { document.getElementById('pk-key').value = ''; openProfile(); return; }
+  profileTested = pkSig(body);
+  document.getElementById('pk-save').disabled = false;
+}
+document.getElementById('pk-test').addEventListener('click', () => pkRun(false));
+document.getElementById('pk-save').addEventListener('click', () => pkRun(true));
+document.getElementById('pk-delete').addEventListener('click', async () => {
+  const r = await api('POST', 'profile/llm-key/delete', {});
+  if (!r.ok) { profileError(r.data.error || 'Not deleted.'); return; }
+  document.getElementById('pk-steps').replaceChildren();
+  openProfile();
+});
+document.getElementById('pk-show').addEventListener('change', (e) => { document.getElementById('pk-key').type = e.target.checked ? 'text' : 'password'; });
+for (const id of ['pk-provider', 'pk-model', 'pk-key']) {
+  document.getElementById(id).addEventListener('input', () => { document.getElementById('pk-save').disabled = profileTested !== pkSig(pkInputs()); });
+}
+async function openProfile() {
+  profileError('');
+  profileBox.hidden = false;
+  profileBtn.setAttribute('aria-expanded', 'true');
+  const r = await api('GET', 'profile');
+  if (!r.ok) { profileError(r.data.error || 'Your profile could not be loaded.'); return; }
+  renderProfile(r.data);
+  document.getElementById('profile-close').focus();
+}
+function closeProfile() {
+  profileBox.hidden = true;
+  profileBtn.setAttribute('aria-expanded', 'false');
+  profileBtn.focus();
+}
+profileBtn.addEventListener('click', openProfile);
+document.getElementById('profile-close').addEventListener('click', closeProfile);
+profileBox.addEventListener('click', (e) => { if (e.target === profileBox) closeProfile(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !profileBox.hidden) closeProfile(); });
+for (const id of ['ps-own', 'ps-system']) {
+  document.getElementById(id).addEventListener('change', async (e) => {
+    if (!e.target.checked) return;
+    const r = await api('POST', 'profile/llm-source', { source: e.target.value });
+    if (!r.ok) { profileError(r.data.error || 'The choice was not saved.'); }
+    openProfile();
+  });
+}

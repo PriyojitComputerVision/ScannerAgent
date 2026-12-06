@@ -220,6 +220,27 @@ def _passed(provider, model):
                                                                       for n in ("key", "model", "call")]}
 
 
+def test_the_header_shows_the_accounts_own_llm_and_never_the_key(monkeypatch):
+    """GET /api/llm "mine": after a user saves their own key, the console's LLM chip names their
+    provider and model (key hint only); switching the key off or deleting it falls back again."""
+    from pentest_agent import rbac, web_ui
+
+    monkeypatch.setattr(settings, "accounts_enabled", True)
+    accounts.create_user("lia", GOOD, ["scanner"])
+    me = rbac.Principal(sub="user:lia", roles=["scanner"])
+    monkeypatch.setattr(accounts, "llm_access", lambda sub, roles: {"mode": "own", "own_key": True,
+                                                                   "server": False, "why": "no key saved"})
+    assert web_ui.my_llm(me) == {"uses": "none", "why": "no key saved"}
+    key = "sk-or-" + "y" * 40
+    accounts.save_llm_key("lia", "openrouter", "some/model:free", key, check=_passed("openrouter", "some/model:free"))
+    mine = web_ui.my_llm(me)
+    assert mine["uses"] == "own" and mine["provider"] == "openrouter" and mine["model"] == "some/model:free"
+    assert key not in repr(mine) and mine["key_hint"].endswith("yyyy")
+    accounts.set_llm_key_enabled("lia", False)
+    assert web_ui.my_llm(me)["uses"] == "none"
+    assert web_ui.my_llm(rbac.Principal(sub="mcp", roles=["admin"])) is None   # built-in clients: the server's
+
+
 def test_llm_key_is_saved_only_after_a_passing_check():
     accounts.create_user("ivy", GOOD, ["scanner"])
     key = "gsk_" + "x" * 40
@@ -264,6 +285,87 @@ def test_own_key_calls_skip_the_server_cap_and_have_their_own_cooldown(monkeypat
     finally:
         USER_LLM.reset(token)
     assert reserved == [] and llm.cooldown_remaining() == 0  # the server's key is not paused
+
+
+def test_own_key_scans_have_no_daily_limit_and_system_keeps_todays_count():
+    """LLM source "own" (the account's own Groq / OpenRouter key in use): scans are not limited and
+    counted apart; back on "system" the daily allowance is where it was. The chat page's scans run on
+    the server's LLM, so they keep the normal allowance."""
+    accounts.create_user("kim", GOOD, ["scanner", "mcp_user"])
+    assert accounts.llm_source("user:kim") == "system"
+    assert accounts.take_quota("user:kim", "scan")["llm_source"] == "system"   # the one system scan today
+    with pytest.raises(accounts.QuotaExceeded):
+        accounts.take_quota("user:kim", "scan")
+    key = "gsk_" + "k" * 40
+    accounts.save_llm_key("kim", "groq", "openai/gpt-oss-20b", key, check=_passed("groq", "openai/gpt-oss-20b"))
+    assert accounts.llm_source("user:kim") == "own"
+    for _ in range(5):
+        taken = accounts.take_quota("user:kim", "scan")
+        assert taken["llm_source"] == "own" and taken["limit"] == 0
+    assert accounts.take_quota("user:kim", "mcp_scan")["llm_source"] == "own"
+    view = accounts.quota_view("kim", ["scanner"])
+    assert view["own_used"] == {"scan": 5, "mcp_scan": 1} and view["scan"]["used"] == 1
+    assert view["llm_source"] == "own"
+    accounts.take_quota("user:kim", "mcp_scan", own_key_applies=False)   # chat page: the system allowance
+    with pytest.raises(accounts.QuotaExceeded):
+        accounts.take_quota("user:kim", "mcp_scan", own_key_applies=False)
+    accounts.set_llm_key_enabled("kim", False)   # profile: "System LLM"
+    assert accounts.llm_source("user:kim") == "system"
+    with pytest.raises(accounts.QuotaExceeded):   # today's system count as it stood
+        accounts.take_quota("user:kim", "scan")
+    assert key not in repr(accounts.quota_view("kim", ["scanner"]))
+
+
+def test_llm_key_and_source_record_where_they_were_set():
+    """One row per account in sg_llm_keys: provider, model, sealed key, in use (= LLM source "own")
+    and set_via scanner | mcp | a2a (where the key or the source was last set)."""
+    accounts.create_user("mae", GOOD, ["scanner"])
+    key = "gsk_" + "m" * 40
+    view = accounts.save_llm_key("mae", "groq", "openai/gpt-oss-20b", key,
+                                 check=_passed("groq", "openai/gpt-oss-20b"), set_via="mcp")
+    assert view["set_via"] == "mcp"
+    assert accounts.set_llm_key_enabled("mae", False, set_via="a2a")["set_via"] == "a2a"
+    assert accounts.set_llm_key_enabled("mae", True, set_via="anything")["set_via"] == "scanner"
+    with accounts._db() as con:
+        assert len(con.execute("SELECT * FROM sg_llm_keys WHERE username = ?", ("mae",)).fetchall()) == 1
+
+
+def test_scan_policy_tells_an_account_its_llm_source(monkeypatch):
+    from pentest_agent import rbac
+    from pentest_agent.scan_service import ScanService
+
+    accounts.create_user("ned", GOOD, ["scanner", "mcp_user"])
+    me = rbac.Principal(sub="user:ned", roles=["scanner", "mcp_user"])
+    mine = ScanService._my_llm(me)
+    assert mine["source"] == "system" and mine["daily_scan_allowance"] is True
+    key = "gsk_" + "n" * 40
+    accounts.save_llm_key("ned", "groq", "openai/gpt-oss-20b", key, check=_passed("groq", "openai/gpt-oss-20b"))
+    mine = ScanService._my_llm(me)
+    assert mine["source"] == "own" and mine["daily_scan_allowance"] is False and mine["model"] == "openai/gpt-oss-20b"
+    assert key not in repr(mine)
+    assert ScanService._my_llm(rbac.Principal(sub="mcp", roles=["admin"])) is None
+
+
+def test_a_scan_keeps_the_llm_source_it_started_with(monkeypatch):
+    monkeypatch.setattr(settings, "llm_enabled", True)
+    monkeypatch.setattr(settings, "groq_api_key", "gsk_server_key_000000000000")
+    monkeypatch.setattr(accounts, "llm_access", lambda sub, roles: {"mode": "server", "own_key": True,
+                                                                   "server": True, "why": ""})
+    accounts.create_user("lou", GOOD, ["scanner"])
+    principal = {"sub": "user:lou", "roles": ["scanner"]}
+    key = "sk-or-v1-" + "b" * 40
+    accounts.save_llm_key("lou", "openrouter", "vendor/model:free", key, check=_passed("openrouter", "vendor/model:free"))
+    accounts.set_llm_key_enabled("lou", False)   # switched to the system LLM after an own-key scan started
+    with llm.scan_context(principal=principal, llm_source="own"):
+        assert llm.using_own_key() and settings.llm_api_key == key
+    accounts.set_llm_key_enabled("lou", True)    # switched to own after a system scan started
+    with llm.scan_context(principal=principal, llm_source="system"):
+        assert not llm.using_own_key() and settings.llm_api_key == "gsk_server_key_000000000000"
+    accounts.delete_llm_key("lou")                # own-key scan, key deleted: no LLM, never the server's
+    with llm.scan_context(principal=principal, llm_source="own"):
+        assert not llm.llm_available() and "no longer saved" in llm.llm_off_reason()
+    assert llm.context_from_state({"llm_source": "own"})["llm_source"] == "own"
+    assert llm.context_from_state({"llm_source": "x"})["llm_source"] is None
 
 
 # --------------------------------------------------------------------------- Neon Auth
@@ -528,6 +630,38 @@ def test_cli_users_add_hashes_the_password(monkeypatch, capsys):
     assert stored.startswith("scrypt$") and GOOD not in stored
     assert accounts.login("c@example.com", GOOD).roles == ["admin"]
     assert api_auth.main(["users", "approve", "nobody-here"]) == 1
+
+
+def test_cli_create_admin_asks_for_name_and_password_and_never_prints_it(monkeypatch, capsys):
+    """pip / fresh install: pentest-auth users create-admin asks the user name and the password twice."""
+    import builtins
+    import getpass
+
+    answers = iter(["firstadmin", "first@example.com"])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(answers))
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": GOOD)
+    assert api_auth.main(["users", "create-admin"]) == 0
+    out = capsys.readouterr().out
+    assert "created admin firstadmin" in out and GOOD not in out
+    assert accounts.login("first@example.com", GOOD).roles == ["admin"]
+    typed = iter([GOOD, GOOD + "x"])                                   # the two entries differ
+    monkeypatch.setattr(getpass, "getpass", lambda prompt="": next(typed))
+    assert api_auth.main(["users", "create-admin", "second"]) == 1
+    assert "differ" in capsys.readouterr().err and accounts.get_user("second") is None
+
+
+def test_first_admin_setup_only_when_no_admin_exists(monkeypatch):
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "accounts_enabled", True)
+    monkeypatch.delenv("SCOPEGUARD_ADMIN_USERNAME", raising=False)
+    assert api_auth.first_admin_setup(interactive=False) == "missing"    # no terminal, no variables
+    monkeypatch.setenv("SCOPEGUARD_ADMIN_USERNAME", "dockeradmin")
+    monkeypatch.setenv("SCOPEGUARD_ADMIN_PASSWORD", GOOD)               # e.g. Docker
+    assert api_auth.first_admin_setup(interactive=False) == "created"
+    assert accounts.login("dockeradmin", GOOD).roles == ["admin"]
+    assert api_auth.first_admin_setup(interactive=False) == "exists"     # never a second one
+    monkeypatch.setattr(settings, "accounts_enabled", False)
+    assert api_auth.first_admin_setup(interactive=False) == "skipped"
 
 
 class _Inline:

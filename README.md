@@ -153,7 +153,10 @@ findings on the same script line, which word the rule differently, are one findi
 numbers match the final report; hover the gauge for the breakdown. The built-in target (`127.0.0.1` only) is offered as a
 one-click demo target. Flags: `--no-browser`, `--no-target`, `--host`, `--port`.
 
-There is no login screen, and API authentication stays on:
+With user accounts (`ACCOUNTS_ENABLED=true`) the console opens on its **sign-in / create-account
+screen**: the launcher opens the plain address and arms no one-time code, so nobody is signed in without
+a password; new accounts wait for an admin's approval. Without user accounts there is no login screen,
+and API authentication stays on:
 
 - The server prints a **one-time sign-in link** (`/#demo=<code>`, single use, valid 10 minutes, only
   its SHA-256 is kept in memory). The page exchanges the code at `POST /ui/demo-login` for a normal
@@ -404,6 +407,11 @@ sent and the rule does not match.
 `HARDCODED_SECRET` (client-side JavaScript) skips values that are only lower-case words joined by
 `_`, `.` or `-`, such as `access_token: "access_token"` in a library's event table: those are names,
 not secrets. Real keys have digits or mixed case and are still reported.
+
+"Pages crawled" counts only real pages: answers with a 2xx status that are not a bot-protection
+challenge. If recon finds 10 pages, the console, the report and `get_scan` show 10, not the cap.
+`MAX_CRAWL_PAGES` (60) is recon's request budget: a redirect, a 404 or an API answer for a path named
+in the site's scripts costs one request but is not a page.
 
 All scan steps cover the same pages: up to `MAX_CRAWL_PAGES` (60). DAST starts from the pages recon
 found (so a site whose links are built by JavaScript is still covered, not just its home page) and
@@ -733,7 +741,17 @@ The console opens on a sign-in screen. Its tabs:
 - **Create account**: the e-mail address is optional.
 - **E-mail**: shown only when Neon Auth is configured.
 
-The launcher's one-time link still signs the operator in as admin.
+`pentest-agent` / `scopeguard-demo` open the console's address itself, so the page starts on this
+screen; no one-time link is made while user accounts are on (without accounts, the launcher's
+one-time link signs the operator in instead).
+
+**The first admin.** A new install (pip, Docker, a fresh database) has no admin, and every sign-up
+waits for one. So at start-up, when no active admin exists, the launcher asks in the terminal for the
+first admin's user name, an optional e-mail and the password (typed twice, never echoed or put on the
+command line). Without a terminal (Docker, a service) it reads `SCOPEGUARD_ADMIN_USERNAME` +
+`SCOPEGUARD_ADMIN_PASSWORD` (+ optional `SCOPEGUARD_ADMIN_EMAIL`) from the environment, or prints the
+command to run. Any time later: `pentest-auth users create-admin` (asks the same questions). Once an
+admin exists nothing is asked again.
 
 **Approval.**
 
@@ -773,11 +791,21 @@ The launcher's one-time link still signs the operator in as admin.
 - **Own key only:** the account's own checked key. Users → **Grant server LLM** gives one account the server's key.
 - **Server's LLM for every account:** uses the server key's daily calls.
 
-**Personal LLM keys.** On the account page (click your name), a user adds their own Groq or OpenRouter key and model.
+**Personal LLM keys.** In the profile (the person icon next to your name), a user adds their own Groq or OpenRouter key and model.
 
 - Before a key can be saved, three checks must pass: the provider accepts the key, the model is available to that key, and one tiny test call answers.
 - **Save** stays disabled until those checks have passed for exactly these inputs.
 - The key is stored AES-GCM encrypted and is never shown again; only a hint like `gsk_…1a2b` appears.
+- From the next scan step on, that user's scans (console, MCP, A2A) use their own provider, model and key; scans that are already running keep their LLM. Their calls do not count against the server's daily cap.
+- The console header's LLM chip shows it at once after saving, switching it off or deleting it: `your key · OpenRouter · <model>` (the key hint in its tooltip), the server's LLM, or `your scans: no LLM` with the reason (`GET /api/llm` → `mine`).
+- The header's Groq | OpenRouter | No LLM switch is admin-only and changes the server's LLM, not a user's own key. An admin's No LLM also turns off the LLM for scans that would use a personal key.
+
+**LLM source: my key or the system LLM.** The choice lives only in the profile (person icon › **LLM source for my scans**; on the MCP chat page: the person symbol next to your name, which also has the **My LLM key** settings: provider, model, key, Test, Save and use, Delete). Key, model, provider and source are one row per account in `sg_llm_keys` (Postgres with `ACCOUNTS_BACKEND=postgres`), with `set_via` = `scanner`, `mcp` or `a2a`: where it was last set. MCP and A2A callers read it in `scan_policy.my_llm` (`source`, `daily_scan_allowance`); only the user changes it.
+
+- **My key** (a saved, checked Groq or OpenRouter key): your console scans and your MCP / A2A client scans have **no daily allowance**. Your provider's own limits apply, and its 429s are handled as usual. They are counted apart (the profile shows "N on my key today, no limit").
+- **System LLM:** the server's LLM with the normal daily allowances. Today's count is exactly where it was, because scans on your key never used it up.
+- Each scan keeps the source it started with. A switch applies to your next scan. A scan started on your key keeps using it even if you switch, and if you delete the key it finishes without LLM; it never moves to the server's LLM.
+- Scans started from the MCP chat page run through the chatbot on the server's LLM, so they always use the daily MCP scan allowance. Chat messages keep their allowance too.
 
 **MFA.**
 
@@ -801,6 +829,7 @@ The launcher's one-time link still signs the operator in as admin.
 
 ```bash
 uv run pentest-auth users list
+uv run pentest-auth users create-admin                 # asks user name, e-mail (optional) and password
 uv run pentest-auth users add NAME --roles admin --email you@example.com      # password asked twice
 uv run pentest-auth users approve NAME --roles mcp_user
 uv run pentest-auth users disable|enable|unlock|reset-mfa|sign-out|delete NAME
@@ -1597,7 +1626,9 @@ files, the Kubernetes and Python sandboxes, building and publishing).
 pip install pentest-agent                  # or: pip install dist/pentest_agent-*.whl  (Python 3.12-3.14)
 mkdir ~/scopeguard && cd ~/scopeguard      # .env, keys/ and data/ live here (or set SCOPEGUARD_HOME)
 scopeguard --simulate                      # self-test (exit 0 = all 14 planted issues found)
-pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
+pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a);
+                                           # first start: asks for the first admin's user name + password
+pentest-auth users create-admin            # or create an admin yourself (user name + password asked)
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
@@ -1619,6 +1650,7 @@ kind the agent uses the Python process sandbox automatically.
 ```bash
 docker build -t pentest-agent .
 docker run --rm -p 8765:8765 --env-file .env \
+  -e SCOPEGUARD_ADMIN_USERNAME=admin -e SCOPEGUARD_ADMIN_PASSWORD \
   -v "$PWD/golden/results:/app/golden/results" pentest-agent
 ```
 

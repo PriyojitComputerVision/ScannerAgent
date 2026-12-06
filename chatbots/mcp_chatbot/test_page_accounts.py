@@ -53,7 +53,26 @@ class FakeScanner:
         user = (token or "").split("|")[-1]
         if path == "/api/account":
             return 200, {"roles": self.accounts.get(user, []), "account": {"username": user},
-                         "quota": {"mcp_scan": {"limit": 1, "left": self.left["mcp_scan"]}}}
+                         "quota": {"mcp_scan": {"limit": 1, "left": self.left["mcp_scan"]},
+                                   "llm_source": getattr(self, "source", "system"), "own_used": {"scan": 2}},
+                         "llm_access": {"own_key": True, "server": False},
+                         "llm_key": {"provider": "groq", "model": "m", "key_hint": "gsk_...abcd",
+                                     "enabled": getattr(self, "source", "system") == "own", "secret": "never"}}
+        if path == "/api/account/llm" and method == "DELETE":
+            return 204, {}
+        if path in ("/api/account/llm/test", "/api/account/llm"):
+            self.key_bodies = [*getattr(self, "key_bodies", []), (path, dict(body))]
+            good = body["api_key"] == "gsk_" + "g" * 40
+            check = {"ok": good, "provider": body["provider"], "model": body["model"],
+                     "steps": [{"name": "key", "ok": good, "detail": "accepted" if good else "refused"}]}
+            if path.endswith("/test"):
+                return 200, {**check, "models": ["m1", "m2"]}
+            return (200, {"llm_key": {"provider": "groq"}, "check": check}) if good else (
+                422, {"detail": "not saved: the check did not pass", "check": check})
+        if path == "/api/account/llm/source":
+            self.source = body["source"]
+            self.source_via = body.get("set_via")
+            return 200, {"llm_source": self.source, "quota": {"llm_source": self.source}}
         kind = {"/api/account/usage/mcp-message": "mcp_message", "/api/account/usage/chat-scan": "mcp_scan"}.get(path)
         if kind:
             if self.left[kind] <= 0:
@@ -182,3 +201,43 @@ def test_operator_link_is_still_an_admin_session(page):
     assert _req(port, "GET", "/api/me", cookie=cookie)[1] == {"kind": "operator", "user": "operator",
                                                                "roles": ["admin"], "admin": True}
     assert _req(port, "POST", "/login", {"code": code})[0] == 403  # single use
+
+
+def test_profile_shows_allowances_and_saves_the_llm_source(page):
+    """The person symbol: today's allowances and the LLM source, stored by the scanner with the
+    account's own token (held here); no key ever reaches the page."""
+    _mod, _state, port, _fake, forwarded = page
+    *_, cookie = _req(port, "POST", "/login/account", {"username": "agent", "password": "right-password"})
+    status, prof, _ = _req(port, "GET", "/api/profile", cookie=cookie)
+    assert status == 200 and prof["user"] == "agent" and prof["llm_source"] == "system"
+    assert prof["llm_key"] == {"provider": "groq", "model": "m", "key_hint": "gsk_...abcd", "enabled": False, "set_via": None}
+    assert "never" not in json.dumps(prof)
+    assert _req(port, "POST", "/api/profile/llm-source", {"source": "everything"}, cookie)[0] == 400
+    status, saved, _ = _req(port, "POST", "/api/profile/llm-source", {"source": "own"}, cookie)
+    assert status == 200 and saved["llm_source"] == "own"
+    assert _req(port, "GET", "/api/profile", cookie=cookie)[1]["llm_source"] == "own"
+    assert not [p for p in forwarded if "profile" in p or "llm/source" in p]   # never via the chatbot backend
+    assert _req(port, "GET", "/api/profile")[0] == 401   # no session, no profile
+
+
+def test_profile_llm_key_settings_go_to_the_scanner_marked_mcp(page):
+    """My LLM key on the chat page: test, save (set_via mcp) and delete go to the scanner with the
+    account's token; the key never comes back to the page."""
+    _mod, _state, port, fake, forwarded = page
+    *_, cookie = _req(port, "POST", "/login/account", {"username": "agent", "password": "right-password"})
+    good = "gsk_" + "g" * 40
+    body = {"provider": "groq", "model": "m1", "api_key": good}
+    status, res, _ = _req(port, "POST", "/api/profile/llm-key/test", body, cookie)
+    assert status == 200 and res["ok"] and res["models"] == ["m1", "m2"] and good not in json.dumps(res)
+    status, res, _ = _req(port, "POST", "/api/profile/llm-key", {**body, "api_key": "bad"}, cookie)
+    assert status == 200 and res["ok"] is False and res["error"]
+    status, res, _ = _req(port, "POST", "/api/profile/llm-key", body, cookie)
+    assert status == 200 and res["ok"]
+    saved = [b for p, b in fake.key_bodies if p == "/api/account/llm"]
+    assert saved[-1]["set_via"] == "mcp" and saved[-1]["enabled"] is True
+    assert _req(port, "POST", "/api/profile/llm-key", {"provider": "other", "model": "m", "api_key": good}, cookie)[0] == 400
+    assert _req(port, "POST", "/api/profile/llm-source", {"source": "own"}, cookie)[0] == 200
+    assert fake.source_via == "mcp"
+    status, res, _ = _req(port, "POST", "/api/profile/llm-key/delete", {}, cookie)
+    assert status == 200 and res == {"deleted": True}
+    assert not [p for p in forwarded if "llm-key" in p]

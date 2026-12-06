@@ -132,7 +132,8 @@ This one command starts three things, all on `127.0.0.1`:
    `CHATBOT_ALLOW`), so it never clashes with a console you already run on 8765;
 2. **the chatbot backend**, which uses that scanner's MCP server as its tools;
 3. **the web page**, opened in your browser through a single-use launch link
-   (`http://127.0.0.1:8800/#code=<code>`, valid for 10 minutes).
+   (`http://127.0.0.1:8800/#code=<code>`, valid for 10 minutes); with user accounts the page then
+   asks you to sign in with your account.
 
 Ctrl+C stops all three. The first run installs the chatbot's own venv.
 
@@ -229,6 +230,8 @@ Rules for accounts (the scanner's `ACCOUNTS_*` settings apply):
 - Approving a `start_scan` / `start_demo_scan` uses the account's daily scan (`ACCOUNTS_DAILY_SCANS`), the same allowance the console, MCP and A2A count against. Rejecting costs nothing.
 - The allowlist, the LLM switch and the MCP switches are for admins only (the operator, or an admin account).
 - A disabled, deleted or signed-out account is sent back to the sign-in form on its next action.
+
+**Profile (the person symbol next to your name).** It shows today's allowances (chat messages, MCP scans, scans on your own key) and your **LLM source**: *My key* or *System LLM*. This is the same setting as the console's profile, stored by the scanner. The page server reads and saves it with your account's token, which it holds server-side (`GET /api/profile`, `POST /api/profile/llm-source`). *My key* removes the daily limit for your console and MCP / A2A client scans. Scans started from this chat page run through the chatbot on the server's LLM, so they keep the MCP scan allowance. **My LLM key** is in the same panel: provider (Groq or OpenRouter), model id, API key, *Test key and model* (every check step, model suggestions), then *Save and use* (enabled only after a passing test of exactly those inputs) and *Delete saved key*. The scanner checks the key again and stores it sealed in the same table as the console's, marked `set_via: mcp` (`POST /api/profile/llm-key/test`, `/api/profile/llm-key`, `/api/profile/llm-key/delete`); the page server passes the key through and never stores, logs or returns it. The panel works on phones (one column, finger-sized choices).
 
 Accounts are created on the scanner's console (sign-up plus admin approval) or with `uv run pentest-auth users add`. See "User accounts, admin panel and MFA" in the main README.
 

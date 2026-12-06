@@ -207,3 +207,19 @@ def test_live_findings_merge_like_the_report():
     assert re.findall(r"\['([a-z-]+)'", block) == [key for key, _ in dedupe._HEADER_KEYS]
     assert "missing|absent|no|not set|lacks?" in js and "if (addFinding(f)) addBlip(f);" in js
     assert "Risk score = " in js and "$('grade').title" in js
+
+
+def test_launcher_opens_the_sign_in_screen_when_user_accounts_are_on(monkeypatch):
+    """With accounts the console starts at sign-in / sign-up: no single-use demo code exists at all."""
+    from pentest_agent import demo
+    from pentest_agent.config import settings
+
+    web_ui.disarm_demo_login()
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "accounts_enabled", True)
+    assert demo.console_url("https://127.0.0.1:8765") == "https://127.0.0.1:8765/"
+    assert web_ui._demo is None
+    monkeypatch.setattr(settings, "accounts_enabled", False)           # no accounts: the one-time link
+    url = demo.console_url("https://127.0.0.1:8765")
+    assert url.startswith("https://127.0.0.1:8765/#demo=") and web_ui._demo is not None
+    web_ui.disarm_demo_login()
