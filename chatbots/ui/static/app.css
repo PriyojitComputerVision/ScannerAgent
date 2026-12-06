@@ -333,6 +333,14 @@ body.locked .approval button, body.locked .approval input, body.locked .approval
 .signin-card form { display: grid; gap: 10px; margin-top: 12px; }
 .signin-card label { display: grid; gap: 4px; font-size: 12.5px; color: var(--text-2); }
 .signin-card input { padding: 8px 10px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+.auth-tabs { display: flex; gap: 6px; margin: 10px 0 4px; }
+.auth-tabs button { flex: 1; padding: 8px 10px; background: var(--panel-2); color: var(--text-2); border: 1px solid var(--line); border-radius: 8px; font: inherit; cursor: pointer; }
+.auth-tabs button[aria-selected="true"] { color: var(--text); border-color: var(--accent, #5b8cff); font-weight: 600; }
+.auth-tabs button[hidden] { display: none; }
+.signin-card label.inline { display: flex; align-items: center; gap: 8px; }
+.signin-card label.inline input { width: auto; padding: 0; }
+.signin-ok { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); font-size: 13px; }
+.signin-ok[hidden] { display: none; }
 .signin-error { min-height: 1.2em; margin: 10px 0 0; color: var(--crit); font-size: 13px; }
 .small { font-size: 12.5px; }
 

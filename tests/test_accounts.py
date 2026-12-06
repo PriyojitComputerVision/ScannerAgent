@@ -473,6 +473,18 @@ def test_lockdown_sql_revokes_data_api_roles():
 
 
 # --------------------------------------------------------------------------- HTTP routes
+def test_signup_from_the_mcp_chat_page_is_marked_mcp(auth_on, monkeypatch):
+    told = []
+    monkeypatch.setattr(accounts, "_tell_admins", lambda name, **kw: told.append((name, kw["how"])))
+    client = TestClient(websocket_server.app)
+    r = client.post("/auth/signup", json={"username": "chatty", "password": GOOD, "via": "mcp"})
+    assert r.status_code == 201 and r.json()["status"] == "pending"
+    assert told == [("chatty", "user name + password (MCP chat page)")]
+    assert accounts.activity(5, "chatty")[0]["via"] == "mcp"
+    # only the two known entry points: anything else is refused, never stored
+    assert client.post("/auth/signup", json={"username": "odd", "password": GOOD, "via": "x"}).status_code == 422
+
+
 def test_routes_signup_login_mfa_account_and_admin(auth_on):
     client = TestClient(websocket_server.app)
     r = client.post("/auth/signup", json={"username": "lena", "password": GOOD})

@@ -50,6 +50,14 @@ class FakeScanner:
             return 200, self._tokens("mfa")
         if path == "/auth/logout":
             return 200, {}
+        if path == "/ui/meta":
+            return 200, {"auth_enabled": True, "accounts": {"enabled": True, "signup": getattr(self, "signup_on", True),
+                                                            "password_min_length": 14, "users": 3}}
+        if path == "/auth/signup":
+            self.signups = [*getattr(self, "signups", []), dict(body)]
+            if body["username"] in self.accounts:
+                return 409, {"detail": "that user name is taken"}
+            return 201, {"status": "pending", "username": body["username"]}
         user = (token or "").split("|")[-1]
         if path == "/api/account/llm-delegation":
             if getattr(self, "source", "system") != "own":
@@ -265,3 +273,30 @@ def test_own_key_chat_scans_carry_delegations_and_skip_the_allowance(page):
     assert sent == ["sgd_" + "t" * 30 + "0"]               # minted by the scanner, the browser's value dropped
     time.sleep(1)
     assert "/api/account/usage/chat-scan" not in fake.calls   # counted by the scanner when it starts the scan
+
+
+def test_sign_up_asks_the_scanner_for_a_pending_account_marked_mcp(page):
+    _mod, _state, port, fake, _fwd = page
+    status, info, _ = _req(port, "GET", "/signup/info")  # public: no session cookie needed
+    assert status == 200 and info == {"accounts": True, "signup": True, "password_min_length": 14, "reachable": True}
+    fake.signup_on = False
+    assert _req(port, "GET", "/signup/info")[1]["signup"] is False
+    status, data, cookie = _req(port, "POST", "/signup/account",
+                                {"username": "newbie", "password": "a-long-password-1", "email": "n@example.org"})
+    assert status == 201 and data["status"] == "pending" and "mcp_user" in data["message"]
+    assert cookie is None  # asking for an account never signs anyone in
+    assert fake.signups[-1] == {"username": "newbie", "password": "a-long-password-1",
+                                "email": "n@example.org", "via": "mcp"}
+    assert "a-long-password-1" not in json.dumps(data)
+    status, data, _ = _req(port, "POST", "/signup/account", {"username": "agent", "password": "x" * 20})
+    assert status == 409 and "taken" in data["error"]
+
+
+def test_sign_up_refuses_other_origins(page):
+    _mod, _state, port, fake, _fwd = page
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    c.request("POST", "/signup/account", body=b'{"username": "x", "password": "y"}',
+              headers={"Host": f"127.0.0.1:{port}", "Origin": "http://evil.example",
+                       "Content-Type": "application/json"})
+    assert c.getresponse().status == 403
+    assert not getattr(fake, "signups", [])

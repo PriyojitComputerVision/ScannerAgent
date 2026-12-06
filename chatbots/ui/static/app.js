@@ -1210,6 +1210,69 @@ async function signIn() {
   document.getElementById('allow-form').hidden = !pageUser.admin;
 }
 
+// Sign-up: shown only when the scanner takes new accounts (GET /signup/info, public). The request goes
+// through this page's server to the scanner and always waits for an admin's approval.
+let signupInfo = null;
+async function loadSignupInfo() {
+  try {
+    const r = await fetch('/signup/info', { cache: 'no-store', credentials: 'same-origin' });
+    signupInfo = r.ok ? await r.json() : null;
+  } catch (e) { signupInfo = null; }
+  const tab = document.getElementById('tab-signup');
+  tab.hidden = !(signupInfo && signupInfo.signup);
+  if (signupInfo) document.getElementById('su-min').textContent = 'at least ' + signupInfo.password_min_length + ' characters';
+}
+
+function authTab(which) {
+  const up = which === 'signup';
+  document.getElementById('tab-signin').setAttribute('aria-selected', String(!up));
+  document.getElementById('tab-signup').setAttribute('aria-selected', String(up));
+  document.getElementById('signin-form').hidden = up;
+  document.getElementById('signin-mfa').hidden = true;
+  document.getElementById('signup-form').hidden = !up;
+  document.getElementById('si-title').textContent = up ? 'Create an account' : 'Sign in to the MCP chat';
+  document.getElementById('si-intro').hidden = up;
+  document.getElementById('si-error').textContent = '';
+  document.getElementById(up ? 'su-user' : 'si-user').focus();
+}
+
+function wireSignup() {
+  document.getElementById('tab-signin').onclick = () => authTab('signin');
+  document.getElementById('tab-signup').onclick = () => authTab('signup');
+  const show = document.getElementById('su-show');
+  show.onchange = () => {
+    for (const id of ['su-pass', 'su-pass2']) document.getElementById(id).type = show.checked ? 'text' : 'password';
+  };
+  const form = document.getElementById('signup-form');
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const err = document.getElementById('si-error');
+    const done = document.getElementById('su-done');
+    const pass = document.getElementById('su-pass');
+    const pass2 = document.getElementById('su-pass2');
+    const min = (signupInfo && signupInfo.password_min_length) || 12;
+    done.hidden = true;
+    if (pass.value !== pass2.value) { err.textContent = 'The two passwords differ.'; pass2.focus(); return; }
+    if (pass.value.length < min) { err.textContent = 'The password needs at least ' + min + ' characters.'; pass.focus(); return; }
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    const r = await postJson('/signup/account', {
+      username: document.getElementById('su-user').value.trim(),
+      email: document.getElementById('su-email').value.trim(),
+      password: pass.value,
+    });
+    button.disabled = false;
+    if (!r.ok) { err.textContent = r.data.error || ('sign-up failed (' + r.status + ')'); return; }
+    pass.value = ''; pass2.value = ''; show.checked = false; show.onchange();
+    err.textContent = '';
+    const name = document.getElementById('su-user').value.trim();
+    authTab('signin');
+    document.getElementById('si-user').value = name;
+    done.textContent = r.data.message || 'Account requested; an admin approves it.';
+    done.hidden = false;
+  };
+}
+
 function askForAccount() {
   const box = document.getElementById('signin');
   const form = document.getElementById('signin-form');
@@ -1218,6 +1281,7 @@ function askForAccount() {
   box.hidden = false;
   form.hidden = false;
   mfa.hidden = true;
+  if (!signupInfo) { wireSignup(); loadSignupInfo(); }
   document.getElementById('si-user').focus();
   return new Promise((resolve) => {
     let pending = null;
