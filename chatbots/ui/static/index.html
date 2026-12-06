@@ -76,8 +76,12 @@
 
   <section class="signin" id="signin" hidden aria-label="Sign in">
     <div class="signin-card">
-      <h2>Sign in to the MCP chat</h2>
-      <p class="muted small">Use your ScopeGuard account (user name or e-mail). New accounts wait for an admin's approval, and the chat needs the <b>mcp_user</b> role (or admin). The operator can also open the link printed by serve_ui.py.</p>
+      <h2 id="si-title">Sign in to the MCP chat</h2>
+      <div class="auth-tabs" id="auth-tabs" role="tablist" aria-label="Sign in or create an account">
+        <button type="button" role="tab" id="tab-signin" aria-selected="true" aria-controls="signin-form">Sign in</button>
+        <button type="button" role="tab" id="tab-signup" aria-selected="false" aria-controls="signup-form" hidden>Create account</button>
+      </div>
+      <p class="muted small" id="si-intro">Use your ScopeGuard account (user name or e-mail). New accounts wait for an admin's approval, and the chat needs the <b>mcp_user</b> role (or admin). The operator can also open the link printed by serve_ui.py.</p>
       <form id="signin-form" autocomplete="on">
         <label>User name or e-mail<input id="si-user" autocomplete="username" maxlength="254" spellcheck="false" required></label>
         <label>Password<input id="si-pass" type="password" autocomplete="current-password" maxlength="256" required></label>
@@ -88,6 +92,16 @@
         <button type="submit">Verify</button>
         <button type="button" class="ghost" id="si-back">Back</button>
       </form>
+      <form id="signup-form" autocomplete="on" hidden>
+        <label>User name<input id="su-user" autocomplete="username" maxlength="64" spellcheck="false" required></label>
+        <label>E-mail (optional: you get a mail when an admin approves you)<input id="su-email" type="email" autocomplete="email" maxlength="254" spellcheck="false"></label>
+        <label>Password <span class="muted" id="su-min">at least 12 characters</span><input id="su-pass" type="password" autocomplete="new-password" maxlength="256" required></label>
+        <label>Password again<input id="su-pass2" type="password" autocomplete="new-password" maxlength="256" required></label>
+        <label class="inline"><input type="checkbox" id="su-show"> Show passwords</label>
+        <button type="submit">Create account</button>
+        <p class="muted small">An admin approves every new account. Until then you cannot sign in. Ask for the <b>mcp_user</b> role: the chat needs it.</p>
+      </form>
+      <p class="signin-ok" id="su-done" role="status" hidden></p>
       <p class="signin-error" id="si-error" role="alert"></p>
     </div>
   </section>

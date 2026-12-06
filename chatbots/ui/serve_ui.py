@@ -29,7 +29,9 @@ Accounts: besides the operator's launch link, a user signs in with a scanner acc
 e-mail + password, then the MFA code when it is on). This page server calls the scanner's /auth/login
 itself and keeps the account's tokens server-side (the page gets only the HttpOnly session cookie).
 Only accounts with the mcp_user or admin role get in, and only approved ones (the scanner refuses the
-rest). Before each chat message the account's daily MCP chat allowance is taken
+rest). Sign-up: GET /signup/info (public: is sign-up on, password length) and POST /signup/account
+{username, password, email?} ask the scanner's /auth/signup for a pending account marked via "mcp"
+(an admin approves it and grants mcp_user; the scanner's sign-up rate limit applies). Before each chat message the account's daily MCP chat allowance is taken
 (/api/account/usage/mcp-message), and approving a start_scan takes its daily scan allowance
 (/api/account/usage/chat-scan); past it the page shows the scanner's "allowance used" answer. The
 allowlist, LLM and MCP switches are for admins (the operator link or an admin account).
@@ -818,6 +820,38 @@ def make_handler(state: State):
                 "Set-Cookie": f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/"})
             self.wfile.write(b"{}")
 
+        def _signup_info(self) -> None:
+            """GET /signup/info (public): whether the scanner takes new accounts, and its password rule.
+            Nothing about existing accounts."""
+            status, meta = scanner_call(state, "GET", "/ui/meta", None, timeout=10)
+            acc = (meta.get("accounts") or {}) if status == 200 else {}
+            self._json(200, {"accounts": bool(acc.get("enabled")), "signup": bool(acc.get("signup")),
+                             "password_min_length": int(acc.get("password_min_length") or 12),
+                             "reachable": status == 200})
+
+        def _account_signup(self) -> None:
+            """POST /signup/account {username, password, email?}: asks the scanner for a new account
+            (always pending until an admin approves it; marked as asked for on the MCP chat page). The
+            password passes through and is never stored or logged here."""
+            try:
+                body = self._read_json()
+            except ValueError as exc:
+                self._json(415 if "JSON only" in str(exc) else 400, {"error": str(exc)})
+                return
+            status, data = scanner_call(state, "POST", "/auth/signup", {
+                "username": str(body.get("username") or "").strip()[:64],
+                "password": str(body.get("password") or "")[:256],
+                "email": str(body.get("email") or "").strip()[:254],
+                "via": "mcp"})
+            if status != 201:
+                self._json(status if 400 <= status < 600 else 502, {"error": detail_of(data, "sign-up failed")})
+                return
+            self._json(201, {"status": str(data.get("status") or "pending")[:20],
+                             "message": "Account requested. An admin approves every new account; until then you "
+                                        "cannot sign in. The MCP chat needs the mcp_user role (or admin): ask "
+                                        "for it when the admin approves you."
+                                        + (" You get an e-mail when it is approved." if body.get("email") else "")})
+
         def _logout(self) -> None:
             sid, sess = self._session()
             if sess is not None:
@@ -836,6 +870,9 @@ def make_handler(state: State):
                 data = path.read_bytes()
                 self._headers(200, ctype, len(data))
                 self.wfile.write(data)
+                return
+            if u.path == "/signup/info":
+                self._signup_info()
                 return
             if not self._session_ok():
                 return
@@ -913,6 +950,9 @@ def make_handler(state: State):
                 return
             if self.path == "/logout":
                 self._logout()
+                return
+            if self.path == "/signup/account":
+                self._account_signup()
                 return
             if not self._session_ok():
                 return
