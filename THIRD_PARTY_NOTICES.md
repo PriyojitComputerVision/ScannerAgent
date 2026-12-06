@@ -9,7 +9,7 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.7 (122 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.8 (123 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
 
@@ -121,6 +121,7 @@ installs and Python imports; you can replace them with any compatible version.
 | rich | 15.0.0 | MIT |
 | rpds-py | 2026.9.1 | MIT |
 | ruff | 0.17.6 | MIT |
+| segno | 1.6.6 | BSD-3-Clause |
 | six | 1.17.0 | MIT |
 | sniffio | 1.3.1 | MIT; Apache-2.0 |
 | sortedcontainers | 2.4.0 | Apache-2.0 |
