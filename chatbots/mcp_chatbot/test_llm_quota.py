@@ -59,7 +59,7 @@ def test_llm_view_shows_both_providers_and_todays_calls(tmp_path):
 
     s = dataclasses.replace(sc.load_settings(), llm_calls_db=tmp_path / "c.sqlite", groq_daily_max_calls=100,
                             openrouter_daily_max_calls=50, llm_provider="openrouter")
-    llm_quota.reserve(s.llm_calls_db, "openrouter", 50)
+    llm_quota.reserve(s.llm_calls_db, "openrouter", 50, llm_quota.key_id(s.openrouter_api_key))
     view = sc.llm_view(s)
     assert view["provider"] == "openrouter" and [p["id"] for p in view["providers"]] == ["groq", "openrouter"]
     assert view["quota"] == {"capped": True, "limit": 50, "used": 1, "remaining": 49,
@@ -232,3 +232,62 @@ def test_ui_is_locked_while_the_scanner_restarts_with_a_new_allowlist():
     assert "setReady('starting');" in page and "setReady('restarting');" in page and "setReady(null);" in page
     assert "notReady !== null" in page  # Send stays off while locked
     assert 'id="lock-note"' in (ui / "static" / "index.html").read_text(encoding="utf-8")
+
+
+def test_a_new_api_key_starts_the_daily_count_again(tmp_path):
+    db = tmp_path / "calls.sqlite"
+    old, new = llm_quota.key_id("sk-or-" + "a" * 40), llm_quota.key_id("sk-or-" + "b" * 40)
+    llm_quota.reserve(db, "openrouter", 1, old)
+    with pytest.raises(llm_quota.QuotaExhausted):
+        llm_quota.reserve(db, "openrouter", 1, old)
+    assert llm_quota.reserve(db, "openrouter", 1, new) == 0      # the new key has its own day
+    with pytest.raises(llm_quota.QuotaExhausted):
+        llm_quota.reserve(db, "openrouter", 1, new)
+    assert llm_quota.used(db, "openrouter", old) == 1 and llm_quota.used(db, "openrouter", new) == 1
+    assert llm_quota.used(db, "openrouter", llm_quota.key_id("sk-or-" + "c" * 40)) == 0
+
+
+def test_daily_cap_notice_names_the_provider_and_waits_until_midnight(monkeypatch):
+    import scopeguard_common as sc
+
+    monkeypatch.setattr(sc, "load_settings", lambda: type("S", (), {"provider_name": "OpenRouter"})())
+    info = sc.describe_error(llm_quota.QuotaExhausted("OpenRouter daily cap reached: 50/50"))
+    assert info["provider"] == "OpenRouter" and info["limit"] == "daily_cap"
+    assert 0 < info["retry_after_seconds"] <= 86400 and "Groq" not in info["text"]
+
+
+def test_counter_store_comes_from_the_main_env_and_falls_back_to_sqlite(tmp_path, monkeypatch):
+    import contextlib
+
+    import psycopg
+
+    assert llm_quota.backend_from({}) == "auto" and llm_quota.backend_from({"LLM_CALLS_BACKEND": "nope"}) == "auto"
+    assert llm_quota.postgres_url_from({"CHECKPOINT_POSTGRES_URL": "postgresql://a/b"}) == "postgresql://a/b"
+    assert llm_quota.postgres_url_from({"ACCOUNTS_POSTGRES_URL": "postgresql://c/d",
+                                        "CHECKPOINT_POSTGRES_URL": "postgresql://a/b"}) == "postgresql://c/d"
+    monkeypatch.setattr(llm_quota, "_down_until", 0.0)
+    llm_quota.configure("auto", "postgresql://u@db.invalid/x")
+    try:
+        assert llm_quota.backend() == "postgres"
+
+        @contextlib.contextmanager
+        def down(write):
+            raise psycopg.OperationalError("connection refused")
+            yield  # pragma: no cover
+
+        monkeypatch.setattr(llm_quota, "_pg", down)
+        db = tmp_path / "c.sqlite"
+        assert llm_quota.reserve(db, "groq", 5, "k1") == 4                  # counted in SQLite instead
+        assert llm_quota.backend() == "sqlite" and llm_quota.used(db, "groq", "k1") == 1
+        llm_quota.configure("postgres", "postgresql://u@db.invalid/x")
+        with pytest.raises(llm_quota.CounterUnavailable):
+            llm_quota.reserve(db, "groq", 5, "k1")
+    finally:
+        llm_quota.configure("sqlite", "")
+
+
+def test_settings_read_the_counter_store_only_from_the_main_env():
+    import scopeguard_common as sc
+
+    sc.load_settings()
+    assert llm_quota.backend() == "sqlite"          # conftest: LLM_CALLS_BACKEND=sqlite in the environment

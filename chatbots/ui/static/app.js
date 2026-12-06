@@ -66,6 +66,8 @@ async function api(method, name, body, query) {
   const res = await fetch(url, opts);
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }
+  // an account session that ended (signed out, disabled, deleted): back to the sign-in form
+  if (res.status === 401 && data.signed_out && name !== 'me') { setTimeout(() => location.reload(), 1500); }
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -188,7 +190,10 @@ const PROFILE_NAMES = { quick: 'Quick', standard: 'Standard', aggressive: 'Aggre
 let scannerProfiles = Object.keys(PROFILE_NAMES).map((p) => ({ profile: p, allowed: true, description: '' }));
 let allowedHosts = []; // filled by the Allowed targets bar
 let chatRoles = [];    // the chatbot's token roles (from /api/info): admin unlocks sign-in and code uploads
-const isAdmin = () => chatRoles.includes('admin');
+// Admin features need the chatbot's token to be admin AND the signed-in page user to be an admin
+// (the operator link or an admin account); an mcp_user account chats and approves its own scans.
+let pageUser = null; // {kind, user, roles, admin} from /api/me
+const isAdmin = () => chatRoles.includes('admin') && !!(pageUser && pageUser.admin);
 const ADMIN_HINT = 'needs the chatbot to run as admin: set CHATBOT_ROLES=admin in chatbots/mcp_chatbot/.env and restart';
 
 async function loadProfiles() {
@@ -688,20 +693,25 @@ function clock(seconds) {
 }
 
 function showLimitNotice(ev) {
-  const daily = ev.limit === 'TPD' || ev.limit === 'RPD';
+  const who = ev.provider || 'The LLM provider';
+  const cap = ev.limit === 'daily_cap';
+  const daily = cap || ev.limit === 'TPD' || ev.limit === 'RPD';
   const box = add(el('div', 'notice'));
-  box.appendChild(el('h3', null, daily ? 'Groq daily limit reached' : 'Groq rate limit reached'));
+  box.appendChild(el('h3', null, cap ? who + ' daily call cap reached'
+    : daily ? who + ' daily limit reached' : who + ' rate limit reached'));
   box.appendChild(el('p', null, ev.text));
   const count = el('p', 'countdown');
   box.appendChild(count);
-  box.appendChild(el('p', 'muted', daily
-    ? 'Your scans and reports are not affected; only the chat model has to wait. Free-tier limits reset over the day.'
-    : 'This clears within a minute.'));
+  box.appendChild(el('p', 'muted', cap
+    ? 'Your scans and reports are not affected; only the chat model has to wait. The cap resets at 00:00 UTC (an admin can switch the provider meanwhile).'
+    : daily
+      ? 'Your scans and reports are not affected; only the chat model has to wait. Daily limits reset over the day.'
+      : 'This usually clears within a minute.'));
   const wait = Number(ev.retry_after_seconds) || 0;
-  if (!wait) { count.textContent = 'Try again a little later.'; return; }
+  if (!wait) { count.textContent = daily ? 'Try again after the reset.' : 'Try again a little later.'; return; }
   blockedUntil = Math.max(blockedUntil, Date.now() + wait * 1000);
   sendBtn.disabled = true;
-  sendBtn.title = 'Waiting for the Groq limit to reset';
+  sendBtn.title = 'Waiting for the ' + who + ' limit to reset';
   if (limitTimer) clearInterval(limitTimer);
   const tick = () => {
     const left = (blockedUntil - Date.now()) / 1000;
@@ -805,6 +815,26 @@ input.addEventListener('keydown', (e) => {
     document.getElementById('composer').requestSubmit();
   }
 });
+// ---------------------------------------------------------------- live follow
+// A conversation of this same account that runs elsewhere (another tab, a script) opens here on its
+// own while this page is idle, so a scan started there shows its progress on this screen. The page
+// server lists only this account's own conversations (never another account's).
+const followed = new Set();
+async function followOthers() {
+  if (polling || notReady !== null || document.hidden || input.value.trim()) return;
+  const r = await api('GET', 'threads');
+  if (!r.ok || polling) return;
+  const next = (r.data.threads || []).find((t) => t.thread_id !== threadId && !followed.has(t.thread_id));
+  if (!next) return;
+  followed.add(next.thread_id);
+  threadId = next.thread_id;
+  cursor = 0;
+  streamBubble = null;
+  while (log.children.length > 1) log.removeChild(log.lastChild);
+  add(el('div', 'line', 'Showing a conversation of your account that is running in another tab or script.'));
+  poll();
+}
+
 document.getElementById('new-chat').addEventListener('click', () => {
   threadId = crypto.randomUUID();
   cursor = 0;
@@ -939,7 +969,8 @@ async function info() {
       return;
     }
     conn.className = 'conn bad';
-    conn.textContent = r.status === 401 ? 'not signed in: open the link printed by serve_ui.py' : 'starting the chatbot…';
+    if (r.status === 401) { location.reload(); return; } // the session ended: back to sign-in
+    conn.textContent = 'starting the chatbot…';
     if (r.status === 401) return;
     await new Promise((res) => setTimeout(res, 2000));
   }
@@ -1145,20 +1176,81 @@ for (const btn of llmButtons) btn.addEventListener('click', () => switchLlm(btn.
 // serve_ui.py prints http://127.0.0.1:<port>/#code=<single-use code>. The #fragment is never sent to
 // a server; the page swaps it once (same-origin POST /login) for an HttpOnly session cookie, which
 // script cannot read, and removes it from the address bar and history. No token in the page.
+async function postJson(path, body) {
+  try {
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let data = {};
+    try { data = await r.json(); } catch (e) { data = {}; }
+    return { ok: r.ok, status: r.status, data };
+  } catch (e) {
+    return { ok: false, status: 0, data: { error: 'the chat page server is not reachable' } };
+  }
+}
+
+// The operator's launch link (#code=..., single use) or an account sign-in; either way the page gets an
+// HttpOnly session cookie and never a token.
 async function signIn() {
   const code = new URLSearchParams(location.hash.slice(1)).get('code');
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-  if (!code) return;
-  try {
-    const r = await fetch('/login', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
-    });
-    if (!r.ok) add(el('div', 'line err', 'This launch link was used or has expired: restart serve_ui.py and open the new link.'));
-  } catch (e) {
-    add(el('div', 'line err', 'Sign-in failed: the chatbot UI is not reachable.'));
+  if (code) {
+    const r = await postJson('/login', { code });
+    if (!r.ok) document.getElementById('si-error').textContent = 'This launch link was used or has expired. Sign in with your account, or restart serve_ui.py for a new link.';
   }
+  for (;;) {
+    const me = await api('GET', 'me');
+    if (me.ok) { pageUser = me.data; break; }
+    await askForAccount();
+  }
+  document.getElementById('signin').hidden = true;
+  const who = document.getElementById('who');
+  who.textContent = pageUser.kind === 'operator' ? 'operator (launch link)' : pageUser.user + ' · ' + pageUser.roles.join(', ');
+  who.hidden = false;
+  document.getElementById('sign-out').hidden = false;
+  document.getElementById('allow-form').hidden = !pageUser.admin;
 }
+
+function askForAccount() {
+  const box = document.getElementById('signin');
+  const form = document.getElementById('signin-form');
+  const mfa = document.getElementById('signin-mfa');
+  const err = document.getElementById('si-error');
+  box.hidden = false;
+  form.hidden = false;
+  mfa.hidden = true;
+  document.getElementById('si-user').focus();
+  return new Promise((resolve) => {
+    let pending = null;
+    const done = () => { form.onsubmit = null; mfa.onsubmit = null; resolve(); };
+    const answer = (r) => {
+      if (r.ok && r.data.mfa_required) {
+        pending = r.data.pending; form.hidden = true; mfa.hidden = false; err.textContent = '';
+        document.getElementById('si-code').value = ''; document.getElementById('si-code').focus();
+        return;
+      }
+      if (r.ok) { err.textContent = ''; done(); return; }
+      if (r.data.pending) pending = r.data.pending; else if (!mfa.hidden) { form.hidden = false; mfa.hidden = true; }
+      err.textContent = r.data.error || ('sign-in failed (' + r.status + ')');
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const pass = document.getElementById('si-pass');
+      const r = await postJson('/login/account', { username: document.getElementById('si-user').value.trim(), password: pass.value });
+      pass.value = '';
+      answer(r);
+    };
+    mfa.onsubmit = async (e) => {
+      e.preventDefault();
+      const r = await postJson('/login/mfa', { pending, code: document.getElementById('si-code').value.replace(/\s+/g, '') });
+      answer(r);
+    };
+    document.getElementById('si-back').onclick = () => { form.hidden = false; mfa.hidden = true; err.textContent = ''; };
+  });
+}
+
+document.getElementById('sign-out').addEventListener('click', async () => {
+  await postJson('/logout', {});
+  location.reload();
+});
 
 signIn().then(() => {
   info();
@@ -1167,6 +1259,7 @@ signIn().then(() => {
   loadLlm();
   setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
   setInterval(watchRestart, 3000);
+  setInterval(followOthers, 4000);
   setInterval(() => { if (!document.hidden && notReady !== 'starting') loadMcp(); }, 3000);
   // polling pauses while the tab is hidden: back in view, the MCP light and allowlist update at once
   document.addEventListener('visibilitychange', () => {

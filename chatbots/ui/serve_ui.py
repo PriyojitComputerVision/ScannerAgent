@@ -24,6 +24,15 @@ code, no third-party loads), a single-use launch code (10 min) in the link's #fr
 to a server, so never in request logs or a Referer) that the page swaps by a same-origin POST /login
 for an HttpOnly SameSite=Strict cookie (the browser never holds a token), POSTs must come from this origin, host names strictly validated.
 The page never sees a token or the backend secret.
+
+Accounts: besides the operator's launch link, a user signs in with a scanner account (user name or
+e-mail + password, then the MFA code when it is on). This page server calls the scanner's /auth/login
+itself and keeps the account's tokens server-side (the page gets only the HttpOnly session cookie).
+Only accounts with the mcp_user or admin role get in, and only approved ones (the scanner refuses the
+rest). Before each chat message the account's daily MCP chat allowance is taken
+(/api/account/usage/mcp-message), and approving a start_scan takes its daily scan allowance
+(/api/account/usage/chat-scan); past it the page shows the scanner's "allowance used" answer. The
+allowlist, LLM and MCP switches are for admins (the operator link or an admin account).
 """
 from __future__ import annotations
 
@@ -35,6 +44,7 @@ import os
 import re
 import secrets
 import socket
+import ssl
 import subprocess  # nosec B404 - fixed argument lists only, never a shell
 import sys
 import threading
@@ -45,7 +55,7 @@ import webbrowser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 HERE = Path(__file__).resolve().parent
 CHATBOTS = HERE.parent
@@ -66,7 +76,13 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
 API_GET = ("info", "events", "policy", "llm", "mcp")
-API_POST = ("send", "decide", "detach", "llm", "mcp")
+MAX_THREADS = 500  # conversations remembered with their owner (oldest dropped first)
+THREADS_LISTED = 20  # /api/threads looks at this many recent conversations
+API_POST = ("send", "decide", "detach", "sign_in", "llm", "mcp")
+ADMIN_POST = ("llm", "mcp")  # plus /api/allowlist: operator link or admin accounts only
+CHAT_ROLES = ("mcp_user", "admin")  # account roles that may use the MCP chat
+START_TOOLS = ("start_scan", "start_demo_scan")
+MFA_PENDING_SECONDS = 300
 RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
 REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
@@ -226,8 +242,11 @@ SCANNER_START_SECONDS = 300
 
 
 class Scanner:
-    def __init__(self, port: int, hosts: list[str], scanner_llm: bool):
+    def __init__(self, port: int, hosts: list[str], scanner_llm: bool, bind_host: str = "127.0.0.1"):
         self.port, self.hosts, self.scanner_llm = port, list(hosts), scanner_llm
+        # where the scanner listens: loopback (default, private to this machine) or 0.0.0.0 in the
+        # all-in-one container, so its console is reachable too; the page always talks to it on loopback
+        self.bind_host = bind_host
         self.base = f"http://127.0.0.1:{port}"
         self.proc: subprocess.Popen | None = None
         self.lock = threading.Lock()
@@ -261,7 +280,7 @@ class Scanner:
         LOGS.mkdir(parents=True, exist_ok=True)
         log = (LOGS / "chatbot-scanner.log").open("a", encoding="utf-8")
         cmd = ["uv", "run", "--project", str(REPO), "python", "-m", "pentest_agent.main",
-               "--no-browser", "--no-target", "--host", "127.0.0.1", "--port", str(self.port)]
+               "--no-browser", "--no-target", "--host", self.bind_host, "--port", str(self.port)]
         self.proc = subprocess.Popen(cmd, cwd=REPO, env=child_env(env), stdout=log, stderr=subprocess.STDOUT,  # nosec B603 - our own interpreter and module, no shell
                                      **POPEN_GROUP)
         # Longer than the scanner's own Kubernetes sandbox bring-up (K8S_STARTUP_WAIT_SECONDS, 180 s by
@@ -304,12 +323,31 @@ class State:
         self.port, self.backend_port = port, backend_port
         self.scanner, self.external_url = scanner, external_url
         self.api_key = secrets.token_urlsafe(32)
-        self.sessions: set[str] = set()
+        # session cookie -> {kind operator|account, user, roles, access, refresh, access_exp}; account
+        # tokens stay here, server-side
+        self.sessions: dict[str, dict] = {}
+        self.mfa_pending: dict[str, tuple[str, float]] = {}  # page handle -> (scanner mfa_token, expiry)
         self.launch_codes: dict[str, float] = {}  # sha256(code) -> expiry
         self.lock = threading.Lock()
         # True while the scanner restarts with a new allowlist: chat, approvals, uploads and switches are
         # refused (503) and every open page locks its controls (GET /api/allowlist "restarting")
         self.restarting = False
+        # conversation id -> {"owner": "<kind>:<user>", "user", "started"}: who may read and answer it
+        self.threads: dict[str, dict] = {}
+
+    def claim_thread(self, tid: str, owner: str, user: str) -> str:
+        """The conversation's owner; the first caller that names a new id owns it."""
+        with self.lock:
+            entry = self.threads.get(tid)
+            if entry is None:
+                if len(self.threads) >= MAX_THREADS:
+                    self.threads.pop(next(iter(self.threads)))
+                entry = self.threads[tid] = {"owner": owner, "user": user, "started": time.time()}
+            return entry["owner"]
+
+    def recent_threads(self) -> list[tuple[str, dict]]:
+        with self.lock:
+            return list(self.threads.items())[-THREADS_LISTED:][::-1]
 
     def arm(self) -> str:
         code = secrets.token_urlsafe(24)
@@ -323,8 +361,33 @@ class State:
             if exp < time.time():
                 return None
             session = secrets.token_urlsafe(32)
-            self.sessions.add(session)
+            self.sessions[session] = {"kind": "operator", "user": "operator", "roles": ["admin"]}
             return session
+
+    def scanner_base(self) -> str:
+        return (self.external_url or (self.scanner.base if self.scanner else "")).rstrip("/")
+
+    def add_account_session(self, tokens: dict, user: str, roles: list[str]) -> str:
+        session = secrets.token_urlsafe(32)
+        with self.lock:
+            self.sessions[session] = {"kind": "account", "user": user, "roles": roles,
+                                      "access": tokens["access_token"], "refresh": tokens.get("refresh_token"),
+                                      "access_exp": _exp_of(tokens["access_token"])}
+        return session
+
+    def hold_mfa(self, mfa_token: str) -> str:
+        handle = secrets.token_urlsafe(24)
+        with self.lock:
+            now = time.time()
+            for k in [k for k, (_t, exp) in self.mfa_pending.items() if exp < now]:
+                del self.mfa_pending[k]
+            self.mfa_pending[handle] = (mfa_token, now + MFA_PENDING_SECONDS)
+        return handle
+
+    def take_mfa(self, handle: str) -> str | None:
+        with self.lock:
+            token, exp = self.mfa_pending.pop(handle, ("", 0.0))
+        return token if exp >= time.time() else None
 
     def allowlist(self) -> dict:
         if self.scanner is None:
@@ -365,6 +428,94 @@ def backend_call(state: State, method: str, path: str, body: bytes | None = None
         return exc.code, {"error": f"backend error {exc.code}"}
     except OSError:
         return 502, {"error": "the chatbot is starting (or stopped); see data/logs/chatbot-mcp-api.log"}
+
+
+def _exp_of(token: str) -> float:
+    """The exp claim of our own scanner's access token (read only to know when to refresh it; the
+    scanner verifies every token itself)."""
+    import base64
+
+    try:
+        part = token.split(".")[1]
+        return float(json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"])
+    except (IndexError, KeyError, ValueError, TypeError):
+        return 0.0
+
+
+def _tls() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+def scanner_call(state: State, method: str, path: str, body: dict | None = None,
+                 token: str | None = None, timeout: float = 30) -> tuple[int, dict]:
+    """JSON call to the scanner (account sign-in and allowances), never from the browser."""
+    base = state.scanner_base()
+    if not base:
+        return 503, {"detail": "the scanner is not configured"}
+    headers = {"Content-Type": "application/json", "Origin": base}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(base + path, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=_tls()) as r:  # nosec B310 - the scanner's own http(s) URL
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        with contextlib.suppress(ValueError):
+            return exc.code, json.loads(exc.read() or b"{}")
+        return exc.code, {"detail": f"scanner error {exc.code}"}
+    except OSError:
+        return 503, {"detail": "the scanner is not reachable right now (it may still be starting)"}
+
+
+def detail_of(data: dict, fallback: str) -> str:
+    d = data.get("detail") if isinstance(data, dict) else None
+    if isinstance(d, str):
+        return d[:300]
+    if isinstance(d, list) and d:
+        return "; ".join(str(e.get("msg", "")) for e in d if isinstance(e, dict))[:300] or fallback
+    return fallback
+
+
+CHARGE_WATCH_SECONDS = 300
+
+
+def charge_started_scans(state: State, sess: dict, tid: str, baseline: int, most: int) -> None:
+    """After an approval: charge the account one daily scan per start the scanner accepted (seen as the
+    conversation's scans_started count going up), at most ``most``; stop when the turn has ended."""
+    charged, deadline = 0, time.time() + CHARGE_WATCH_SECONDS
+    while charged < most and time.time() < deadline:
+        time.sleep(2)
+        status, ev = backend_call(state, "GET", f"/api/events?{urlencode({'thread_id': tid, 'after': 10**9})}")
+        if status != 200:
+            continue
+        started = int(ev.get("scans_started") or 0) - baseline
+        while charged < min(started, most):
+            token = account_token(state, sess)
+            if token is None:
+                return
+            scanner_call(state, "POST", "/api/account/usage/chat-scan", {}, token)
+            charged += 1
+        if not ev.get("busy") and started <= charged:
+            return
+
+
+def account_token(state: State, sess: dict) -> str | None:
+    """The account's access token, refreshed shortly before it expires (None = signed out)."""
+    if sess.get("kind") != "account":
+        return None
+    if sess["access_exp"] - time.time() > 60:
+        return sess["access"]
+    if not sess.get("refresh"):
+        return None
+    status, data = scanner_call(state, "POST", "/auth/refresh", {"refresh_token": sess["refresh"]})
+    if status != 200 or "access_token" not in data:
+        return None
+    sess.update(access=data["access_token"], refresh=data.get("refresh_token") or sess["refresh"],
+                access_exp=_exp_of(data["access_token"]))
+    return sess["access"]
 
 
 def backend_raw(state: State, path: str, timeout: float = 60) -> tuple[int, bytes, str]:
@@ -408,11 +559,163 @@ def make_handler(state: State):
             return True
 
         def _session_ok(self) -> bool:
-            jar = SimpleCookie(self.headers.get("Cookie", ""))
-            if COOKIE not in jar or jar[COOKIE].value not in state.sessions:
-                self._json(401, {"error": "open the link printed by serve_ui.py"})
+            self.session_id, self.sess = self._session()
+            if self.sess is None:
+                self._json(401, {"error": "sign in first", "signed_out": True})
                 return False
             return True
+
+        def _session(self) -> tuple[str, dict | None]:
+            jar = SimpleCookie(self.headers.get("Cookie", ""))
+            sid = jar[COOKIE].value if COOKIE in jar else ""
+            return sid, state.sessions.get(sid) if sid else None
+
+        def _is_admin(self) -> bool:
+            return "admin" in (self.sess or {}).get("roles", [])
+
+        def _read_json(self, limit: int = 4096) -> dict:
+            if not self.headers.get("Content-Type", "").startswith("application/json"):
+                raise ValueError("JSON only")
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), limit)) or b"{}")
+            except (ValueError, json.JSONDecodeError) as exc:
+                raise ValueError("invalid JSON") from exc
+            return body if isinstance(body, dict) else {}
+
+        def _drop_session(self) -> None:
+            with state.lock:
+                state.sessions.pop(self.session_id, None)
+
+        def _owner(self) -> str:
+            return f"{self.sess.get('kind')}:{self.sess.get('user')}"
+
+        def _thread_ok(self, tid: str) -> bool:
+            """Only the conversation's owner reads or answers it (admins too: no cross-account answers or
+            reads); others get 404 as if it did not exist."""
+            if not tid:
+                return True
+            if state.claim_thread(tid[:64], self._owner(), str(self.sess.get("user") or "")) == self._owner():
+                return True
+            self._json(404, {"error": "no such conversation"})
+            return False
+
+        def _threads(self) -> None:
+            """GET /api/threads: this account's own running conversations, so a scan started from another
+            tab or a script under the same account shows up here live. Never another account's."""
+            out = []
+            for tid, entry in state.recent_threads():
+                if entry["owner"] != self._owner():
+                    continue
+                status, data = backend_call(state, "GET", f"/api/events?{urlencode({'thread_id': tid, 'after': 10**9})}")
+                if status == 200 and (data.get("busy") or data.get("pending")):
+                    out.append({"thread_id": tid, "user": entry["user"], "busy": bool(data.get("busy")),
+                                "waiting": bool(data.get("pending")), "started": int(entry["started"])})
+            self._json(200, {"threads": out})
+
+        def _account_gate(self, path: str, raw: bytes) -> bool:
+            """Accounts: still approved and active, the right role, and the daily allowances."""
+            if self.sess.get("kind") != "account":
+                return True
+            token = account_token(state, self.sess)
+            if token is None:
+                self._drop_session()
+                self._json(401, {"error": "your session ended; sign in again", "signed_out": True})
+                return False
+            if (path == "/api/allowlist" or path.removeprefix("/api/") in ADMIN_POST) and not self._is_admin():
+                self._json(403, {"error": "only admins change the allowlist, the LLM or the MCP switches"})
+                return False
+            if path == "/api/send":
+                status, data = scanner_call(state, "POST", "/api/account/usage/mcp-message", {}, token)
+            elif path == "/api/decide":
+                status, data = self._charge_scan(token, raw)
+            else:
+                status, data = scanner_call(state, "GET", "/api/account", None, token)
+            if status in (401, 403):
+                if status == 401:
+                    self._drop_session()
+                self._json(status, {"error": detail_of(data, "not allowed"), "signed_out": status == 401})
+                return False
+            if status != 200:
+                self._json(status, {"error": detail_of(data, "the scanner refused this")})
+                return False
+            return True
+
+        def _charge_scan(self, token: str, raw: bytes) -> tuple[int, dict]:
+            """Approving a start_scan / start_demo_scan needs a scan left today; the scan is charged only
+            once the scanner really started it (a start it refuses, e.g. busy, costs nothing)."""
+            try:
+                body = json.loads(raw or b"{}")
+                answers = list(body.get("answers") or [])
+                tid = str(body.get("thread_id") or "")[:64]
+            except (ValueError, json.JSONDecodeError, TypeError, AttributeError):
+                return 400, {"detail": "invalid JSON"}
+            status, pending = backend_call(state, "GET", f"/api/pending?{urlencode({'thread_id': tid})}")
+            tools = pending.get("tools", []) if status == 200 else []
+            starts = sum(1 for name, ans in zip(tools, answers, strict=False)
+                         if name in START_TOOLS and isinstance(ans, dict) and ans.get("type") in ("approve", "edit"))
+            status, data = scanner_call(state, "GET", "/api/account", None, token)
+            if status != 200 or not starts:
+                return status, data
+            scan = (data.get("quota") or {}).get("mcp_scan") or {}  # MCP scans: their own allowance
+            if scan.get("limit") and (scan.get("left") or 0) < starts:
+                return 429, {"detail": f"your daily allowance of {scan['limit']} MCP scan"
+                                       f"{'s' if scan['limit'] != 1 else ''} is used up; it resets at 00:00 UTC"}
+            status, ev = backend_call(state, "GET", f"/api/events?{urlencode({'thread_id': tid, 'after': 10**9})}")
+            baseline = int(ev.get("scans_started") or 0) if status == 200 else 0
+            sess = self.sess  # the stored session itself: a token refresh must update it, not a copy
+            threading.Thread(target=charge_started_scans, args=(state, sess, tid, baseline, starts),
+                             name="chat-scan-charge", daemon=True).start()
+            return 200, {}
+
+        def _account_login(self, mfa: bool) -> None:
+            """POST /login/account {username, password} or /login/mfa {pending, code}: the scanner checks
+            the account; its tokens stay here and the page gets the session cookie."""
+            try:
+                body = self._read_json()
+            except ValueError as exc:
+                self._json(415 if "JSON only" in str(exc) else 400, {"error": str(exc)})
+                return
+            if mfa:
+                token = state.take_mfa(str(body.get("pending") or "")[:64])
+                if token is None:
+                    self._json(401, {"error": "the sign-in step expired; enter your password again"})
+                    return
+                status, data = scanner_call(state, "POST", "/auth/login/mfa",
+                                            {"mfa_token": token, "code": str(body.get("code") or "")[:20]})
+                if status == 401 and "again" not in detail_of(data, ""):
+                    self._json(401, {"error": detail_of(data, "wrong code"), "pending": state.hold_mfa(token)})
+                    return
+            else:
+                status, data = scanner_call(state, "POST", "/auth/login",
+                                            {"username": str(body.get("username") or "")[:254],
+                                             "password": str(body.get("password") or "")[:256]})
+            if status != 200:
+                self._json(status, {"error": detail_of(data, "sign-in failed")})
+                return
+            if data.get("mfa_required"):
+                self._json(200, {"mfa_required": True, "pending": state.hold_mfa(str(data.get("mfa_token")))})
+                return
+            status, me = scanner_call(state, "GET", "/api/account", None, data.get("access_token"))
+            roles = [str(r) for r in me.get("roles", [])] if status == 200 else []
+            if not any(r in CHAT_ROLES for r in roles):
+                scanner_call(state, "POST", "/auth/logout", {"refresh_token": data.get("refresh_token")})
+                self._json(403, {"error": "the MCP chat needs the mcp_user role (or admin); ask an admin to "
+                                          "grant it on the scanner's console"})
+                return
+            user = str((me.get("account") or {}).get("username") or me.get("subject") or "")[:64]
+            session = state.add_account_session(data, user, roles)
+            self._headers(200, "application/json; charset=utf-8", 2, {
+                "Set-Cookie": f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/"})
+            self.wfile.write(b"{}")
+
+        def _logout(self) -> None:
+            sid, sess = self._session()
+            if sess is not None:
+                with state.lock:
+                    state.sessions.pop(sid, None)
+                if sess.get("kind") == "account" and sess.get("refresh"):
+                    scanner_call(state, "POST", "/auth/logout", {"refresh_token": sess["refresh"]})
+            self._headers(204, "text/plain", 0, {"Set-Cookie": f"{COOKIE}=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/"})
 
         def do_GET(self):
             if not self._host_ok():
@@ -426,8 +729,17 @@ def make_handler(state: State):
                 return
             if not self._session_ok():
                 return
+            if u.path == "/api/me":
+                self._json(200, {"kind": self.sess["kind"], "user": self.sess["user"],
+                                 "roles": self.sess["roles"], "admin": self._is_admin()})
+                return
             if u.path == "/api/allowlist":
                 self._json(200, state.allowlist())
+                return
+            if u.path == "/api/threads":
+                self._threads()
+                return
+            if u.path == "/api/events" and not self._thread_ok((parse_qs(u.query).get("thread_id") or [""])[0]):
                 return
             m = REPORT_PATH_RE.fullmatch(u.path)
             if m and ".." not in m.group(1):
@@ -443,7 +755,7 @@ def make_handler(state: State):
             """A scan report, fetched by the backend with the chatbot's token (the scanner checks
             that the report is this chatbot's). HTML opens inline under the report CSP (no scripts),
             md/json/docx download as <session_id>.<ext>."""
-            status, body, ctype = backend_raw(state, f"/api/report?{urlencode({'id': session_id, 'file': filename})}")
+            status, body, ctype = backend_raw(state, f"/api/report?{urlencode({'id': session_id, 'file': filename, 'tenant': self._owner()})}")
             if status != 200:
                 self._json(404 if status in (401, 403, 404) else 502,
                            {"error": "report not found" if status in (401, 403, 404) else "scanner unavailable"})
@@ -483,19 +795,39 @@ def make_handler(state: State):
             if self.path == "/login":
                 self._login()
                 return
+            if self.path in ("/login/account", "/login/mfa"):
+                self._account_login(self.path == "/login/mfa")
+                return
+            if self.path == "/logout":
+                self._logout()
+                return
             if not self._session_ok():
                 return
             if state.restarting and self.path != "/api/allowlist":
                 self._json(503, {"error": RESTARTING_TEXT, "restarting": True})
                 return
             if self.path.startswith("/api/upload?"):
-                self._upload()
+                tid = (parse_qs(urlsplit(self.path).query).get("thread_id") or [""])[0]
+                if self._thread_ok(tid) and self._account_gate("/api/upload", b""):
+                    self._upload()
                 return
             if not self.headers.get("Content-Type", "").startswith("application/json"):
                 self._json(415, {"error": "JSON only"})
                 return
             length = min(int(self.headers.get("Content-Length") or 0), 64_000)
             raw = self.rfile.read(length)
+            try:
+                named = json.loads(raw or b"{}")
+                tid = str(named.get("thread_id") or "") if isinstance(named, dict) else ""
+            except (ValueError, json.JSONDecodeError):
+                named, tid = None, ""
+            if not self._thread_ok(tid):
+                return
+            if isinstance(named, dict) and tid:  # the backend scopes scans and reports to this tenant
+                named["tenant"] = self._owner()
+                raw = json.dumps(named).encode()
+            if not self._account_gate(self.path, raw):
+                return
             if self.path == "/api/allowlist":
                 self._allowlist(raw)
                 return
@@ -508,8 +840,6 @@ def make_handler(state: State):
         def _upload(self) -> None:
             """Raw .zip (MIME + size + signature checked here, again in the backend and on the
             scanner), forwarded with ?thread_id=&filename=."""
-            from urllib.parse import parse_qs
-
             ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
             if ctype not in ZIP_TYPES:
                 self._json(415, {"error": "only .zip archives (application/zip) are accepted"})
@@ -520,7 +850,7 @@ def make_handler(state: State):
                 return
             q = parse_qs(urlsplit(self.path).query)
             query = urlencode({"thread_id": (q.get("thread_id") or [""])[0][:64],
-                               "filename": (q.get("filename") or [""])[0][:120]})
+                               "filename": (q.get("filename") or [""])[0][:120], "tenant": self._owner()})
             self._json(*backend_call(state, "POST", f"/api/upload?{query}", self.rfile.read(length),
                                      content_type=ctype, timeout=150))
 
@@ -586,6 +916,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=8800, help="UI port (default 8800)")
     ap.add_argument("--backend-port", type=int, default=8801, help="chatbot API port (default 8801)")
     ap.add_argument("--scanner-port", type=int, default=0, help="scanner port (default: a free port)")
+    ap.add_argument("--scanner-host", default=os.environ.get("SCANNER_HOST") or "127.0.0.1",
+                    help="where the scanner listens (default 127.0.0.1; 0.0.0.0 publishes its console too, "
+                         "as the all-in-one container does)")
     ap.add_argument("--allow", action="append", default=None, metavar="HOST_OR_URL",
                     help="hosts allowed from the start (repeatable; default CHATBOT_ALLOW in .env). "
                          "More can be added in the UI.")
@@ -621,7 +954,7 @@ def main(argv: list[str] | None = None) -> int:
                         print(f"[ui] {exc}", file=sys.stderr)
                         return 2
             scanner_llm = not (a.no_scanner_llm or env.get("CHATBOT_NO_SCANNER_LLM", "").lower() == "true")
-            scanner = Scanner(a.scanner_port or free_port(), hosts, scanner_llm)
+            scanner = Scanner(a.scanner_port or free_port(), hosts, scanner_llm, a.scanner_host)
             print(f"[ui] starting the scanner on {scanner.base} in the background (allowed: "
                   f"{', '.join(hosts) or 'demo app only'}{'' if scanner_llm else '; without its own LLM steps'}) - "
                   f"log: {LOGS / 'chatbot-scanner.log'}; MCP shows red until it is up", file=sys.stderr, flush=True)

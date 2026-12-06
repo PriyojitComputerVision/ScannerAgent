@@ -42,8 +42,28 @@
       </div>
     </div>
     <div class="conn" id="conn">connecting&hellip;</div>
+    <span class="who" id="who" hidden></span>
+    <button type="button" id="sign-out" class="ghost" hidden>Sign out</button>
     <button type="button" id="new-chat" class="ghost">New chat</button>
   </header>
+
+  <section class="signin" id="signin" hidden aria-label="Sign in">
+    <div class="signin-card">
+      <h2>Sign in to the MCP chat</h2>
+      <p class="muted small">Use your ScopeGuard account (user name or e-mail). New accounts wait for an admin's approval, and the chat needs the <b>mcp_user</b> role (or admin). The operator can also open the link printed by serve_ui.py.</p>
+      <form id="signin-form" autocomplete="on">
+        <label>User name or e-mail<input id="si-user" autocomplete="username" maxlength="254" spellcheck="false" required></label>
+        <label>Password<input id="si-pass" type="password" autocomplete="current-password" maxlength="256" required></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <form id="signin-mfa" autocomplete="off" hidden>
+        <label>Code from your authenticator app (or a recovery code)<input id="si-code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required></label>
+        <button type="submit">Verify</button>
+        <button type="button" class="ghost" id="si-back">Back</button>
+      </form>
+      <p class="signin-error" id="si-error" role="alert"></p>
+    </div>
+  </section>
 
   <section class="allow" aria-label="Allowed targets">
     <span class="allow-label">Allowed targets</span>

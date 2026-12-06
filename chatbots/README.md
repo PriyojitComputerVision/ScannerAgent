@@ -214,6 +214,24 @@ The page is protected like the main console:
 - host names are strictly validated (no user info, no wildcards);
 - the browser never sees a token.
 
+## Signing in: operator link or a scanner account
+
+The page has two ways in:
+
+- **The launch link** (`#code=...`, single use, 10 minutes) signs in the operator, who has admin rights.
+- **A scanner account.** Use your user name or e-mail and your password, then the MFA code if MFA is on.
+  - The page server calls the scanner's `/auth/login` itself and keeps the account's tokens server-side. The browser gets only an HttpOnly session cookie.
+  - Only approved accounts with the **`mcp_user`** or **`admin`** role get in. Any other account is refused, and the session the scanner just opened for it is ended.
+
+Rules for accounts (the scanner's `ACCOUNTS_*` settings apply):
+
+- Each chat message uses one message of the account's daily MCP chat allowance (`ACCOUNTS_DAILY_MCP_MESSAGES`). Past it, the page shows "allowance used" and the message never reaches the model.
+- Approving a `start_scan` / `start_demo_scan` uses the account's daily scan (`ACCOUNTS_DAILY_SCANS`), the same allowance the console, MCP and A2A count against. Rejecting costs nothing.
+- The allowlist, the LLM switch and the MCP switches are for admins only (the operator, or an admin account).
+- A disabled, deleted or signed-out account is sent back to the sign-in form on its next action.
+
+Accounts are created on the scanner's console (sign-up plus admin approval) or with `uv run pentest-auth users add`. See "User accounts, admin panel and MFA" in the main README.
+
 ### Terminal instead of the browser (optional)
 
 ```powershell

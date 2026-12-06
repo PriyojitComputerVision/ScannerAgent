@@ -45,6 +45,7 @@ os.environ["SYSTEM_TRUST_STORE"] = "false"  # tests never depend on this machine
 os.environ["LLM_PROVIDER"] = "groq"  # a local .env set to openrouter must not change the tests
 os.environ["OPENROUTER_API_KEY"] = ""
 os.environ["LLM_CALLS_DB"] = str(_TMP_ROOT / "llm" / "llm_calls.sqlite")  # never the real counter
+os.environ["LLM_CALLS_BACKEND"] = "sqlite"  # never the real Postgres counter
 os.environ.setdefault("LLM_SUMMARY_DELAY_SECONDS", "0")  # tests that need the gap set it themselves
 os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 os.environ["LANGSMITH_TRACING"] = "false"
@@ -67,7 +68,19 @@ os.environ.setdefault("JWT_PRIVATE_KEY_PATH", str(_TMP_ROOT / "keys" / "jwt_priv
 os.environ.setdefault("JWT_PUBLIC_KEY_PATH", str(_TMP_ROOT / "keys" / "jwt_public.pem"))
 os.environ.setdefault("AUTH_CLIENTS_FILE", str(_TMP_ROOT / "keys" / "clients.json"))
 os.environ["ABAC_SUBJECTS_FILE"] = str(_TMP_ROOT / "keys" / "abac_subjects.json")  # never the real one
+os.environ["BOT_BYPASS_FILE"] = str(_TMP_ROOT / "keys" / "bot_bypass.json")  # never the real one
 os.environ["AUTH_CLIENT_SECRET"] = ""
+# User accounts: a temp SQLite store and key file, never the real (Neon) store; no Neon Auth.
+os.environ["ACCOUNTS_BACKEND"] = "sqlite"
+os.environ["ACCOUNTS_POSTGRES_URL"] = ""
+os.environ["ACCOUNTS_DB"] = str(_TMP_ROOT / "accounts" / "accounts.sqlite3")
+os.environ["ACCOUNTS_KEY_FILE"] = str(_TMP_ROOT / "keys" / "accounts.key")
+os.environ["NEON_AUTH_URL"] = ""
+os.environ["NEON_AUTH_JWKS_URL"] = ""
+for _name, _value in {"ACCOUNTS_ENABLED": "true", "ACCOUNTS_SIGNUP_ENABLED": "true", "ACCOUNTS_SIGNUP_ROLE": "scanner",
+                      "ACCOUNTS_SIGNUP_APPROVAL": "true", "ACCOUNTS_MAX_USERS": "3", "ACCOUNTS_DAILY_SCANS": "1",
+                      "ACCOUNTS_DAILY_MCP_MESSAGES": "1", "ACCOUNTS_USERS_USE_SERVER_LLM": "false"}.items():
+    os.environ[_name] = _value  # a local .env must not change the account tests
 os.environ["CODE_UPLOAD_DIR"] = str(_TMP_ROOT / "uploads")
 # Code checks and uploads use the process sandbox in tests; never a real cluster.
 os.environ["SANDBOX_BACKEND"] = "process"
@@ -168,6 +181,14 @@ def _reset_backend_rate_limits():
     from pentest_agent import llm, websocket_server
 
     websocket_server.http_limiter.reset()
+    from pentest_agent import account_routes, accounts
+
+    account_routes.reset_limits()
+    accounts.reset_caches()
+    store = accounts.db_path()
+    for suffix in ("", "-wal", "-shm"):  # every test starts with an empty account store
+        Path(f"{store}{suffix}").unlink(missing_ok=True)
+    websocket_server.LIVE_WS_SCANS.clear()
     websocket_server.ws_queue.reset()
     websocket_server.http_queue.reset()
     llm.reset_rate_limit_cooldown()

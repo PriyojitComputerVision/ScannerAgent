@@ -152,7 +152,9 @@ def test_the_chatbots_copy_writes_the_same_tables(counter):
     spec = importlib.util.spec_from_file_location("chatbot_llm_quota", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    assert mod.reserve(settings.llm_calls_path(), "groq", 0) == -1  # no cap: still counted
+    kid = mod.key_id(settings.groq_api_key)                     # the same key hash as the server's
+    assert kid == llm_quota.key_id(settings.groq_api_key)
+    assert mod.reserve(settings.llm_calls_path(), "groq", 0, kid) == -1  # no cap: still counted
     llm_quota.reserve("groq", via="mcp")
     u = llm_quota.usage()
     assert u["by_via"]["chatbot"] == 1 and u["by_via"]["mcp"] == 1 and llm_quota.used("groq") == 2
@@ -162,17 +164,13 @@ def test_the_chatbots_copy_writes_the_same_tables(counter):
 def test_console_switch_api_takes_no_llm_and_shows_the_counts(counter, monkeypatch):
     from fastapi.testclient import TestClient
 
-    from pentest_agent import web_ui, websocket_server
+    from pentest_agent import websocket_server
 
-    monkeypatch.setattr(web_ui, "_scan_running", lambda: False)
     client = TestClient(websocket_server.app)
     llm_quota.reserve("groq", via="mcp")
     r = client.post("/api/llm/provider", json={"provider": "none"})
     assert r.status_code == 200 and r.json()["mode"] == "none" and r.json()["available"] is False
     assert r.json()["usage_today"]["by_via"]["mcp"] == 1
-    monkeypatch.setattr(web_ui, "_scan_running", lambda: True)
-    assert client.post("/api/llm/provider", json={"provider": "groq"}).status_code == 409
-    monkeypatch.setattr(web_ui, "_scan_running", lambda: False)
     assert client.post("/api/llm/provider", json={"provider": "groq"}).json()["mode"] == "groq"
     u = client.get("/api/llm/usage", params={"days": 7})
     assert u.status_code == 200 and u.json()["total"] == 1 and u.json()["days"] == 7
@@ -194,10 +192,10 @@ def test_both_counter_tables_exist_from_the_start_without_any_call(monkeypatch, 
     db = tmp_path / "fresh" / "llm_calls.sqlite"
     monkeypatch.setattr(settings, "llm_calls_db", str(db))
     assert not db.exists()
-    assert llm_quota.ensure_db() == db
+    assert llm_quota.ensure_db() == f"sqlite:{db}"
     with closing(sqlite3.connect(db)) as conn:  # a plain query, as an operator would run it
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        assert {"llm_calls", "llm_calls_by_via"} <= tables
+        assert {"llm_calls_by_key", "llm_calls_by_via"} <= tables
         assert conn.execute("SELECT * FROM llm_calls_by_via").fetchall() == []
 
 

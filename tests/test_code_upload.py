@@ -16,7 +16,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from pentest_agent import code_upload, rbac, websocket_server
 from pentest_agent.config import settings
 from pentest_agent.mcp_server import server as mcp_mod
-from scopeguard import audit, codescan, k8s
+from scopeguard import audit, codescan, k8s, limits
 
 # The real bring-up, captured before conftest stubs it per test.
 _REAL_BOOTSTRAP = k8s.bootstrap
@@ -684,3 +684,42 @@ def test_sandbox_autodetect_leaves_an_explicit_process_backend_alone(monkeypatch
     assert code_upload.autodetect_sandbox() == {"configured_backend": "process", "tools": {"kubectl": False,
                                                 "docker": False}, "changed": False, "backend": "process",
                                                 "reason": "SANDBOX_BACKEND=process"}
+
+
+@pytest.mark.parametrize("failure", ["pod_error", "kubectl_error"])
+def test_failed_kubernetes_job_falls_back_to_the_python_process_sandbox(monkeypatch, failure):
+    """A Job that fails for another reason than memory (e.g. a module missing in the pod) is run again
+    in the Python process sandbox: the code is still analysed, sandboxed, and the report says why."""
+    monkeypatch.setattr(k8s, "cluster_status", lambda cfg: (True, "ok"))
+
+    def failing_job(stdin, **kw):
+        if failure == "kubectl_error":
+            raise k8s.K8sError("Job pod terminated: Error (exit 1)")
+        return limits.RunResult(1, "", "ModuleNotFoundError: No module named 'scopeguard.bypass'",
+                                reason="Error")
+
+    monkeypatch.setattr(k8s, "run_job", failing_job)
+    out = codescan.scan_archive(_zip(), backend="kubernetes", timeout=120)
+    assert out["sandbox"]["kind"] == "process" and out["sandbox"]["fallback_expected"] is False
+    assert "Kubernetes job failed" in out["sandbox"]["fallback_reason"]
+    assert [a["outcome"] for a in out["sandbox"]["attempts"]] == ["error", "ok"]
+    assert out["stats"]["source_files"] >= 1
+
+
+def test_required_kubernetes_never_falls_back(monkeypatch):
+    monkeypatch.setattr(k8s, "cluster_status", lambda cfg: (True, "ok"))
+    monkeypatch.setattr(k8s, "run_job", lambda stdin, **kw: limits.RunResult(1, "", "boom", reason="Error"))
+    with pytest.raises(codescan.CodescanError, match="analyzer exited 1"):
+        codescan.scan_archive(_zip(), backend="kubernetes", require_kubernetes=True, timeout=120)
+
+
+def test_analyzer_configmap_ships_every_scopeguard_module_the_code_imports():
+    shipped = set(k8s.analyzer_modules())
+    assert set(k8s.ANALYZER_MODULES) <= shipped and "bypass" in shipped
+    here = os.path.dirname(k8s.__file__)
+    for mod in shipped:
+        with open(os.path.join(here, f"{mod}.py"), encoding="utf-8") as fh:
+            missing = k8s._scopeguard_imports(fh.read()) - shipped
+        assert not {m for m in missing if os.path.isfile(os.path.join(here, f"{m}.py"))}, (mod, missing)
+    assert k8s._scopeguard_imports("from scopeguard import a, b\nimport scopeguard.c\nfrom . import d\n"
+                                   "from .e import f\nfrom scopeguard.g import h\n") == {"a", "b", "c", "d", "e", "g"}

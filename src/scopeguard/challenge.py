@@ -5,7 +5,8 @@ Security Checkpoint (``x-vercel-mitigated: challenge``, 403 + Retry-After), Clou
 challenge (``cf-mitigated: challenge``, "Just a moment..."). Such a page has no links and its headers
 belong to the firewall, so a crawl that only sees it covers nothing of the app. The scanner reports
 that plainly and never tries to get around the challenge (no solving, no evasion): the owner allows
-the scanner in the firewall, or waits and scans again.
+the scanner in the firewall (an IP rule, or an owner bypass header: :mod:`scopeguard.bypass`), or waits
+and scans again.
 """
 from __future__ import annotations
 
@@ -28,6 +29,8 @@ HOW_TO_FIX = {
              "scanner's IP address"),
     CLOUDFLARE: "in Cloudflare add a WAF skip rule for the scanner's IP address",
 }
+OWNER_BYPASS = ("or give the scanner an owner bypass header (`pentest-auth bypass add <host>` creates the "
+                "secret and shows the firewall rule that skips the challenge for it)")
 
 
 def bot_challenge(status: int | None, headers: Mapping[str, str] | None, body: str = "") -> str | None:
@@ -44,9 +47,14 @@ def bot_challenge(status: int | None, headers: Mapping[str, str] | None, body: s
     return None
 
 
-def red_flag(provider: str, challenged: int, fetched: int, where: str = "Recon") -> str:
+def red_flag(provider: str, challenged: int, fetched: int, where: str = "Recon", bypass_sent: bool = False) -> str:
     """One plain sentence for the report (an error: the site's firewall refused the scan)."""
-    fix = HOW_TO_FIX.get(provider, "allow the scanner's IP address in the site's firewall")
+    if bypass_sent:  # the owner's header went out and the firewall still challenged: the rule does not match
+        fix = ("check the firewall rule for the owner bypass header: it was sent with every request, but no rule "
+               "skipped the challenge for it (header name and value must match exactly, and the rule must be "
+               "published)")
+    else:
+        fix = HOW_TO_FIX.get(provider, "allow the scanner's IP address in the site's firewall") + ", " + OWNER_BYPASS
     return (f"{where}: the site answered {challenged} of {fetched} page request(s) with a bot-protection "
             f"challenge ({provider}), so its firewall refused the scan: the app itself was not crawled and "
             f"no findings were taken from the challenge page. To scan it, {fix}, or wait until the "

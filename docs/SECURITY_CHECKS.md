@@ -266,12 +266,14 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 |---|---|
 | `tests/test_a2a_server.py` | A2A endpoint and the MCP/A2A mounts inside pentest-agent (stubbed graph: no network, no LLM). |
 | `tests/test_abac.py` | ABAC on top of RBAC (pentest_agent/abac.py): per-subject attributes from ABAC_SUBJECTS_FILE. |
+| `tests/test_accounts.py` | User accounts: sign-up, login, lockout, TOTP MFA, quotas, personal LLM keys, Neon Auth, admin panel. |
 | `tests/test_admission.py` | Server-wide admission queues (pentest_agent/admission.py) and their use in the WebSocket endpoint and HTTP middleware. |
 | `tests/test_api_auth.py` | API authentication (RS256 JWT, auto refresh) and RBAC, at the API and in the agents. |
 | `tests/test_archive_safety.py` | Uploaded archives: hostile entries are flagged and never extracted; only text files the analyzer reads are written, inside the extraction folder. |
 | `tests/test_audit.py` | Audit log: hash chain, HMAC, report hashes, redaction, the graph's last node, server-side records for requests that never reach the graph, API and CLIs. |
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
+| `tests/test_bot_bypass.py` | Owner bypass headers for bot-protected sites: sent only to that host, only over https, never shown. |
 | `tests/test_bot_challenge.py` | A site behind a bot-protection challenge (Vercel Security Checkpoint, Cloudflare managed challenge) is reported as such: the challenge page is not crawled as the app, gives no findings, and a red flag (error level) says why and how the owner can let the scanner in. Nothing tries to get around it. Local server only. |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
 | `tests/test_checkpointer_backends.py` | Checkpoint stores: Postgres, SQLite or memory, with "auto" falling back in that order, never leaking the database password. A real Postgres round trip runs when SCOPEGUARD_TEST_POSTGRES_URL is set (CI). |
@@ -304,9 +306,11 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_guardrails.py` | Pre-run guardrail: authorization, scope (host + www + extra domains), untrusted-content wrapping. |
 | `tests/test_hitl_auth.py` | SSO / MFA sign-in with a human in the loop (LangGraph interrupt). |
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
+| `tests/test_js_paths.py` | Pages named only inside the site's own JavaScript are crawled too (scopeguard.jspaths + recon). Local server only; scripts are read, never executed, and never counted as pages. |
 | `tests/test_js_secret_precision.py` | A client-side secret is reported once and only when it looks like one: an event table entry such as access_token: "access_token" (Supabase realtime) is a name, not a secret; the DAST engine's JS check and the sandbox check name the same rule on the same line, which dedupe merges into one finding. |
 | `tests/test_k8s_sandbox.py` | Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally. |
 | `tests/test_k8s_shutdown.py` | Server exit closes the Kubernetes sandbox at once: running kubectl / kind / docker commands end, this server's Jobs and pods are deleted, a half-made kind cluster is removed, and the kind node is stopped when no other ScopeGuard server on this host uses it (no real cluster: commands are faked). |
+| `tests/test_live_feed.py` | Live follow: another tab (same account, or an admin) watches a console scan as it runs. |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |

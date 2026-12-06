@@ -87,7 +87,10 @@ def test_favicon_is_a_png():
 # ----------------------------------------------------------------- demo login
 def test_meta_is_public_and_minimal(auth_on):
     c = TestClient(app)
-    assert c.get("/ui/meta").json() == {"auth_enabled": True, "demo_login": False}
+    meta = c.get("/ui/meta").json()
+    assert {k: meta[k] for k in ("auth_enabled", "demo_login")} == {"auth_enabled": True, "demo_login": False}
+    assert set(meta) == {"auth_enabled", "demo_login", "accounts"}  # no names, no counts
+    assert set(meta["accounts"]) <= {"enabled", "signup", "approval", "password_min_length", "email"}
     web_ui.arm_demo_login(["admin"])
     assert c.get("/ui/meta").json()["demo_login"] is True
 

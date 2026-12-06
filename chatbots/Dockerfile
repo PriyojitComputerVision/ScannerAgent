@@ -1,19 +1,17 @@
-# ScopeGuard MCP chatbot, all in one container: scanner (pentest-agent) + chatbot backend
-# + browser UI, started by chatbots/ui/serve_ui.py, exactly like running it locally.
+# ScopeGuard all in one container: the scanner agent (pentest-agent, its console + MCP + A2A) and
+# the MCP chatbot (backend + chat page), started together by chatbots/ui/serve_ui.py.
 #
 # Build (context = repo root):
-#   docker build -f chatbots/Dockerfile -t scopeguard-chatbot .
+#   docker build -f chatbots/Dockerfile -t scopeguard .
 #
-# Run (UI published on loopback only; .env files and keys mounted read-only, never baked in):
-#   docker run --rm -p 127.0.0.1:8800:8800 \
-#     -v "$PWD/.env:/app/.env:ro" \
-#     -v "$PWD/chatbots/mcp_chatbot/.env:/app/chatbots/mcp_chatbot/.env:ro" \
-#     -v "$PWD/keys:/app/keys:ro" \
-#     -v "$PWD/data/reports:/app/data/reports" \
-#     scopeguard-chatbot [--allow your-site.example ...] [--no-scanner-llm]
+# Run (both ports on loopback only; .env files and keys mounted read-only, never baked in):
+#   docker run --rm -p 127.0.0.1:8765:8765 -p 127.0.0.1:8800:8800 #     -v "$PWD/.env:/app/.env:ro" #     -v "$PWD/chatbots/mcp_chatbot/.env:/app/chatbots/mcp_chatbot/.env:ro" #     -v "$PWD/keys:/app/keys:ro" #     -v "$PWD/data/reports:/app/data/reports" #     scopeguard [--allow your-site.example ...] [--no-scanner-llm]
 #
-# Open the LAUNCH LINK printed in the log (single use, 10 minutes). Allowed targets can
-# be added in the UI. The scanner listens on 127.0.0.1 inside the container only.
+#   http://127.0.0.1:8765/  scanner console: sign in with your account (sign-up waits for an admin)
+#   http://127.0.0.1:8800/  MCP chat: the LAUNCH LINK in the log (single use, 10 minutes) or an account
+#                           with the mcp_user or admin role
+# Allowed targets are added on the chat page (admins); changing them restarts the scanner, so a
+# console scan running at that moment is checkpointed and can be resumed.
 
 FROM python:3.12-slim
 
@@ -25,10 +23,13 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
     UV_NO_SYNC=1 \
-    CHATBOT_UI_HOST=0.0.0.0
+    CHATBOT_UI_HOST=0.0.0.0 \n    SCANNER_HOST=0.0.0.0
 
 WORKDIR /app
 RUN useradd --create-home --uid 10001 app
+
+# git: source code from a git link at the SAST step (pentest_agent/code_source.py: hardened shallow clone).
+RUN apt-get update  && apt-get install -y --no-install-recommends git ca-certificates  && rm -rf /var/lib/apt/lists/*
 
 # Dependencies first (cached layers): the scanner (MCP 2.x) and the chatbot (MCP 1.x client)
 # each get their own venv.
@@ -50,9 +51,9 @@ RUN mkdir -p keys data/reports data/checkpoints data/logs data/audit \
     && chown -R app:app /app
 
 USER app
-EXPOSE 8800
+EXPOSE 8765 8800
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=5 \
-    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8800/app.css', timeout=4)"]
+    CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8800/app.css', timeout=4); u.urlopen('http://127.0.0.1:8765/healthz', timeout=4)"]
 
-ENTRYPOINT ["uv", "run", "--project", "chatbots/mcp_chatbot", "python", "chatbots/ui/serve_ui.py", "--no-browser"]
+ENTRYPOINT ["uv", "run", "--project", "chatbots/mcp_chatbot", "python", "chatbots/ui/serve_ui.py", "--no-browser", "--scanner-port", "8765"]
