@@ -205,6 +205,9 @@ def _clear_ttl_caches():
 
     llm_budget.reset()
     llm_pacer.reset()
+    from pentest_agent import llm_delegation
+
+    llm_delegation.reset()
     from pentest_agent import llm_quota
 
     llm_quota.reset()

@@ -346,6 +346,45 @@ def test_scan_policy_tells_an_account_its_llm_source(monkeypatch):
     assert ScanService._my_llm(rbac.Principal(sub="mcp", roles=["admin"])) is None
 
 
+def test_chat_page_scans_run_on_the_accounts_own_key_through_a_delegation():
+    """The MCP chat page's scans run as the chatbot: a single-use delegation (issued only while the
+    account's source is own) makes the scan count against the account, unlimited, and use its key."""
+    import asyncio
+
+    from pentest_agent import llm_delegation, rbac
+    from pentest_agent.scan_service import ScanService
+
+    accounts.create_user("oli", GOOD, ["scanner", "mcp_user"])
+    key = "gsk_" + "o" * 40
+    accounts.save_llm_key("oli", "groq", "openai/gpt-oss-20b", key, check=_passed("groq", "openai/gpt-oss-20b"))
+    chatbot = rbac.Principal(sub="mcp-chatbot", roles=["admin"])
+    target = type("T", (), {"target_label": "https://demo.invalid/"})()
+    tokens = llm_delegation.issue("user:oli", 3)
+    assert len(set(tokens)) == 3 and all(llm_delegation.looks_valid(t) for t in tokens)
+    service = ScanService.__new__(ScanService)
+    for t in tokens:   # three scans, one allowance a day: all on the own key, none refused
+        owner, taken = asyncio.run(service._redeem_delegation(t, chatbot, target))
+        assert owner == {"sub": "user:oli", "roles": ["scanner", "mcp_user"]} and taken["llm_source"] == "own"
+    assert accounts.quota_view("oli", ["scanner"])["own_used"]["mcp_scan"] == 3
+    with pytest.raises(accounts.AccountError, match="unknown, used or expired"):   # single use
+        asyncio.run(service._redeem_delegation(tokens[0], chatbot, target))
+    with pytest.raises(accounts.AccountError, match="only for the MCP chat page"):   # never by an account
+        asyncio.run(service._redeem_delegation(llm_delegation.issue("user:oli")[0],
+                                               rbac.Principal(sub="user:oli", roles=["scanner"]), target))
+    state = {"principal": chatbot.state_dict(), "llm_owner": {"sub": "user:oli", "roles": ["scanner"]}}
+    assert llm.context_from_state(state)["principal"]["sub"] == "user:oli"
+    with llm.scan_context(**llm.context_from_state({**state, "llm_source": "own"})):
+        assert llm.using_own_key() and settings.llm_api_key == key
+
+
+def test_delegations_expire(monkeypatch):
+    from pentest_agent import llm_delegation
+
+    token = llm_delegation.issue("user:x")[0]
+    monkeypatch.setattr(llm_delegation.time, "time", lambda: 10**12)
+    assert llm_delegation.redeem(token) is None and llm_delegation.redeem("sgd_short") is None
+
+
 def test_a_scan_keeps_the_llm_source_it_started_with(monkeypatch):
     monkeypatch.setattr(settings, "llm_enabled", True)
     monkeypatch.setattr(settings, "groq_api_key", "gsk_server_key_000000000000")

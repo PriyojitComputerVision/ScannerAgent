@@ -805,7 +805,7 @@ admin exists nothing is asked again.
 - **My key** (a saved, checked Groq or OpenRouter key): your console scans and your MCP / A2A client scans have **no daily allowance**. Your provider's own limits apply, and its 429s are handled as usual. They are counted apart (the profile shows "N on my key today, no limit").
 - **System LLM:** the server's LLM with the normal daily allowances. Today's count is exactly where it was, because scans on your key never used it up.
 - Each scan keeps the source it started with. A switch applies to your next scan. A scan started on your key keeps using it even if you switch, and if you delete the key it finishes without LLM; it never moves to the server's LLM.
-- Scans started from the MCP chat page run through the chatbot on the server's LLM, so they always use the daily MCP scan allowance. Chat messages keep their allowance too.
+- Scans approved on the MCP chat page follow the same choice. With **My key**, the page server asks the scanner for one single-use delegation per approved start (valid 10 minutes, never the key itself). The chatbot passes it in the `start_scan` call; the model never sees it. The scanner then runs that scan on your own key and counts it without a daily limit. Chat messages use the chat's own LLM and keep their allowance.
 
 **MFA.**
 

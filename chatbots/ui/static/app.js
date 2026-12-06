@@ -1274,7 +1274,7 @@ setReady('starting'); // locked until info() hears from the chatbot
 
 // ---------------------------------------------------------------- profile (person symbol)
 // Today's allowances and the account's LLM source (own key = no daily limit on console and
-// MCP client scans; system = the server's LLM and the allowances). Stored by the scanner.
+// MCP client scans, also the scans approved in this chat; system = the server's LLM and the allowances).
 const profileBox = document.getElementById('profile');
 const profileBtn = document.getElementById('who');
 function profileError(text) { document.getElementById('profile-error').textContent = text ? String(text).slice(0, 300) : ''; }

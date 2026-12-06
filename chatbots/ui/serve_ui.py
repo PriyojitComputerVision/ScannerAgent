@@ -36,9 +36,9 @@ allowlist, LLM and MCP switches are for admins (the operator link or an admin ac
 Profile (the person symbol): GET /api/profile shows the account's allowances today and its LLM
 source; POST /api/profile/llm-source {source: own|system} stores the choice on the scanner (the same
 setting as the console's profile); My LLM key: POST /api/profile/llm-key/test and /api/profile/llm-key
-{provider, model, api_key} (the scanner checks the key, then stores it sealed), /api/profile/llm-key/delete. The chat page's scans run as the chatbot on the server's LLM, so
-they keep the daily MCP scan allowance whatever the source; "own" frees the account's console and
-MCP client scans.
+{provider, model, api_key} (the scanner checks the key, then stores it sealed), /api/profile/llm-key/delete. With source "own", approving a start mints one single-use delegation per start
+(POST /api/account/llm-delegation); the chatbot passes it in the start call, so the scanner runs
+the scan on the account's own key and counts it without a daily limit. System: the allowance.
 """
 from __future__ import annotations
 
@@ -758,6 +758,14 @@ def make_handler(state: State):
             status, data = scanner_call(state, "GET", "/api/account", None, token)
             if status != 200 or not starts:
                 return status, data
+            if (data.get("quota") or {}).get("llm_source") == "own":
+                # the account's own LLM key: one single-use delegation per approved start; the scanner
+                # runs those scans on the account's key and counts them (no daily limit) when it starts them
+                status, minted = scanner_call(state, "POST", "/api/account/llm-delegation", {"count": starts}, token)
+                tokens = minted.get("tokens") if status == 200 else None
+                if isinstance(tokens, list) and len(tokens) == starts:
+                    self.delegations = [str(t) for t in tokens]
+                    return 200, {}
             scan = (data.get("quota") or {}).get("mcp_scan") or {}  # MCP scans: their own allowance
             if scan.get("limit") and (scan.get("left") or 0) < starts:
                 return 429, {"detail": f"your daily allowance of {scan['limit']} MCP scan"
@@ -937,9 +945,14 @@ def make_handler(state: State):
                 return
             if isinstance(named, dict) and tid:  # the backend scopes scans and reports to this tenant
                 named["tenant"] = self._owner()
+                named.pop("llm_delegations", None)  # set below by this server only, never by the browser
                 raw = json.dumps(named).encode()
+            self.delegations = []
             if not self._account_gate(self.path, raw):
                 return
+            if self.path == "/api/decide" and isinstance(named, dict):
+                named["llm_delegations"] = self.delegations  # own-key scans: one token per approved start
+                raw = json.dumps(named).encode()
             if self.path == "/api/allowlist":
                 self._allowlist(raw)
                 return

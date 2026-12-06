@@ -291,3 +291,15 @@ def test_settings_read_the_counter_store_only_from_the_main_env():
 
     sc.load_settings()
     assert llm_quota.backend() == "sqlite"          # conftest: LLM_CALLS_BACKEND=sqlite in the environment
+
+
+def test_delegations_are_held_per_conversation_and_taken_once():
+    import scopeguard_common as sc
+
+    sc.reset_tenancy()
+    good = "sgd_" + "a" * 40
+    sc.hold_delegations("t1", [good, "not-a-token", 7])
+    assert sc.take_delegation("t2") is None
+    assert sc.take_delegation("t1") == good and sc.take_delegation("t1") is None
+    sc.hold_delegations("t1", None)
+    assert sc.take_delegation("t1") is None

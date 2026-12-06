@@ -51,6 +51,10 @@ class FakeScanner:
         if path == "/auth/logout":
             return 200, {}
         user = (token or "").split("|")[-1]
+        if path == "/api/account/llm-delegation":
+            if getattr(self, "source", "system") != "own":
+                return 200, {"tokens": [], "llm_source": "system"}
+            return 200, {"tokens": [f"sgd_{'t' * 30}{i}" for i in range(body["count"])], "llm_source": "own"}
         if path == "/api/account":
             return 200, {"roles": self.accounts.get(user, []), "account": {"username": user},
                          "quota": {"mcp_scan": {"limit": 1, "left": self.left["mcp_scan"]},
@@ -96,6 +100,8 @@ def page(monkeypatch):
 
     def backend_call(state, method, path, body=None, content_type="application/json", timeout=30):
         forwarded.append(path)
+        if path == "/api/decide":
+            fake.decide_bodies = [*getattr(fake, "decide_bodies", []), json.loads(body)]
         if path.startswith("/api/pending"):
             return 200, {"tools": ["start_scan"]}
         if path.startswith("/api/events"):
@@ -241,3 +247,21 @@ def test_profile_llm_key_settings_go_to_the_scanner_marked_mcp(page):
     status, res, _ = _req(port, "POST", "/api/profile/llm-key/delete", {}, cookie)
     assert status == 200 and res == {"deleted": True}
     assert not [p for p in forwarded if "llm-key" in p]
+
+
+def test_own_key_chat_scans_carry_delegations_and_skip_the_allowance(page):
+    """Source own: approving a start gets one delegation per start from the scanner and sends it with
+    the approval (the scanner counts the scan, no limit); the browser cannot set them itself."""
+    _mod, _state, port, fake, _forwarded = page
+    *_, cookie = _req(port, "POST", "/login/account", {"username": "agent", "password": "right-password"})
+    fake.left["mcp_scan"] = 0   # the system allowance is used up today
+    approve = {"thread_id": "t", "answers": [{"type": "approve"}], "llm_delegations": ["sgd_" + "x" * 30]}
+    status, _data, _ = _req(port, "POST", "/api/decide", approve, cookie)
+    assert status == 429                                  # system source: the allowance applies
+    fake.source = "own"
+    status, _data, _ = _req(port, "POST", "/api/decide", approve, cookie)
+    assert status == 200
+    sent = fake.decide_bodies[-1]["llm_delegations"]
+    assert sent == ["sgd_" + "t" * 30 + "0"]               # minted by the scanner, the browser's value dropped
+    time.sleep(1)
+    assert "/api/account/usage/chat-scan" not in fake.calls   # counted by the scanner when it starts the scan

@@ -766,6 +766,30 @@ def reset_tenancy() -> None:
         _THREAD_TENANT.clear()
         _TENANT_IDS.clear()
         _THREAD_STARTS.clear()
+        _THREAD_DELEGATIONS.clear()
+
+
+# Scans approved on the page by an account whose LLM source is "own": the page server asks the scanner
+# for one single-use delegation per approved start and sends them with the approval; each start_scan /
+# start_demo_scan call of that conversation takes one (tool_guard_middleware), so the scanner runs the
+# scan on the account's own key. Set only here, never by the model; never in the history or a log.
+_THREAD_DELEGATIONS: dict[str, list[str]] = {}
+DELEGATION_RE = re.compile(r"^sgd_[A-Za-z0-9_-]{20,76}$")
+
+
+def hold_delegations(thread_id: str, tokens: object) -> None:
+    good = [t for t in (tokens if isinstance(tokens, list) else []) if isinstance(t, str) and DELEGATION_RE.match(t)]
+    with _TENANT_LOCK:
+        if good:
+            _THREAD_DELEGATIONS[thread_id] = good[:5]
+        else:
+            _THREAD_DELEGATIONS.pop(thread_id, None)
+
+
+def take_delegation(thread_id: str | None) -> str | None:
+    with _TENANT_LOCK:
+        pending = _THREAD_DELEGATIONS.get(thread_id or "")
+        return pending.pop(0) if pending else None
 
 
 def scans_started(thread_id: str) -> int:
@@ -869,8 +893,10 @@ def tool_guard_middleware():
             # One key per approved tool call (its id is stable for that call), set here and never by the
             # model: a retried request returns the scan this call started, never a second one.
             # The UI's Scanner LLM | No LLM switch decides use_llm, never the model.
-            call = {**call, "args": {**apply_scanner_llm(call.get("args")),
-                                     "idempotency_key": idempotency_key("call", str(call.get("id") or ""))}}
+            args = {k: v for k, v in apply_scanner_llm(call.get("args")).items() if k != "llm_delegation"}
+            delegation = take_delegation(thread_id)  # the account's own LLM key (set by the page, never the model)
+            call = {**call, "args": {**args, "idempotency_key": idempotency_key("call", str(call.get("id") or "")),
+                                     **({"llm_delegation": delegation} if delegation else {})}}
             request = request.override(tool_call=call)
         try:
             result = await handler(request)
@@ -2167,6 +2193,7 @@ class ApiServer:
                     self._sign_in(body)
                     return
                 elif self.path == "/api/decide":
+                    hold_delegations(tid, body.get("llm_delegations"))  # own-key scans (page server only)
                     answers = body.get("answers")
                     if not isinstance(answers, list) or len(answers) != len(api.engine.pending.get(tid) or []):
                         self._reply(400, {"error": "one answer per pending request is required"})

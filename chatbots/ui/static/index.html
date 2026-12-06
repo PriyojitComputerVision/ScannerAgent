@@ -66,10 +66,10 @@
       </form>
       <fieldset class="llm-source" id="profile-source">
         <legend>LLM source for my scans</legend>
-        <label><input type="radio" name="profile-source" value="own" id="ps-own"><span><b>My key</b> <em id="ps-own-what">save a key first</em> &middot; no daily limit on my console and MCP client scans</span></label>
+        <label><input type="radio" name="profile-source" value="own" id="ps-own"><span><b>My key</b> <em id="ps-own-what">save a key first</em> &middot; no daily scan limit (console, this chat and MCP clients); your provider\'s own limits apply</span></label>
         <label><input type="radio" name="profile-source" value="system" id="ps-system"><span><b>System LLM</b> &middot; the server's LLM with the daily allowances, today's count as it stands</span></label>
       </fieldset>
-      <p class="muted small" id="profile-note">Saved with your account (the same setting as the console's profile). Scans started from this chat run through the chatbot on the server's LLM, so they use your daily MCP scan allowance either way. Your key is checked and stored sealed by the scanner; this page never keeps it.</p>
+      <p class="muted small" id="profile-note">Saved with your account (the same setting as the console's profile). With <b>My key</b>, scans you approve in this chat run on your own key too and need no daily allowance; a running scan keeps the source it started with. Chat messages use the chat's own LLM and keep their allowance. Your key is checked and stored sealed by the scanner; this page never keeps it.</p>
       <p class="signin-error" id="profile-error" role="alert"></p>
     </div>
   </section>
