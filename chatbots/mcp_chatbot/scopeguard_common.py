@@ -35,6 +35,7 @@ import urllib.request
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -264,13 +265,17 @@ def load_settings() -> Settings:
     # the same provider, key and model as the scanner: in this folder's .env or in the
     # environment they are ignored.
     llm_keys = ("GROQ_", "OPENROUTER_", "LLM_PROVIDER")
-    prefixes = (*llm_keys, "JWT_", "SCOPEGUARD_", "CHATBOT_", "PROBE_CONTEXT_CHUNK_CHARS", "LLM_SUMMARY_DELAY_SECONDS")
+    # The LLM call counter's store (llm_quota): the database URL only from the repo's main .env.
+    db_keys = ("ACCOUNTS_POSTGRES_URL", "CHECKPOINT_POSTGRES_URL")
+    prefixes = (*llm_keys, *db_keys, "LLM_CALLS_", "JWT_", "SCOPEGUARD_", "CHATBOT_", "PROBE_CONTEXT_CHUNK_CHARS", "LLM_SUMMARY_DELAY_SECONDS")
     env: dict[str, str] = {}
     for env_file in (REPO / ".env", HERE / ".env"):
         if env_file.is_file():
             env.update({k: v for k, v in dotenv_values(env_file).items()
-                        if v and k.startswith(prefixes) and not (env_file.parent == HERE and k.startswith(llm_keys))})
+                        if v and k.startswith(prefixes)
+                        and not (env_file.parent == HERE and k.startswith((*llm_keys, *db_keys)))})
     env.update({k: v for k, v in os.environ.items() if k.startswith(prefixes) and not k.startswith(llm_keys)})
+    llm_quota.configure(llm_quota.backend_from(env), llm_quota.postgres_url_from(env))
 
     def path(key: str, default: str) -> Path:
         p = Path(env.get(key) or default)
@@ -378,7 +383,7 @@ def _openrouter_llm(s: Settings, max_tokens: int | None):
     routing: dict[str, Any] = {"allow_fallbacks": s.openrouter_allow_fallbacks, **({"only": only} if only else {})}
     # Every request (SDK retries too) is counted against OPENROUTER_DAILY_MAX_CALLS before it is sent.
     sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "openrouter",
-                                                       s.openrouter_daily_max_calls)
+                                                       s.openrouter_daily_max_calls, key)
     client = openrouter.OpenRouter(api_key=key, client=sync_client, async_client=async_client)
     # reasoning_details of earlier answers are passed back unmodified by ChatOpenRouter.
     return ChatOpenRouter(model=s.openrouter_model, api_key=key, client=client, temperature=0.0,
@@ -397,7 +402,7 @@ def llm_view(s: Settings | None = None) -> dict:
     for p in PROVIDERS:
         key = (keys[p] or "").strip()
         try:
-            used = llm_quota.used(s.llm_calls_db, p)
+            used = llm_quota.used(s.llm_calls_db, p, llm_quota.key_id(key))
             quota = ({"capped": True, "limit": caps[p], "used": used, "remaining": max(0, caps[p] - used),
                       "setting": llm_quota.SETTING[p]} if caps[p] > 0 else {"capped": False})
         except (OSError, ValueError) as exc:
@@ -449,7 +454,7 @@ def make_llm(s: Settings, max_tokens: int | None = None):
     # Few retries: a per-minute limit clears quickly, and a daily limit will not clear by retrying;
     # the UI shows the wait instead (describe_error). Every request (SDK retries too) is counted
     # against GROQ_DAILY_MAX_CALLS before it is sent.
-    sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "groq", s.groq_daily_max_calls)
+    sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "groq", s.groq_daily_max_calls, key)
     return ChatGroq(model=s.groq_model, api_key=key, temperature=0.0, max_retries=s.groq_max_retries,
                     http_client=sync_client, http_async_client=async_client, **kwargs)
 
@@ -712,6 +717,153 @@ def named_code_middleware():
     return fill
 
 
+# --------------------------------------------------------------------------- tenancy
+# The chat page serves several accounts through one scanner identity (the chatbot's JWT), so the
+# scanner cannot tell them apart: the scoping is done here. Every conversation belongs to one tenant
+# (set by serve_ui from the signed-in page session; "local" = the terminal chat, not scoped); scan ids (= report
+# folder names) and upload ids belong to the tenant whose conversation created them. Tools that name a
+# scan (get_scan, watch_scan, cancel_scan, get_report, sign-in) refuse other tenants' ids as unknown, and
+# list_scans / list_reports keep only the tenant's own entries, so nothing crosses between accounts.
+LOCAL_TENANT = "local"
+SCAN_ID_TOOLS = frozenset({"get_scan", "watch_scan", "cancel_scan", "get_report", "submit_sign_in", "skip_sign_in"})
+LIST_TOOLS = frozenset({"list_scans", "list_reports"})
+START_TOOLS = frozenset({"start_scan", "start_demo_scan"})
+_TENANT_LOCK = threading.Lock()
+_THREAD_TENANT: dict[str, str] = {}
+_TENANT_IDS: dict[str, set[str]] = {}   # tenant -> scan ids, report folders and upload ids it owns
+_THREAD_STARTS: dict[str, int] = {}     # conversation -> scans its start tools really started (page quota)
+TENANT_RE = re.compile(r"^[A-Za-z0-9:@._+-]{1,160}$")
+
+
+def set_thread_tenant(thread_id: str, tenant: str | None) -> bool:
+    """Bind a conversation to its tenant; the first binding stays (False = it belongs to another)."""
+    tenant = tenant if isinstance(tenant, str) and TENANT_RE.match(tenant) else LOCAL_TENANT
+    with _TENANT_LOCK:
+        return _THREAD_TENANT.setdefault(thread_id, tenant) == tenant
+
+
+def tenant_of(thread_id: str | None) -> str:
+    with _TENANT_LOCK:
+        return _THREAD_TENANT.get(thread_id or "", LOCAL_TENANT)
+
+
+def note_owned(tenant: str, item_id: str) -> None:
+    if item_id:
+        with _TENANT_LOCK:
+            _TENANT_IDS.setdefault(tenant, set()).add(str(item_id))
+
+
+def owns(tenant: str, item_id: str) -> bool:
+    """The terminal chat (tenant "local", one person, no page) is not scoped; page tenants are."""
+    if tenant == LOCAL_TENANT:
+        return True
+    with _TENANT_LOCK:
+        return str(item_id) in _TENANT_IDS.get(tenant, set())
+
+
+def reset_tenancy() -> None:
+    with _TENANT_LOCK:
+        _THREAD_TENANT.clear()
+        _TENANT_IDS.clear()
+        _THREAD_STARTS.clear()
+        _THREAD_DELEGATIONS.clear()
+
+
+# Scans approved on the page by an account whose LLM source is "own": the page server asks the scanner
+# for one single-use delegation per approved start and sends them with the approval; each start_scan /
+# start_demo_scan call of that conversation takes one (tool_guard_middleware), so the scanner runs the
+# scan on the account's own key. Set only here, never by the model; never in the history or a log.
+_THREAD_DELEGATIONS: dict[str, list[str]] = {}
+DELEGATION_RE = re.compile(r"^sgd_[A-Za-z0-9_-]{20,76}$")
+
+
+def hold_delegations(thread_id: str, tokens: object) -> None:
+    good = [t for t in (tokens if isinstance(tokens, list) else []) if isinstance(t, str) and DELEGATION_RE.match(t)]
+    with _TENANT_LOCK:
+        if good:
+            _THREAD_DELEGATIONS[thread_id] = good[:5]
+        else:
+            _THREAD_DELEGATIONS.pop(thread_id, None)
+
+
+def take_delegation(thread_id: str | None) -> str | None:
+    with _TENANT_LOCK:
+        pending = _THREAD_DELEGATIONS.get(thread_id or "")
+        return pending.pop(0) if pending else None
+
+
+def scans_started(thread_id: str) -> int:
+    with _TENANT_LOCK:
+        return _THREAD_STARTS.get(thread_id, 0)
+
+
+def _current_thread() -> str:
+    try:
+        from langgraph.config import get_config
+
+        return str((get_config().get("configurable") or {}).get("thread_id") or "")
+    except Exception:  # noqa: BLE001 - outside a graph run: the local tenant
+        return ""
+
+
+def _json_items(content) -> list:
+    """The JSON values in a tool result (a string or MCP text blocks), lists flattened."""
+    texts = [content] if isinstance(content, str) else [
+        b.get("text", "") if isinstance(b, dict) else getattr(b, "text", str(b)) for b in content or []]
+    items: list = []
+    for text in texts:
+        try:
+            value = json.loads(text)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict) and isinstance(value.get("result"), list):
+            value = value["result"]
+        items.extend(value if isinstance(value, list) else [value])
+    return items
+
+
+def _item_id(item) -> str:
+    if not isinstance(item, dict):
+        return ""
+    return str(item.get("scan_id") or item.get("session_id") or item.get("folder") or item.get("name") or "")
+
+
+def tenant_scan_problem(tenant: str, name: str, args) -> str | None:
+    """A tool call that names another tenant's scan, report or upload: why it is refused (else None)."""
+    args = args if isinstance(args, dict) else {}
+    if name in SCAN_ID_TOOLS:
+        item = str(args.get("scan_id") or args.get("session_id") or "")
+        if item and not owns(tenant, item):
+            return f"no scan or report '{item[:64]}' was started from this account's conversations"
+    if name in START_TOOLS and args.get("upload_id") and not owns(tenant, str(args["upload_id"])):
+        return "that upload_id was not attached in this account's conversations"
+    return None
+
+
+_OWNED_ID_RE = re.compile(r'"(?:scan_id|upload_id)"\s*:\s*"([A-Za-z0-9][A-Za-z0-9._-]{0,127})"')
+
+
+def note_tool_result(tenant: str, name: str, content, thread_id: str = "") -> None:
+    """A started scan / stored upload belongs to the tenant whose conversation made it; a start that
+    returned a scan_id counts for the conversation (the page charges the daily scan only then)."""
+    if name in START_TOOLS and thread_id and _OWNED_ID_RE.search(
+            content if isinstance(content, str) else _content_text(content)):
+        with _TENANT_LOCK:
+            _THREAD_STARTS[thread_id] = _THREAD_STARTS.get(thread_id, 0) + 1
+    if name in START_TOOLS or name == "upload_code":
+        for item in _json_items(content):
+            if isinstance(item, dict):
+                note_owned(tenant, str(item.get("scan_id") or item.get("upload_id") or ""))
+        for found in _OWNED_ID_RE.findall(_content_text(content) if not isinstance(content, str) else content):
+            note_owned(tenant, found)
+
+
+def filter_listing(tenant: str, content) -> str:
+    """list_scans / list_reports: only this tenant's own entries."""
+    own = [i for i in _json_items(content) if owns(tenant, _item_id(i))]
+    return json.dumps(own, default=str)
+
+
 def tool_guard_middleware():
     """Pre-guardrail on every tool call's arguments (the model's own calls and calls a
     reviewer edited), then: tool errors become messages the model can explain (instead
@@ -729,12 +881,22 @@ def tool_guard_middleware():
             return ToolMessage(content=f"Refused by the guardrail: {problem}. Tell the user; do not retry with "
                                        "different values unless they ask.",
                                tool_call_id=call["id"], name=call["name"], status="error")
+        thread_id = _current_thread()
+        tenant = tenant_of(thread_id)
+        problem = tenant_scan_problem(tenant, call["name"], call.get("args"))
+        if problem:
+            log.warning("Tenancy refused tool call %s", call["name"])
+            return ToolMessage(content=f"Refused: {problem}. Only scans started in this account's own "
+                                       "conversations can be read or changed here.",
+                               tool_call_id=call["id"], name=call["name"], status="error")
         if call["name"] in IDEMPOTENT_TOOLS:
             # One key per approved tool call (its id is stable for that call), set here and never by the
             # model: a retried request returns the scan this call started, never a second one.
             # The UI's Scanner LLM | No LLM switch decides use_llm, never the model.
-            call = {**call, "args": {**apply_scanner_llm(call.get("args")),
-                                     "idempotency_key": idempotency_key("call", str(call.get("id") or ""))}}
+            args = {k: v for k, v in apply_scanner_llm(call.get("args")).items() if k != "llm_delegation"}
+            delegation = take_delegation(thread_id)  # the account's own LLM key (set by the page, never the model)
+            call = {**call, "args": {**args, "idempotency_key": idempotency_key("call", str(call.get("id") or "")),
+                                     **({"llm_delegation": delegation} if delegation else {})}}
             request = request.override(tool_call=call)
         try:
             result = await handler(request)
@@ -742,6 +904,10 @@ def tool_guard_middleware():
             return ToolMessage(content=f"Tool error: {type(exc).__name__}: {str(exc)[:500]}",
                                tool_call_id=request.tool_call["id"], name=request.tool_call["name"],
                                status="error")
+        if isinstance(result, ToolMessage) and result.status != "error":
+            note_tool_result(tenant, call["name"], result.content, thread_id)
+            if call["name"] in LIST_TOOLS and tenant != LOCAL_TENANT:
+                result.content = filter_listing(tenant, result.content)
         if isinstance(result, ToolMessage):
             text = result.content if isinstance(result.content, str) else _content_text(result.content)
             s = load_settings()
@@ -1316,7 +1482,10 @@ def describe_error(exc: BaseException) -> dict:
     key_name = "OPENROUTER_API_KEY" if who == "OpenRouter" else "GROQ_API_KEY"
     if "daily cap reached" in raw or _caused_by(exc, llm_quota.QuotaExhausted):
         setting = "OPENROUTER_DAILY_MAX_CALLS" if who == "OpenRouter" else "GROQ_DAILY_MAX_CALLS"
-        return {"kind": "rate_limit", "limit": "daily_cap", "retry_after_seconds": None,
+        now = datetime.now(UTC)
+        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        return {"kind": "rate_limit", "limit": "daily_cap", "provider": who,
+                "retry_after_seconds": round((midnight - now).total_seconds()),
                 "text": f"Today's {who} call cap ({setting} in the repo's .env) is used up, shared with the "
                         "scanner. The chat model cannot answer until 00:00 UTC."}
     if status == 429 or "rate_limit_exceeded" in raw or type(exc).__name__ == "RateLimitError":
@@ -1339,8 +1508,8 @@ def describe_error(exc: BaseException) -> dict:
             text = f"{who}'s {name} was reached{usage}. Wait a moment, then send your message again."
         if retry:
             text += f" Try again in about {_wait_text(retry)}."
-        return {"kind": "rate_limit", "limit": code, "retry_after_seconds": round(retry) if retry else None,
-                "text": text}
+        return {"kind": "rate_limit", "limit": code, "provider": who,
+                "retry_after_seconds": round(retry) if retry else None, "text": text}
     if status == 413 or "Request too large" in raw:
         return {"kind": "too_large", "text": "That request was still too large for the model's token limit "
                                              "after summarizing the tool results three times. Start a new chat "
@@ -1819,6 +1988,9 @@ class ApiServer:
                                       "mcp": api.engine.mcp_view()})
                 elif u.path == "/api/mcp":
                     self._reply(200, api.engine.mcp_view())
+                elif u.path == "/api/pending":  # tool names waiting for approval (the page server charges
+                    tid = (q.get("thread_id") or [""])[0][:64]  # an account's scan quota on start approvals)
+                    self._reply(200, {"tools": [str(r.get("name")) for r in api.engine.pending.get(tid) or []]})
                 elif u.path in ("/api/policy", "/api/report") and not api.engine.mcp_up:
                     self._mcp_unavailable()
                 elif u.path == "/api/llm":
@@ -1842,7 +2014,11 @@ class ApiServer:
                                       "allowed_targets_setting": data.get("allowed_targets_setting"),
                                       "profiles": profiles})
                 elif u.path == "/api/report":
-                    self._report((q.get("id") or [""])[0][:128], (q.get("file") or [""])[0][:20])
+                    report_id = (q.get("id") or [""])[0][:128]
+                    if not owns((q.get("tenant") or [LOCAL_TENANT])[0][:160], report_id):
+                        self._reply(404, {"error": "report not found"})  # another account's: not revealed
+                        return
+                    self._report(report_id, (q.get("file") or [""])[0][:20])
                 elif u.path == "/api/events":
                     tid = (q.get("thread_id") or [""])[0][:64]
                     after = int((q.get("after") or ["0"])[0] or 0)
@@ -1850,6 +2026,7 @@ class ApiServer:
                         evs = api.events.get(tid, [])[after:]
                         busy = tid in api.busy
                     self._reply(200, {"events": evs, "next": after + len(evs), "busy": busy,
+                                      "scans_started": scans_started(tid),
                                       "pending": api.engine.pending.get(tid) or []})
                 else:
                     self._reply(404, {"error": "not found"})
@@ -1880,6 +2057,9 @@ class ApiServer:
                 length = int(self.headers.get("Content-Length") or 0)
                 if not tid or not name.lower().endswith(".zip"):
                     self._reply(400, {"error": "thread_id and a .zip filename are required"})
+                    return
+                if not set_thread_tenant(tid, (q.get("tenant") or [""])[0]):
+                    self._reply(404, {"error": "no such conversation"})
                     return
                 if length <= 0:
                     self._reply(400, {"error": "the archive is empty"})
@@ -1914,6 +2094,7 @@ class ApiServer:
                 att = {"upload_id": meta["upload_id"], "filename": str(meta.get("filename") or name)[:120],
                        "sha256": str(meta.get("sha256") or "")[:64], "size": length,
                        "language_notice": LANGUAGE_NOTICE}
+                note_owned(tenant_of(tid), att["upload_id"])
                 with api.lock:
                     api.attachments[tid] = att
                 self._reply(201, att)
@@ -1926,6 +2107,10 @@ class ApiServer:
                 cred = body.get("credentials") or None
                 if not SCAN_ID_RE.match(scan_id) or action not in ("skip", "mfa_code", "session"):
                     self._reply(400, {"error": "scan_id and action (skip, mfa_code, session) are required"})
+                    return
+                tid = str(body.get("thread_id") or "")[:64]
+                if not (set_thread_tenant(tid, body.get("tenant")) and owns(tenant_of(tid), scan_id)):
+                    self._reply(404, {"error": "no such scan in this conversation's account"})
                     return
                 if action == "mfa_code" and not (isinstance(code, str) and MFA_CODE_RE.match(code.strip())):
                     self._reply(400, {"error": "the code must be 4-12 letters or digits"})
@@ -1986,6 +2171,9 @@ class ApiServer:
                 if not tid:
                     self._reply(400, {"error": "thread_id required"})
                     return
+                if not set_thread_tenant(tid, body.get("tenant")):
+                    self._reply(404, {"error": "no such conversation"})
+                    return
                 if self.path == "/api/send":
                     text = str(body.get("message") or "").strip()[:4000]
                     if not text:
@@ -2005,6 +2193,7 @@ class ApiServer:
                     self._sign_in(body)
                     return
                 elif self.path == "/api/decide":
+                    hold_delegations(tid, body.get("llm_delegations"))  # own-key scans (page server only)
                     answers = body.get("answers")
                     if not isinstance(answers, list) or len(answers) != len(api.engine.pending.get(tid) or []):
                         self._reply(400, {"error": "one answer per pending request is required"})

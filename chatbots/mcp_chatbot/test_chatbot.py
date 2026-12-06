@@ -571,3 +571,27 @@ async def test_a_scan_call_that_drops_the_named_git_link_gets_it_back_before_app
 def test_the_prompt_says_a_site_and_a_git_link_are_one_scan():
     text = sc.load_prompt()
     assert "ONE scan of both" in text and "never set `website` unless they asked for the site only" in text
+
+
+async def test_an_own_key_delegation_goes_into_the_approved_start_call_and_never_to_the_model():
+    """The page server's delegation (source own) is added to the approved start call by the chatbot;
+    one the model wrote itself is dropped, and it never appears in the conversation."""
+    seen: list[dict] = []
+
+    @tool("start_scan")
+    async def delegated_scan(target_url: str, authorization_confirmed: bool = False,
+                             idempotency_key: str | None = None, llm_delegation: str | None = None) -> str:
+        """Start a scan."""
+        seen.append({"llm_delegation": llm_delegation})
+        return '{"scan_id": "mcp-124", "status": "running"}'
+
+    token = "sgd_" + "d" * 40
+    call = AIMessage(content="", tool_calls=[{"name": "start_scan", "id": "c9", "args": {
+        "target_url": "https://app.example.test/", "llm_delegation": "sgd_" + "m" * 40}}])
+    eng = sc.Engine(sc.build_agent([delegated_scan], model=ScriptedModel(messages=iter([call, AIMessage(content="ok")]))))
+    await eng.send("t9", "scan https://app.example.test/", lambda e: None)
+    sc.hold_delegations("t9", [token])
+    await eng.decide("t9", [{"type": "approve"}], lambda e: None)
+    assert seen == [{"llm_delegation": token}] and sc.take_delegation("t9") is None
+    state = await eng.agent.aget_state({"configurable": {"thread_id": "t9"}})
+    assert token not in repr(state.values.get("messages"))

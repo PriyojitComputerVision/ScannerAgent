@@ -59,6 +59,7 @@ dependencies = [
     "radon>=6.0",
     "pip-audit>=2.7",
     "langchain-openrouter>=0.3.0",
+    "segno>=1.6",
 ]
 
 [project.urls]

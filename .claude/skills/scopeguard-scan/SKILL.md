@@ -37,6 +37,10 @@ else's site is an attack on it, whatever the intent.
      `calls_today`, the LLM calls of every entry point from one shared counter). Scans use the LLM by
      default; pass `use_llm=false` to `start_scan` / `start_demo_scan` when the user wants a scan with
      no LLM at all (deterministic probe plan and summaries, nothing sent to the LLM provider)
+   - for a user account token, `my_llm`: the account's LLM source. `source: "own"` means its own
+     Groq / OpenRouter key and no daily scan allowance; `"system"` means the server's LLM and the
+     daily allowance. Only the user changes it, in their profile; you cannot switch it. Leave the
+     start tools' `llm_delegation` empty: only the MCP chat page's own client sets it
    - which MCP tools the operator switched off (`disabled_tools`)
    - your own access attributes (`access_attributes`): the operator can limit each caller to
      some targets, profiles, scopes, entry points or credential profiles. `allowed_targets` and

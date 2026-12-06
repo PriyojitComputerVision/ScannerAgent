@@ -42,8 +42,55 @@
       </div>
     </div>
     <div class="conn" id="conn">connecting&hellip;</div>
+    <button type="button" class="who" id="who" hidden aria-haspopup="dialog" aria-controls="profile" aria-expanded="false" title="Your profile"></button>
+    <button type="button" id="sign-out" class="ghost" hidden>Sign out</button>
     <button type="button" id="new-chat" class="ghost">New chat</button>
   </header>
+
+  <section class="signin profile" id="profile" hidden role="dialog" aria-modal="true" aria-labelledby="profile-h">
+    <div class="signin-card">
+      <div class="profile-top"><h2 id="profile-h" class="who-h">Your profile</h2><button type="button" class="ghost" id="profile-close" aria-label="Close (Esc)">Close</button></div>
+      <dl class="profile-facts" id="profile-facts"></dl>
+      <form class="llm-key" id="profile-key" novalidate autocomplete="off">
+        <h3>My LLM key <span class="muted small">your own Groq or OpenRouter key and model; tested before it is saved</span></h3>
+        <label>Provider<select id="pk-provider"><option value="groq">Groq</option><option value="openrouter">OpenRouter</option></select></label>
+        <label>Model id<input id="pk-model" type="text" list="pk-models" maxlength="200" spellcheck="false" placeholder="openai/gpt-oss-20b"><datalist id="pk-models"></datalist></label>
+        <label>API key <em id="pk-hint" class="muted small">not saved</em><input id="pk-key" type="password" maxlength="400" spellcheck="false" autocomplete="off" placeholder="paste your API key" title="Leave empty to re-check the saved key"></label>
+        <label class="pk-show"><input type="checkbox" id="pk-show"> show key</label>
+        <div class="pk-actions">
+          <button type="button" class="ghost" id="pk-test">Test key and model</button>
+          <button type="button" id="pk-save" disabled title="Test first: only a key and model that pass every check are saved">Save and use</button>
+          <button type="button" class="danger" id="pk-delete" hidden>Delete saved key</button>
+        </div>
+        <ol class="pk-steps" id="pk-steps" aria-live="polite"></ol>
+      </form>
+      <fieldset class="llm-source" id="profile-source">
+        <legend>LLM source for my scans</legend>
+        <label><input type="radio" name="profile-source" value="own" id="ps-own"><span><b>My key</b> <em id="ps-own-what">save a key first</em> &middot; no daily scan limit (console, this chat and MCP clients); your provider\'s own limits apply</span></label>
+        <label><input type="radio" name="profile-source" value="system" id="ps-system"><span><b>System LLM</b> &middot; the server's LLM with the daily allowances, today's count as it stands</span></label>
+      </fieldset>
+      <p class="muted small" id="profile-note">Saved with your account (the same setting as the console's profile). With <b>My key</b>, scans you approve in this chat run on your own key too and need no daily allowance; a running scan keeps the source it started with. Chat messages use the chat's own LLM and keep their allowance. Your key is checked and stored sealed by the scanner; this page never keeps it.</p>
+      <p class="signin-error" id="profile-error" role="alert"></p>
+    </div>
+  </section>
+
+  <section class="signin" id="signin" hidden aria-label="Sign in">
+    <div class="signin-card">
+      <h2>Sign in to the MCP chat</h2>
+      <p class="muted small">Use your ScopeGuard account (user name or e-mail). New accounts wait for an admin's approval, and the chat needs the <b>mcp_user</b> role (or admin). The operator can also open the link printed by serve_ui.py.</p>
+      <form id="signin-form" autocomplete="on">
+        <label>User name or e-mail<input id="si-user" autocomplete="username" maxlength="254" spellcheck="false" required></label>
+        <label>Password<input id="si-pass" type="password" autocomplete="current-password" maxlength="256" required></label>
+        <button type="submit">Sign in</button>
+      </form>
+      <form id="signin-mfa" autocomplete="off" hidden>
+        <label>Code from your authenticator app (or a recovery code)<input id="si-code" inputmode="numeric" autocomplete="one-time-code" maxlength="20" required></label>
+        <button type="submit">Verify</button>
+        <button type="button" class="ghost" id="si-back">Back</button>
+      </form>
+      <p class="signin-error" id="si-error" role="alert"></p>
+    </div>
+  </section>
 
   <section class="allow" aria-label="Allowed targets">
     <span class="allow-label">Allowed targets</span>

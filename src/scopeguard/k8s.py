@@ -46,7 +46,7 @@ APP_DIR = "/app"
 # Everything scopeguard.upload_worker imports (stdlib only); shipped as a ConfigMap.
 ANALYZER_MODULES = ("__init__", "upload_worker", "codecheck", "codestyle", "gitignore", "archive", "deps", "engine", "limits",
                     "textsafe",
-                    "contentpolicy", "ratelimit", "challenge")
+                    "contentpolicy", "ratelimit", "challenge", "bypass")
 MAX_CONFIGMAP_BYTES = 900_000  # Kubernetes objects are capped at 1 MiB
 BOOT = ("import sys;sys.path.insert(0,'/app');"
         "from scopeguard.upload_worker import main;raise SystemExit(main())")
@@ -218,11 +218,49 @@ def _failure(done: subprocess.CompletedProcess) -> str:
     return text[-300:] if text else f"exit code {done.returncode}, no error message"
 
 
+def _scopeguard_imports(source: str) -> set[str]:
+    """Names of the scopeguard modules a file imports (``from scopeguard import a, b``,
+    ``from scopeguard.x import y``, ``import scopeguard.x``, ``from . import x``)."""
+    import ast
+
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ImportFrom):
+            if node.module == "scopeguard" or (node.level == 1 and not node.module):
+                found.update(alias.name for alias in node.names)
+            elif node.module and node.module.startswith("scopeguard."):
+                found.add(node.module.split(".")[1])
+            elif node.level == 1 and node.module:
+                found.add(node.module.split(".")[0])
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("scopeguard."):
+                    found.add(alias.name.split(".")[1])
+    return found
+
+
+def analyzer_modules() -> list[str]:
+    """``ANALYZER_MODULES`` plus every scopeguard module they import, read from the files on disk
+    each time. The ConfigMap therefore always holds what the shipped code imports, even when the
+    code changed after the server started (a module missing in the pod = ImportError, exit 1)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    wanted, queue = [], list(ANALYZER_MODULES)
+    while queue:
+        mod = queue.pop(0)
+        path = os.path.join(here, f"{mod}.py")
+        if mod in wanted or not os.path.isfile(path):
+            continue
+        wanted.append(mod)
+        with open(path, encoding="utf-8") as fh:
+            queue.extend(sorted(_scopeguard_imports(fh.read()) - set(wanted)))
+    return wanted
+
+
 def analyzer_files() -> dict[str, str]:
     """The analyzer's source files, as ConfigMap data (flat keys = file names)."""
     here = os.path.dirname(os.path.abspath(__file__))
     files = {}
-    for mod in ANALYZER_MODULES:
+    for mod in analyzer_modules():
         with open(os.path.join(here, f"{mod}.py"), encoding="utf-8") as fh:
             files[f"{mod}.py"] = fh.read()
     if sum(len(v.encode()) for v in files.values()) > MAX_CONFIGMAP_BYTES:

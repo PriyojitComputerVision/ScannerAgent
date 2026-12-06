@@ -24,7 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from scopeguard import challenge, contentpolicy, ratelimit
+from scopeguard import bypass, challenge, contentpolicy, ratelimit
 from scopeguard.textsafe import strip_hyperlinks
 
 # --------------------------------------------------------------------------
@@ -293,8 +293,10 @@ class ScopedClient:
     def __init__(self, allowed_domains, *, max_requests=500, timeout=8.0,
                  max_bytes=1_000_000, delay=0.05, bearer=None, cookie=None,
                  max_retries=ratelimit.DEFAULT_MAX_RETRIES, max_wait=ratelimit.DEFAULT_MAX_WAIT,
-                 sleep=time.sleep, https_only_credentials=True):
+                 sleep=time.sleep, https_only_credentials=True, bypass_headers=None):
         self.allowed = {d.strip().lower() for d in allowed_domains if d and d.strip()}
+        # The site owner's bot-protection bypass header(s): {host: {name: value}}, https only (scopeguard.bypass).
+        self.bypass_headers = bypass.clean_table(bypass_headers)
         # CWE-319: with an https target the bearer / session cookie go only to https:// URLs; a plain-http
         # page of the same host is fetched without them. Only an http:// target gets them over http.
         self.https_only_credentials = https_only_credentials
@@ -385,6 +387,7 @@ class ScopedClient:
 
         hdrs = {"User-Agent": USER_AGENT, "Accept": "text/html,application/json,*/*"}
         hdrs.update(self._credentials(url))
+        hdrs.update(bypass.headers_for(url, self.bypass_headers))
         for k, v in (headers or {}).items():
             if k.lower() in ("authorization", "cookie") and self._plain_http_blocked(url):
                 continue  # never a credential over plain http while the target is https
@@ -914,7 +917,7 @@ class Scanner:
         """CORS on root + api-looking pages: arbitrary, null and prefix/suffix-bypass origins, preflight."""
         # CORS on root + api-looking pages: arbitrary, null and prefix/suffix-bypass origins, preflight
         host = up.urlparse(self.origin).hostname or ""
-        bypass = {"null": ("CORS trusts the 'null' origin", "Sandboxed iframes and local files send Origin: null."),
+        odd_origins = {"null": ("CORS trusts the 'null' origin", "Sandboxed iframes and local files send Origin: null."),
                   f"https://{host}.{TEST_HOST}": ("CORS origin check bypass (prefix match)",
                                                   ("The Origin check accepts any domain that starts with the "
                                                   "target host.")),
@@ -923,10 +926,10 @@ class Scanner:
                                                                "with the target host."))}
         cands = [root] + [p.url for p in self.pages if "/api" in p.url or p.url in self.endpoints][:6]
         for u in dict.fromkeys(cands):
-            self._cors_url(u, bypass)
+            self._cors_url(u, odd_origins)
 
-    def _cors_url(self, u, bypass):
-        for origin, (title, why) in bypass.items():
+    def _cors_url(self, u, odd_origins):
+        for origin, (title, why) in odd_origins.items():
             c = self._safe(self.client.get, u, {"Origin": origin})
             self._cov("CORS (null / prefix / suffix origins)", tested=1)
             if c and c.headers.get("access-control-allow-origin", "") == origin:
@@ -1470,7 +1473,8 @@ class Scanner:
         self.crawl()
         fetched = len(self.pages) + sum(self.challenged.values())
         for provider, count in self.challenged.items():
-            self.red_flags.append(challenge.red_flag(provider, count, fetched, where="DAST"))
+            sent = bool(bypass.headers_for(self.target, self.client.bypass_headers))
+            self.red_flags.append(challenge.red_flag(provider, count, fetched, where="DAST", bypass_sent=sent))
         if self.challenged and not self.pages:
             # Every page was the firewall's challenge: the other checks would only test the challenge.
             self.red_flags.append("DAST checks were skipped: every page answered with a bot-protection challenge.")
@@ -1523,9 +1527,11 @@ class Scanner:
 
 def run_scan(target_url, allowed_domains, profile="standard", bearer=None, delay=0.05,
              max_pages=None, max_requests=None, upload_active=False, cookie=None, seed_urls=None,
-             extra_ca_pem=None) -> dict:
+             extra_ca_pem=None, bypass_headers=None) -> dict:
     scanner = Scanner(target_url, allowed_domains, profile, bearer, delay, max_pages, max_requests,
                       upload_active=upload_active, cookie=cookie, seed_urls=seed_urls)
+    if bypass_headers:  # BOT_BYPASS_FILE: the owner lets the scanner past the site's bot protection
+        scanner.client.bypass_headers = bypass.clean_table(bypass_headers)
     if extra_ca_pem:  # TRUSTED_CA_FILES: also trust the operator's own CA certificates
         scanner.client.trust_extra_cas(extra_ca_pem)
     return scanner.run()

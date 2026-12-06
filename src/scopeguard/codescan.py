@@ -111,7 +111,22 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
     if state.last_attempt_oom:  # an earlier call already crashed at x5: go straight to x10
         plan = [retry_multiplier]
     final = None
-    for i, mult in enumerate(plan):
+
+    def _fall_back(why: str) -> bool:
+        """A Kubernetes Job that failed for another reason than memory (pod error, kubectl failure,
+        analyzer crash): run the same analysis in the Python process sandbox instead, once."""
+        nonlocal backend
+        if backend != "kubernetes" or require_kubernetes:
+            return False
+        backend = "process"
+        sandbox.clear()
+        sandbox.update({"kind": "process", "network": "blocked by audit hook", "fallback_expected": False,
+                        "fallback_reason": f"Kubernetes job failed ({why[:200]})"})
+        return True
+
+    i = 0
+    while i < len(plan):
+        mult = plan[i]
         memory_mb = limits.memory_for_content(content, mult, floor_mb=floor_mb, ceiling_mb=ceiling_mb)
         args = ["--simulate-oom-after", str(simulate_oom_after)] if (simulate_oom_after and i == 0) else []
         if progress_cb:
@@ -130,6 +145,8 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
             _record({"memory_mb": memory_mb, "multiplier": mult, "outcome": "error",
                                    "error": str(exc)[:300]})
             _save(state, checkpoint_path)
+            if _fall_back(str(exc)):
+                continue  # same attempt again, in the process sandbox
             raise CodescanError(f"Kubernetes sandbox failed: {exc}") from exc
         final = state.absorb(run.stdout)
         attempt = {"memory_mb": memory_mb, "multiplier": mult, "seconds": round(time.monotonic() - started, 1),
@@ -153,11 +170,15 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
             attempt["outcome"] = "oom"
             _record(attempt)
             _save(state, checkpoint_path)  # survive a server restart too
+            i += 1
             continue
         attempt["outcome"] = "error"
         _record(attempt)
         _save(state, checkpoint_path)
-        raise CodescanError(f"analyzer exited {run.returncode}: {run.stderr.strip()[-400:]}")
+        problem = f"analyzer exited {run.returncode}: {run.stderr.strip()[-400:]}"
+        if _fall_back(problem):
+            continue  # same attempt again, in the process sandbox (resumes from the checkpoint)
+        raise CodescanError(problem)
     if final is None:
         last = state.attempts[-1]["memory_mb"] if state.attempts else None
         raise CodescanError(f"sandbox {limits.oom_message(last)} even at {retry_multiplier}x the content size; "

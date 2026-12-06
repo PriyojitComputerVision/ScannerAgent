@@ -153,7 +153,10 @@ findings on the same script line, which word the rule differently, are one findi
 numbers match the final report; hover the gauge for the breakdown. The built-in target (`127.0.0.1` only) is offered as a
 one-click demo target. Flags: `--no-browser`, `--no-target`, `--host`, `--port`.
 
-There is no login screen, and API authentication stays on:
+With user accounts (`ACCOUNTS_ENABLED=true`) the console opens on its **sign-in / create-account
+screen**: the launcher opens the plain address and arms no one-time code, so nobody is signed in without
+a password; new accounts wait for an admin's approval. Without user accounts there is no login screen,
+and API authentication stays on:
 
 - The server prints a **one-time sign-in link** (`/#demo=<code>`, single use, valid 10 minutes, only
   its SHA-256 is kept in memory). The page exchanges the code at `POST /ui/demo-login` for a normal
@@ -338,11 +341,15 @@ are at least `LLM_SUMMARY_DELAY_SECONDS` (default 60) apart, so they spread over
 large context therefore takes minutes longer (0 = no gap). Every provider has a hard daily cap:
 `GROQ_DAILY_MAX_CALLS` (default 100) and `OPENROUTER_DAILY_MAX_CALLS` (default 50, the free models' daily
 request limit without credits); 0 = no cap. Every request counts, retries included (`OPENROUTER_MAX_RETRIES`,
-default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day and provider in one small SQLite file
-(`LLM_CALLS_DB`) shared by the server (console, MCP over HTTP, A2A), the stdio MCP server, the golden check
-and the chatbot; past a cap every LLM step uses its deterministic fallback until 00:00 UTC (stream event
-`llm_daily_cap`). A relative `LLM_CALLS_DB` is taken from the repo root (or `SCOPEGUARD_HOME`), never the
-current folder, so a stdio MCP server started from another folder counts into the same file. Every request is
+default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day, provider and **API key hash** (a blake2b
+fingerprint, never the key: a new key starts at 0 by itself, switching back finds its count), shared by the
+server (console, MCP over HTTP, A2A), the stdio MCP server, the golden check and the chatbot; past a cap every
+LLM step uses its deterministic fallback until 00:00 UTC (stream event `llm_daily_cap`). The counts live in
+the account store's **Postgres** (`LLM_CALLS_BACKEND=auto` with `ACCOUNTS_POSTGRES_URL` or
+`CHECKPOINT_POSTGRES_URL` set; tables `sg_llm_calls_by_key` / `sg_llm_calls_by_via`, closed to the Data API
+roles), so every machine on that database shares one count; without one (or `LLM_CALLS_BACKEND=sqlite`) in the
+SQLite file `LLM_CALLS_DB`, taken from the repo root (or `SCOPEGUARD_HOME`), never the current folder. In auto
+mode an unreachable Postgres is skipped for a minute (counted in SQLite meanwhile). Every request is
 counted, also for a provider without a cap, and once more per entry point (`ws` = console, `mcp`, `a2a`,
 `chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
 `scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
@@ -364,6 +371,12 @@ request or response slower than 5 s takes one request off (3 → 2 → 1, never 
 notes that. A page that fails is retried up to 3 times (growing pauses) before it is given up; DAST and
 the sandbox check retry failed pages the same way.
 
+Sites whose pages are linked only from JavaScript (index.html loads a module that calls
+`location.replace("/login.html")` or `fetch("/auth/me")`, no `<a>` links) are crawled too: recon reads
+the site's own in-scope scripts, the modules they import and inline scripts (as text, never run; at
+most 40 script files, not counted as pages) and crawls the paths they name. DAST tests those pages as
+well.
+
 A site behind a bot-protection challenge (Vercel Security Checkpoint, `X-Vercel-Mitigated:
 challenge`; Cloudflare's managed challenge, `cf-mitigated: challenge`) answers the scanner with the
 firewall's page instead of the app: 403, no links. Recon and DAST recognise it
@@ -374,9 +387,31 @@ page is the challenge, DAST skips its checks. The scanner never tries to get aro
 report with "1 page crawled" on a site that had 60 before usually means this: repeated scans can
 switch the challenge on.
 
+**Owner bypass header.** To scan your own protected site without turning the protection off, give
+the scanner a secret header that your firewall lets through:
+
+```bash
+uv run pentest-auth bypass add app.example.com          # new random value -> keys/bypass-<host>-<header>.secret
+uv run pentest-auth bypass add app.example.com --header x-vercel-protection-bypass --value-env VERCEL_SECRET
+uv run pentest-auth bypass list                          # hosts and header names, never the values
+uv run pentest-auth bypass remove app.example.com
+```
+
+The command prints the rule to add: Vercel, Firewall -> custom rule "Request Header
+`x-scopeguard-bypass` equals <value>" -> **Bypass**; Cloudflare, WAF custom rule on that header ->
+**Skip**. The values live in `BOT_BYPASS_FILE` (`keys/bot_bypass.json`, owner-only). Every scan step
+(recon, DAST in its sandbox, the sandbox check, probes, sign-in) sends the header only to that host
+and only over https. If the site still answers with a challenge, the red flag says the header was
+sent and the rule does not match.
+
 `HARDCODED_SECRET` (client-side JavaScript) skips values that are only lower-case words joined by
 `_`, `.` or `-`, such as `access_token: "access_token"` in a library's event table: those are names,
 not secrets. Real keys have digits or mixed case and are still reported.
+
+"Pages crawled" counts only real pages: answers with a 2xx status that are not a bot-protection
+challenge. If recon finds 10 pages, the console, the report and `get_scan` show 10, not the cap.
+`MAX_CRAWL_PAGES` (60) is recon's request budget: a redirect, a 404 or an API answer for a path named
+in the site's scripts costs one request but is not a page.
 
 All scan steps cover the same pages: up to `MAX_CRAWL_PAGES` (60). DAST starts from the pages recon
 found (so a site whose links are built by JavaScript is still covered, not just its home page) and
@@ -697,6 +732,121 @@ uv run pentest-auth tls untrust    # remove the CA from this user's trusted root
 `AUTH_ENABLED=false` turns all of this off (local testing only). In Docker,
 mount the keys (`-v "$PWD/keys:/app/keys"`); without them the container creates
 a new pair at start, and tokens from other keys will not work.
+
+## User accounts, admin panel and MFA
+
+The console opens on a sign-in screen. Its tabs:
+
+- **Sign in**: user name or e-mail, and password.
+- **Create account**: the e-mail address is optional.
+- **E-mail**: shown only when Neon Auth is configured.
+
+`pentest-agent` / `scopeguard-demo` open the console's address itself, so the page starts on this
+screen; no one-time link is made while user accounts are on (without accounts, the launcher's
+one-time link signs the operator in instead).
+
+**The first admin.** A new install (pip, Docker, a fresh database) has no admin, and every sign-up
+waits for one. So at start-up, when no active admin exists, the launcher asks in the terminal for the
+first admin's user name, an optional e-mail and the password (typed twice, never echoed or put on the
+command line). Without a terminal (Docker, a service) it reads `SCOPEGUARD_ADMIN_USERNAME` +
+`SCOPEGUARD_ADMIN_PASSWORD` (+ optional `SCOPEGUARD_ADMIN_EMAIL`) from the environment, or prints the
+command to run. Any time later: `pentest-auth users create-admin` (asks the same questions). Once an
+admin exists nothing is asked again.
+
+**Approval.**
+
+- Every account someone creates for themselves waits for an admin, and this cannot be switched off.
+- Until an admin approves it, the account cannot sign in, scan, or call the console API, MCP or A2A. Its tokens are refused, and so are tokens of disabled or deleted accounts, within about 10 s.
+- When a new account appears:
+  - The console's **Admin** button shows how many accounts are waiting.
+  - A toast names each new one.
+  - The overview links to **Users**.
+  - With SMTP configured, the admins also get an e-mail (`ACCOUNTS_NOTIFY_EMAILS` plus every active admin account's address), and the user gets one when they are approved.
+- The admin picks the role while approving.
+
+| Role | What the account can do |
+|---|---|
+| `viewer` | read its own reports |
+| `scanner` | run quick / standard scans in the console |
+| `mcp_user` | scanner, plus the MCP and A2A endpoints and the MCP chat page. Accounts reach `/mcp` and `/a2a` only with this role or `admin` |
+| `admin` | everything, including the admin panel |
+
+**Limits for non-admin accounts.** The `.env` settings are:
+
+- `ACCOUNTS_MAX_USERS` (3)
+- `ACCOUNTS_DAILY_SCANS` (1 per UTC day): counted across the console, MCP, A2A and scans approved on the chat page
+- `ACCOUNTS_DAILY_MCP_MESSAGES` (1 chat message per day)
+- `ACCOUNTS_USERS_USE_SERVER_LLM=false`: accounts never use the server's LLM key
+
+**Admins.**
+
+- Any admin can make another account admin, up to `ACCOUNTS_MAX_ADMINS` (3; disabled accounts don't count).
+- Only the owner account (`ACCOUNTS_OWNER`) can demote, disable, reset, sign out, re-password or delete another admin. Other admins see those buttons hidden, and the server refuses them anyway.
+- Nobody but the owner can change the owner account.
+- The local `pentest-auth users` CLI runs on the server itself and is not limited by this rule.
+
+**LLM for user accounts** (admin panel, Settings). Admins are never limited. The modes:
+
+- **No LLM for all user accounts:** every LLM step uses its built-in fallback; even saved personal keys are ignored.
+- **Own key only:** the account's own checked key. Users → **Grant server LLM** gives one account the server's key.
+- **Server's LLM for every account:** uses the server key's daily calls.
+
+**Personal LLM keys.** In the profile (the person icon next to your name), a user adds their own Groq or OpenRouter key and model.
+
+- Before a key can be saved, three checks must pass: the provider accepts the key, the model is available to that key, and one tiny test call answers.
+- **Save** stays disabled until those checks have passed for exactly these inputs.
+- The key is stored AES-GCM encrypted and is never shown again; only a hint like `gsk_…1a2b` appears.
+- From the next scan step on, that user's scans (console, MCP, A2A) use their own provider, model and key; scans that are already running keep their LLM. Their calls do not count against the server's daily cap.
+- The console header's LLM chip shows it at once after saving, switching it off or deleting it: `your key · OpenRouter · <model>` (the key hint in its tooltip), the server's LLM, or `your scans: no LLM` with the reason (`GET /api/llm` → `mine`).
+- The header's Groq | OpenRouter | No LLM switch is admin-only and changes the server's LLM, not a user's own key. An admin's No LLM also turns off the LLM for scans that would use a personal key.
+
+**LLM source: my key or the system LLM.** The choice lives only in the profile (person icon › **LLM source for my scans**; on the MCP chat page: the person symbol next to your name, which also has the **My LLM key** settings: provider, model, key, Test, Save and use, Delete). Key, model, provider and source are one row per account in `sg_llm_keys` (Postgres with `ACCOUNTS_BACKEND=postgres`), with `set_via` = `scanner`, `mcp` or `a2a`: where it was last set. MCP and A2A callers read it in `scan_policy.my_llm` (`source`, `daily_scan_allowance`); only the user changes it.
+
+- **My key** (a saved, checked Groq or OpenRouter key): your console scans and your MCP / A2A client scans have **no daily allowance**. Your provider's own limits apply, and its 429s are handled as usual. They are counted apart (the profile shows "N on my key today, no limit").
+- **System LLM:** the server's LLM with the normal daily allowances. Today's count is exactly where it was, because scans on your key never used it up.
+- Each scan keeps the source it started with. A switch applies to your next scan. A scan started on your key keeps using it even if you switch, and if you delete the key it finishes without LLM; it never moves to the server's LLM.
+- Scans approved on the MCP chat page follow the same choice. With **My key**, the page server asks the scanner for one single-use delegation per approved start (valid 10 minutes, never the key itself). The chatbot passes it in the `start_scan` call; the model never sees it. The scanner then runs that scan on your own key and counts it without a daily limit. Chat messages use the chat's own LLM and keep their allowance.
+
+**MFA.**
+
+- **Setup:** scan the QR code drawn on the page with an authenticator app, then confirm with one code.
+- **Recovery:** you get 10 one-time recovery codes, shown once.
+- **Sign-in:** every sign-in then asks for a code. A used code cannot be replayed.
+- **Lockout:** after 5 failures in a row the account is locked for 15 minutes.
+
+**Admin panel** (Admin button) has these tabs:
+
+- **Overview:** accounts, who is online, running scans, queues, LLM, sandbox, checkpoint store.
+- **Users:** approve with a role, reject, disable, enable, unlock, reset MFA, sign out, change role, delete the LLM key, delete the account, add an account.
+- **Activity:** every sign-in, refusal, approval and token, per user.
+- **Usage:** stacked daily charts of scans, MCP/A2A requests and sign-ins per user, with a table view.
+- **Live scans:** cancel MCP/A2A scans.
+- **Settings:** sign-up on/off, the sign-up role.
+
+**MCP and A2A with an account.** An `mcp_user` or admin account creates an API token on its account page (valid `ACCOUNTS_API_TOKEN_HOURS`). The page also shows a ready MCP client config. "Sign out everywhere" revokes the token. Only tokens this server issued are accepted.
+
+**Command line** (same rules as the panel; passwords are asked, or read from an environment variable, never passed as an argument):
+
+```bash
+uv run pentest-auth users list
+uv run pentest-auth users create-admin                 # asks user name, e-mail (optional) and password
+uv run pentest-auth users add NAME --roles admin --email you@example.com      # password asked twice
+uv run pentest-auth users approve NAME --roles mcp_user
+uv run pentest-auth users disable|enable|unlock|reset-mfa|sign-out|delete NAME
+uv run pentest-auth users set-role NAME scanner
+uv run pentest-auth users password NAME
+uv run pentest-auth users activity [NAME]
+```
+
+**Storage.** `ACCOUNTS_BACKEND` is `postgres` (for example Neon, with `ACCOUNTS_POSTGRES_URL` or the checkpoint URL) or a SQLite file. On Postgres, the account tables are locked away from Neon's Data API roles: RLS is enabled and every grant to `anonymous` / `authenticated` / `anon` is revoked. The checkpoint tables get the same treatment.
+
+**E-mail sign-in (optional).** With `NEON_AUTH_URL`, sign-up and sign-in with an e-mail go through Neon Auth, server to server. The flow:
+
+1. Neon sends the verification code.
+2. The scanner verifies the Neon JWT (EdDSA, JWKS).
+3. The scanner links the Neon user to a local account and issues its own tokens.
+
+Local MFA and approval still apply.
 
 ## Text from scanned sites
 
@@ -1042,7 +1192,9 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   CLI; only into context `kind-<cluster>`; the first run takes minutes); apply `k8s/sandbox.yaml` if missing, ship the
   analyzer, run the isolation probe; at most `K8S_STARTUP_WAIT_SECONDS`), then serve the console; the start-up
   banner's **Code sandbox** line says where scans run. No `kubectl`, no Docker / kind / Calico, or any step
-  failing: scans run in the Python process sandbox, always (falling back is not a setting). **Auto-check at start**
+  failing: scans run in the Python process sandbox, always (falling back is not a setting). A Job that does start but fails for any reason other than memory (a pod error, a
+  kubectl failure, the analyzer crashing) is run again in the Python process sandbox, resuming from its
+  checkpoint, and the report says why (red flag "Kubernetes job failed (...)"). **Auto-check at start**
   (`code_upload.autodetect_sandbox`, also in `scopeguard-mcp`): with no `kubectl` on the machine the run switches
   to the process sandbox by itself and skips the bring-up and its retries, so a machine without Docker /
   Kubernetes / Calico works without editing `.env` (`.env` is not changed; install kubectl later and the next
@@ -1332,7 +1484,8 @@ response carries `X-Queue-Position` (place at arrival, `0` = no wait) and `X-Que
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `WS_MAX_ACTIVE` / `HTTP_MAX_ACTIVE` | 1 | run at once (server-wide); `0` disables the queue |
+| `WS_MAX_ACTIVE` | 1 | WebSocket scans run at once (server-wide); `0` disables the queue |
+| `HTTP_MAX_ACTIVE` | 50 | HTTP requests run at once (server-wide; one slow request no longer holds up the others); `0` disables the queue |
 | `WS_MAX_QUEUE` / `HTTP_MAX_QUEUE` | 50 | waiting places; more get `429` |
 | `QUEUE_UPDATE_SECONDS` | 5 | interval of `queued` updates to waiting WebSocket clients |
 | `HTTP_QUEUE_TIMEOUT_SECONDS` | 60 | longest an HTTP call waits before `429` |
@@ -1473,7 +1626,9 @@ files, the Kubernetes and Python sandboxes, building and publishing).
 pip install pentest-agent                  # or: pip install dist/pentest_agent-*.whl  (Python 3.12-3.14)
 mkdir ~/scopeguard && cd ~/scopeguard      # .env, keys/ and data/ live here (or set SCOPEGUARD_HOME)
 scopeguard --simulate                      # self-test (exit 0 = all 14 planted issues found)
-pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
+pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a);
+                                           # first start: asks for the first admin's user name + password
+pentest-auth users create-admin            # or create an admin yourself (user name + password asked)
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
@@ -1495,6 +1650,7 @@ kind the agent uses the Python process sandbox automatically.
 ```bash
 docker build -t pentest-agent .
 docker run --rm -p 8765:8765 --env-file .env \
+  -e SCOPEGUARD_ADMIN_USERNAME=admin -e SCOPEGUARD_ADMIN_PASSWORD \
   -v "$PWD/golden/results:/app/golden/results" pentest-agent
 ```
 

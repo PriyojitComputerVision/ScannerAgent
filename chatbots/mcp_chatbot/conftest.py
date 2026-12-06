@@ -6,6 +6,10 @@ import dataclasses
 import os
 
 os.environ.setdefault("SYSTEM_TRUST_STORE", "false")  # tests never depend on this machine's trust store
+# The LLM call counter never touches the real Postgres named in the repo's .env (the environment wins).
+os.environ["LLM_CALLS_BACKEND"] = "sqlite"
+os.environ["ACCOUNTS_POSTGRES_URL"] = ""
+os.environ["CHECKPOINT_POSTGRES_URL"] = ""
 
 import pytest
 
@@ -33,3 +37,11 @@ def _no_offline_model(monkeypatch):
     def refuse(**kw):
         raise RuntimeError("no offline model in tests")
     monkeypatch.setattr(sc, "build_offline_agent", refuse)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_tenancy():
+    """Conversation tenants and the ids they own start empty in every test."""
+    sc.reset_tenancy()
+    yield
+    sc.reset_tenancy()

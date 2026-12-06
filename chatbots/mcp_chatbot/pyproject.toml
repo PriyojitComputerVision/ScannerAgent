@@ -17,6 +17,8 @@ dependencies = [
     "pyjwt[crypto]>=2.9",
     "python-dotenv>=1.0",
     "langchain-openrouter>=0.3.0",
+    # the LLM call counter in the account store's Postgres, like the scanner (llm_quota.py)
+    "psycopg[binary,pool]>=3.2",
 ]
 
 [dependency-groups]

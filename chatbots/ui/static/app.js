@@ -66,6 +66,8 @@ async function api(method, name, body, query) {
   const res = await fetch(url, opts);
   let data = {};
   try { data = await res.json(); } catch (e) { data = {}; }
+  // an account session that ended (signed out, disabled, deleted): back to the sign-in form
+  if (res.status === 401 && data.signed_out && name !== 'me') { setTimeout(() => location.reload(), 1500); }
   return { ok: res.ok, status: res.status, data };
 }
 
@@ -188,7 +190,10 @@ const PROFILE_NAMES = { quick: 'Quick', standard: 'Standard', aggressive: 'Aggre
 let scannerProfiles = Object.keys(PROFILE_NAMES).map((p) => ({ profile: p, allowed: true, description: '' }));
 let allowedHosts = []; // filled by the Allowed targets bar
 let chatRoles = [];    // the chatbot's token roles (from /api/info): admin unlocks sign-in and code uploads
-const isAdmin = () => chatRoles.includes('admin');
+// Admin features need the chatbot's token to be admin AND the signed-in page user to be an admin
+// (the operator link or an admin account); an mcp_user account chats and approves its own scans.
+let pageUser = null; // {kind, user, roles, admin} from /api/me
+const isAdmin = () => chatRoles.includes('admin') && !!(pageUser && pageUser.admin);
 const ADMIN_HINT = 'needs the chatbot to run as admin: set CHATBOT_ROLES=admin in chatbots/mcp_chatbot/.env and restart';
 
 async function loadProfiles() {
@@ -688,20 +693,25 @@ function clock(seconds) {
 }
 
 function showLimitNotice(ev) {
-  const daily = ev.limit === 'TPD' || ev.limit === 'RPD';
+  const who = ev.provider || 'The LLM provider';
+  const cap = ev.limit === 'daily_cap';
+  const daily = cap || ev.limit === 'TPD' || ev.limit === 'RPD';
   const box = add(el('div', 'notice'));
-  box.appendChild(el('h3', null, daily ? 'Groq daily limit reached' : 'Groq rate limit reached'));
+  box.appendChild(el('h3', null, cap ? who + ' daily call cap reached'
+    : daily ? who + ' daily limit reached' : who + ' rate limit reached'));
   box.appendChild(el('p', null, ev.text));
   const count = el('p', 'countdown');
   box.appendChild(count);
-  box.appendChild(el('p', 'muted', daily
-    ? 'Your scans and reports are not affected; only the chat model has to wait. Free-tier limits reset over the day.'
-    : 'This clears within a minute.'));
+  box.appendChild(el('p', 'muted', cap
+    ? 'Your scans and reports are not affected; only the chat model has to wait. The cap resets at 00:00 UTC (an admin can switch the provider meanwhile).'
+    : daily
+      ? 'Your scans and reports are not affected; only the chat model has to wait. Daily limits reset over the day.'
+      : 'This usually clears within a minute.'));
   const wait = Number(ev.retry_after_seconds) || 0;
-  if (!wait) { count.textContent = 'Try again a little later.'; return; }
+  if (!wait) { count.textContent = daily ? 'Try again after the reset.' : 'Try again a little later.'; return; }
   blockedUntil = Math.max(blockedUntil, Date.now() + wait * 1000);
   sendBtn.disabled = true;
-  sendBtn.title = 'Waiting for the Groq limit to reset';
+  sendBtn.title = 'Waiting for the ' + who + ' limit to reset';
   if (limitTimer) clearInterval(limitTimer);
   const tick = () => {
     const left = (blockedUntil - Date.now()) / 1000;
@@ -805,6 +815,26 @@ input.addEventListener('keydown', (e) => {
     document.getElementById('composer').requestSubmit();
   }
 });
+// ---------------------------------------------------------------- live follow
+// A conversation of this same account that runs elsewhere (another tab, a script) opens here on its
+// own while this page is idle, so a scan started there shows its progress on this screen. The page
+// server lists only this account's own conversations (never another account's).
+const followed = new Set();
+async function followOthers() {
+  if (polling || notReady !== null || document.hidden || input.value.trim()) return;
+  const r = await api('GET', 'threads');
+  if (!r.ok || polling) return;
+  const next = (r.data.threads || []).find((t) => t.thread_id !== threadId && !followed.has(t.thread_id));
+  if (!next) return;
+  followed.add(next.thread_id);
+  threadId = next.thread_id;
+  cursor = 0;
+  streamBubble = null;
+  while (log.children.length > 1) log.removeChild(log.lastChild);
+  add(el('div', 'line', 'Showing a conversation of your account that is running in another tab or script.'));
+  poll();
+}
+
 document.getElementById('new-chat').addEventListener('click', () => {
   threadId = crypto.randomUUID();
   cursor = 0;
@@ -939,7 +969,8 @@ async function info() {
       return;
     }
     conn.className = 'conn bad';
-    conn.textContent = r.status === 401 ? 'not signed in: open the link printed by serve_ui.py' : 'starting the chatbot…';
+    if (r.status === 401) { location.reload(); return; } // the session ended: back to sign-in
+    conn.textContent = 'starting the chatbot…';
     if (r.status === 401) return;
     await new Promise((res) => setTimeout(res, 2000));
   }
@@ -1145,20 +1176,82 @@ for (const btn of llmButtons) btn.addEventListener('click', () => switchLlm(btn.
 // serve_ui.py prints http://127.0.0.1:<port>/#code=<single-use code>. The #fragment is never sent to
 // a server; the page swaps it once (same-origin POST /login) for an HttpOnly session cookie, which
 // script cannot read, and removes it from the address bar and history. No token in the page.
+async function postJson(path, body) {
+  try {
+    const r = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    let data = {};
+    try { data = await r.json(); } catch (e) { data = {}; }
+    return { ok: r.ok, status: r.status, data };
+  } catch (e) {
+    return { ok: false, status: 0, data: { error: 'the chat page server is not reachable' } };
+  }
+}
+
+// The operator's launch link (#code=..., single use) or an account sign-in; either way the page gets an
+// HttpOnly session cookie and never a token.
 async function signIn() {
   const code = new URLSearchParams(location.hash.slice(1)).get('code');
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-  if (!code) return;
-  try {
-    const r = await fetch('/login', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }),
-    });
-    if (!r.ok) add(el('div', 'line err', 'This launch link was used or has expired: restart serve_ui.py and open the new link.'));
-  } catch (e) {
-    add(el('div', 'line err', 'Sign-in failed: the chatbot UI is not reachable.'));
+  if (code) {
+    const r = await postJson('/login', { code });
+    if (!r.ok) document.getElementById('si-error').textContent = 'This launch link was used or has expired. Sign in with your account, or restart serve_ui.py for a new link.';
   }
+  for (;;) {
+    const me = await api('GET', 'me');
+    if (me.ok) { pageUser = me.data; break; }
+    await askForAccount();
+  }
+  document.getElementById('signin').hidden = true;
+  const who = document.getElementById('who');
+  who.textContent = pageUser.kind === 'operator' ? 'operator (launch link)' : pageUser.user + ' · ' + pageUser.roles.join(', ');
+  who.title = 'Your profile: ' + who.textContent + ' (allowances, LLM source)';
+  who.hidden = false;
+  document.getElementById('sign-out').hidden = false;
+  document.getElementById('allow-form').hidden = !pageUser.admin;
 }
+
+function askForAccount() {
+  const box = document.getElementById('signin');
+  const form = document.getElementById('signin-form');
+  const mfa = document.getElementById('signin-mfa');
+  const err = document.getElementById('si-error');
+  box.hidden = false;
+  form.hidden = false;
+  mfa.hidden = true;
+  document.getElementById('si-user').focus();
+  return new Promise((resolve) => {
+    let pending = null;
+    const done = () => { form.onsubmit = null; mfa.onsubmit = null; resolve(); };
+    const answer = (r) => {
+      if (r.ok && r.data.mfa_required) {
+        pending = r.data.pending; form.hidden = true; mfa.hidden = false; err.textContent = '';
+        document.getElementById('si-code').value = ''; document.getElementById('si-code').focus();
+        return;
+      }
+      if (r.ok) { err.textContent = ''; done(); return; }
+      if (r.data.pending) pending = r.data.pending; else if (!mfa.hidden) { form.hidden = false; mfa.hidden = true; }
+      err.textContent = r.data.error || ('sign-in failed (' + r.status + ')');
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const pass = document.getElementById('si-pass');
+      const r = await postJson('/login/account', { username: document.getElementById('si-user').value.trim(), password: pass.value });
+      pass.value = '';
+      answer(r);
+    };
+    mfa.onsubmit = async (e) => {
+      e.preventDefault();
+      const r = await postJson('/login/mfa', { pending, code: document.getElementById('si-code').value.replace(/\s+/g, '') });
+      answer(r);
+    };
+    document.getElementById('si-back').onclick = () => { form.hidden = false; mfa.hidden = true; err.textContent = ''; };
+  });
+}
+
+document.getElementById('sign-out').addEventListener('click', async () => {
+  await postJson('/logout', {});
+  location.reload();
+});
 
 signIn().then(() => {
   info();
@@ -1167,6 +1260,7 @@ signIn().then(() => {
   loadLlm();
   setInterval(() => { if (!document.hidden) loadLlm(); }, 60000);
   setInterval(watchRestart, 3000);
+  setInterval(followOthers, 4000);
   setInterval(() => { if (!document.hidden && notReady !== 'starting') loadMcp(); }, 3000);
   // polling pauses while the tab is hidden: back in view, the MCP light and allowlist update at once
   document.addEventListener('visibilitychange', () => {
@@ -1177,3 +1271,116 @@ signIn().then(() => {
 });
 
 setReady('starting'); // locked until info() hears from the chatbot
+
+// ---------------------------------------------------------------- profile (person symbol)
+// Today's allowances and the account's LLM source (own key = no daily limit on console and
+// MCP client scans, also the scans approved in this chat; system = the server's LLM and the allowances).
+const profileBox = document.getElementById('profile');
+const profileBtn = document.getElementById('who');
+function profileError(text) { document.getElementById('profile-error').textContent = text ? String(text).slice(0, 300) : ''; }
+function allowanceText(x, label) {
+  if (!x) return '–';
+  return x.limit ? x.used + ' of ' + x.limit + ' ' + label + ' used today (resets 00:00 UTC)' : x.used + ' ' + label + ' today, no limit';
+}
+function renderProfile(d) {
+  const dl = document.getElementById('profile-facts');
+  dl.replaceChildren();
+  const fact = (k, v) => { dl.append(el('dt', '', k), el('dd', '', v === undefined || v === null || v === '' ? '–' : String(v))); };
+  fact('Signed in as', d.user);
+  fact('Roles', (d.roles || []).join(', '));
+  const account = d.kind === 'account';
+  document.getElementById('profile-source').hidden = !account;
+  document.getElementById('profile-key').hidden = !account;
+  if (!account) { fact('Account', d.note || 'operator launch link'); return; }
+  const q = d.quota || {};
+  const own = q.own_used || {};
+  fact('Chat messages', allowanceText(q.mcp_message, 'message(s)'));
+  fact('MCP scans (system)', allowanceText(q.mcp_scan, 'scan(s)'));
+  fact('Scans on my key', (own.scan || 0) + (own.mcp_scan || 0) + ' today, no limit');
+  const k = d.llm_key;
+  const acc = d.llm_access || {};
+  const ownOk = !!k && acc.own_key !== false;
+  fact('My LLM key', k ? k.provider + ' · ' + k.model + ' (' + k.key_hint + ')' : 'none saved');
+  document.getElementById('ps-own').checked = ownOk && d.llm_source === 'own';
+  document.getElementById('ps-system').checked = !(ownOk && d.llm_source === 'own');
+  document.getElementById('ps-own').disabled = !ownOk;
+  document.getElementById('ps-system').disabled = !k;
+  document.getElementById('ps-own-what').textContent = acc.own_key === false ? 'own keys are switched off by an admin'
+    : k ? '(' + k.provider + ' · ' + k.model + ')' : 'save a key below first';
+  document.getElementById('profile-key').hidden = false;
+  if (k) { document.getElementById('pk-provider').value = k.provider; document.getElementById('pk-model').value = k.model; }
+  const via = { scanner: 'the console', mcp: 'this MCP chat' };
+  document.getElementById('pk-hint').textContent = k ? 'saved: ' + k.key_hint + ', set in ' + (via[k.set_via] || 'an agent client') : 'not saved';
+  document.getElementById('pk-delete').hidden = !k;
+  document.getElementById('pk-save').disabled = true;
+  profileTested = null;
+}
+let profileTested = null;
+function pkInputs() {
+  return { provider: document.getElementById('pk-provider').value, model: document.getElementById('pk-model').value.trim(),
+    api_key: document.getElementById('pk-key').value.trim() };
+}
+const pkSig = (b) => b.provider + '|' + b.model + '|' + b.api_key;
+function pkSteps(d) {
+  const ol = document.getElementById('pk-steps');
+  ol.replaceChildren();
+  for (const s of d.steps || []) ol.append(el('li', s.ok ? 'ok' : 'bad', (s.ok ? '✓ ' : '✗ ') + s.name + ' ' + s.detail));
+  for (const w of d.warnings || []) ol.append(el('li', 'warn', '! ' + w));
+  const dl = document.getElementById('pk-models');
+  dl.replaceChildren();
+  for (const m of (d.models || []).slice(0, 400)) { const o = document.createElement('option'); o.value = m; dl.append(o); }
+}
+async function pkRun(save) {
+  profileError('');
+  const body = pkInputs();
+  if (!body.model) { profileError('Enter a model id.'); return; }
+  if (save && profileTested !== pkSig(body)) { profileError('The inputs changed since the test: test again first.'); document.getElementById('pk-save').disabled = true; return; }
+  const btn = document.getElementById(save ? 'pk-save' : 'pk-test');
+  btn.disabled = true;
+  document.getElementById('pk-steps').replaceChildren(el('li', '', save ? 'Checking again, then saving...' : 'Checking the key, the model and one test call...'));
+  const r = await api('POST', save ? 'profile/llm-key' : 'profile/llm-key/test', body);
+  btn.disabled = false;
+  pkSteps(r.data || {});
+  if (!r.ok || !r.data.ok) { profileError(r.data.error || (save ? 'Not saved.' : 'The check did not pass.')); document.getElementById('pk-save').disabled = true; return; }
+  if (save) { document.getElementById('pk-key').value = ''; openProfile(); return; }
+  profileTested = pkSig(body);
+  document.getElementById('pk-save').disabled = false;
+}
+document.getElementById('pk-test').addEventListener('click', () => pkRun(false));
+document.getElementById('pk-save').addEventListener('click', () => pkRun(true));
+document.getElementById('pk-delete').addEventListener('click', async () => {
+  const r = await api('POST', 'profile/llm-key/delete', {});
+  if (!r.ok) { profileError(r.data.error || 'Not deleted.'); return; }
+  document.getElementById('pk-steps').replaceChildren();
+  openProfile();
+});
+document.getElementById('pk-show').addEventListener('change', (e) => { document.getElementById('pk-key').type = e.target.checked ? 'text' : 'password'; });
+for (const id of ['pk-provider', 'pk-model', 'pk-key']) {
+  document.getElementById(id).addEventListener('input', () => { document.getElementById('pk-save').disabled = profileTested !== pkSig(pkInputs()); });
+}
+async function openProfile() {
+  profileError('');
+  profileBox.hidden = false;
+  profileBtn.setAttribute('aria-expanded', 'true');
+  const r = await api('GET', 'profile');
+  if (!r.ok) { profileError(r.data.error || 'Your profile could not be loaded.'); return; }
+  renderProfile(r.data);
+  document.getElementById('profile-close').focus();
+}
+function closeProfile() {
+  profileBox.hidden = true;
+  profileBtn.setAttribute('aria-expanded', 'false');
+  profileBtn.focus();
+}
+profileBtn.addEventListener('click', openProfile);
+document.getElementById('profile-close').addEventListener('click', closeProfile);
+profileBox.addEventListener('click', (e) => { if (e.target === profileBox) closeProfile(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !profileBox.hidden) closeProfile(); });
+for (const id of ['ps-own', 'ps-system']) {
+  document.getElementById(id).addEventListener('change', async (e) => {
+    if (!e.target.checked) return;
+    const r = await api('POST', 'profile/llm-source', { source: e.target.value });
+    if (!r.ok) { profileError(r.data.error || 'The choice was not saved.'); }
+    openProfile();
+  });
+}

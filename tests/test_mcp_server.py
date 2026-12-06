@@ -208,12 +208,16 @@ async def test_status_events_reach_get_scan_as_notices(fake_graph, monkeypatch):
     assert [s["node"] for s in done["steps_completed"]] == ["recon", "plan_probes"]
 
 
-async def test_one_scan_at_a_time(fake_graph):
-    fake_graph.delay = 0.2
+async def test_two_scans_at_a_time(fake_graph):
+    """AGENT_MAX_CONCURRENT_SCANS (2): two scans run in parallel, a third waits for one of them."""
+    fake_graph.delay = 0.3
     first = await _call("start_scan", {"target_url": "https://app.example.com/", "authorization_confirmed": True})
-    with pytest.raises(ToolError, match="still running"):
-        await _call("start_scan", {"target_url": "http://localhost:3000/", "authorization_confirmed": True})
-    await _call("get_scan", {"scan_id": first["scan_id"], "wait_seconds": 5})
+    second = await _call("start_scan", {"target_url": "http://localhost:3000/", "authorization_confirmed": True})
+    assert first["scan_id"] != second["scan_id"]
+    with pytest.raises(ToolError, match="at most 2 at a time"):
+        await _call("start_scan", {"target_url": "https://app.example.com/x", "authorization_confirmed": True})
+    for started in (first, second):
+        await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
 
 
 async def test_cancel_is_audited(fake_graph):

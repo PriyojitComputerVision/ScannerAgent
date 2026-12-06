@@ -87,7 +87,10 @@ def test_favicon_is_a_png():
 # ----------------------------------------------------------------- demo login
 def test_meta_is_public_and_minimal(auth_on):
     c = TestClient(app)
-    assert c.get("/ui/meta").json() == {"auth_enabled": True, "demo_login": False}
+    meta = c.get("/ui/meta").json()
+    assert {k: meta[k] for k in ("auth_enabled", "demo_login")} == {"auth_enabled": True, "demo_login": False}
+    assert set(meta) == {"auth_enabled", "demo_login", "accounts"}  # no names, no counts
+    assert set(meta["accounts"]) <= {"enabled", "signup", "approval", "password_min_length", "email"}
     web_ui.arm_demo_login(["admin"])
     assert c.get("/ui/meta").json()["demo_login"] is True
 
@@ -204,3 +207,19 @@ def test_live_findings_merge_like_the_report():
     assert re.findall(r"\['([a-z-]+)'", block) == [key for key, _ in dedupe._HEADER_KEYS]
     assert "missing|absent|no|not set|lacks?" in js and "if (addFinding(f)) addBlip(f);" in js
     assert "Risk score = " in js and "$('grade').title" in js
+
+
+def test_launcher_opens_the_sign_in_screen_when_user_accounts_are_on(monkeypatch):
+    """With accounts the console starts at sign-in / sign-up: no single-use demo code exists at all."""
+    from pentest_agent import demo
+    from pentest_agent.config import settings
+
+    web_ui.disarm_demo_login()
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "accounts_enabled", True)
+    assert demo.console_url("https://127.0.0.1:8765") == "https://127.0.0.1:8765/"
+    assert web_ui._demo is None
+    monkeypatch.setattr(settings, "accounts_enabled", False)           # no accounts: the one-time link
+    url = demo.console_url("https://127.0.0.1:8765")
+    assert url.startswith("https://127.0.0.1:8765/#demo=") and web_ui._demo is not None
+    web_ui.disarm_demo_login()
