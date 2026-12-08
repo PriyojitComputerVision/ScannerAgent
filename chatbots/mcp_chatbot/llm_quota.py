@@ -1,7 +1,7 @@
 """The chat side of the scanner's daily LLM caps (pentest_agent/llm_quota.py; this project never
 imports pentest_agent, so the same rules live here, on the same tables).
 
-Counts are kept per UTC day, provider and API key hash (``key_id``: a blake2b fingerprint, never the
+Counts are kept per UTC day, provider and API key hash (``key_id``: an scrypt fingerprint, never the
 key), so a new key counts from 0 on its own. Where they live is read from the repo's main .env, like
 the scanner: ``LLM_CALLS_BACKEND`` postgres = the account store's database (``ACCOUNTS_POSTGRES_URL``,
 else ``CHECKPOINT_POSTGRES_URL``; tables ``sg_llm_calls_by_key`` / ``sg_llm_calls_by_via``), sqlite =
@@ -16,6 +16,7 @@ QuotaExhausted and nothing is sent. Every request is also counted under the entr
 from __future__ import annotations
 
 import contextlib
+import functools
 import logging
 import sqlite3
 import threading
@@ -245,11 +246,19 @@ def _with_db[T](path: Path, write: bool, fn: Callable[[_Conn], T]) -> T:
 
 # --------------------------------------------------------------------------- counting
 def key_id(api_key: str | None) -> str:
-    """A short fingerprint of the API key (never the key): the daily count belongs to one key."""
+    """A short fingerprint of the API key (never the key): the daily count belongs to one key.
+
+    scrypt (fixed salt: the id must be the same in every process, scanner and chatbot alike),
+    cached because it is asked for on every LLM call."""
+    key = str(api_key or "").strip()
+    return _key_fingerprint(key) if key else ""
+
+
+@functools.lru_cache(maxsize=32)
+def _key_fingerprint(key: str) -> str:
     import hashlib
 
-    key = str(api_key or "").strip()
-    return hashlib.blake2b(key.encode(), digest_size=8, person=b"sg-llm-key").hexdigest() if key else ""
+    return hashlib.scrypt(key.encode(), salt=b"sg-llm-key", n=2 ** 14, r=8, p=1, dklen=8).hex()
 
 
 def _calls(con: _Conn, provider: str, kid: str) -> int:

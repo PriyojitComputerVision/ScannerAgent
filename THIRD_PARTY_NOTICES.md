@@ -9,7 +9,7 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.8 (123 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.9 (123 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
 
@@ -43,7 +43,7 @@ installs and Python imports; you can replace them with any compatible version.
 | cyclonedx-python-lib | 11.13.0 | Apache-2.0 |
 | defusedxml | 0.7.1 | PSF-2.0 |
 | distro | 1.9.0 | Apache-2.0 |
-| fastapi | 0.165.0 | MIT |
+| fastapi | 0.165.1 | MIT |
 | google-api-core | 2.44.0 | Apache-2.0 |
 | google-auth | 2.63.1 | Apache-2.0 |
 | googleapis-common-protos | 1.76.0 | Apache-2.0 |
@@ -66,12 +66,12 @@ installs and Python imports; you can replace them with any compatible version.
 | langchain-openrouter | 0.3.0 | MIT |
 | langchain-protocol | 0.0.22 | MIT |
 | langchain-text-splitters | 1.2.0 | MIT |
-| langgraph | 1.2.24 | MIT |
+| langgraph | 1.2.25 | MIT |
 | langgraph-checkpoint | 4.3.2 | MIT |
 | langgraph-checkpoint-sqlite | 3.1.3 | MIT |
 | langgraph-prebuilt | 1.1.3 | MIT |
 | langgraph-sdk | 0.4.14 | MIT |
-| langsmith | 0.16.3 | MIT |
+| langsmith | 0.16.8 | MIT |
 | librt | 0.17.0 | MIT |
 | license-expression | 30.4.4 | Apache-2.0 |
 | lxml | 6.2.1 | BSD-3-Clause |
@@ -102,9 +102,9 @@ installs and Python imports; you can replace them with any compatible version.
 | pyasn1 | 0.6.5 | BSD-2-Clause |
 | pyasn1_modules | 0.4.2 | BSD |
 | pycparser | 3.12 | BSD-3-Clause |
-| pycryptodome | 4.6.0 | BSD-2-Clause AND Unlicense AND MIT |
+| pycryptodome | 4.7.0 | BSD-2-Clause AND Unlicense AND MIT |
 | pydantic | 2.14.4 | MIT |
-| pydantic-settings | 2.16.3 | MIT |
+| pydantic-settings | 2.16.4 | MIT |
 | pydantic_core | 2.50.5 | MIT |
 | Pygments | 2.21.0 | BSD-2-Clause |
 | PyJWT | 2.15.1 | MIT |

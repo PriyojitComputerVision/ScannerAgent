@@ -341,7 +341,7 @@ are at least `LLM_SUMMARY_DELAY_SECONDS` (default 60) apart, so they spread over
 large context therefore takes minutes longer (0 = no gap). Every provider has a hard daily cap:
 `GROQ_DAILY_MAX_CALLS` (default 100) and `OPENROUTER_DAILY_MAX_CALLS` (default 50, the free models' daily
 request limit without credits); 0 = no cap. Every request counts, retries included (`OPENROUTER_MAX_RETRIES`,
-default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day, provider and **API key hash** (a blake2b
+default 1, replaces `GROQ_MAX_RETRIES` on OpenRouter), per UTC day, provider and **API key hash** (an scrypt
 fingerprint, never the key: a new key starts at 0 by itself, switching back finds its count), shared by the
 server (console, MCP over HTTP, A2A), the stdio MCP server, the golden check and the chatbot; past a cap every
 LLM step uses its deterministic fallback until 00:00 UTC (stream event `llm_daily_cap`). The counts live in
@@ -811,7 +811,7 @@ admin exists nothing is asked again.
 **MFA.**
 
 - **Setup:** scan the QR code drawn on the page with an authenticator app, then confirm with one code.
-- **Recovery:** you get 10 one-time recovery codes, shown once.
+- **Recovery:** you get 10 one-time recovery codes, shown once (stored as salted scrypt hashes; codes made before 0.3.9 no longer work: make new ones on the account page).
 - **Sign-in:** every sign-in then asks for a code. A used code cannot be replayed.
 - **Lockout:** after 5 failures in a row the account is locked for 15 minutes.
 
@@ -1635,7 +1635,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.8** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.9** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1770,7 +1770,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

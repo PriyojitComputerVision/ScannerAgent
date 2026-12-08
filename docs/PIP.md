@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.8-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.9-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -143,7 +143,7 @@ the working folder with `KEY=value` lines. The full list with explanations is
 | `LLM_PROVIDER` | `groq` | `groq` or `openrouter`: which provider every LLM call uses (the console and chatbot page can switch it until restart). |
 | `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Empty = deterministic offline mode. |
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
-| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider and API key (counted per key hash, so a new key starts at 0), retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
+| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider and API key (counted per scrypt key fingerprint, never the key, so a new key starts at 0), retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
 | `LLM_ENABLED` | `true` | `false` = No LLM: every LLM step uses its deterministic fallback (the console's switch has a No LLM choice; a scan can also pass `use_llm=false`). |
 | `LLM_CALLS_BACKEND` | `auto` | Where the LLM call counts live: `postgres` = the account store's database (`ACCOUNTS_POSTGRES_URL`, else `CHECKPOINT_POSTGRES_URL`; needs `pentest-agent[postgres]`), shared by every machine on it; `sqlite` = `LLM_CALLS_DB`; `auto` = Postgres when that URL is set (an unreachable Postgres is skipped for a minute, counting in SQLite). |
 | `LLM_CALLS_DB` / `LLM_CALLS_KEEP_DAYS` | `./data/llm/llm_calls.sqlite` / `30` | The SQLite counter (relative to `SCOPEGUARD_HOME`), with per-entry-point counts (console, MCP, A2A, chatbot, CLI) kept this many days. |
