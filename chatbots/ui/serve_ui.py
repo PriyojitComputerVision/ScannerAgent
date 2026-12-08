@@ -93,12 +93,13 @@ START_TOOLS = ("start_scan", "start_demo_scan")
 MFA_PENDING_SECONDS = 300
 RESTARTING_TEXT = "the scanner is restarting with the new allowlist; try again in a moment"
 # Report links in the chat: /reports/<session id>/[report.<ext>], served through the backend.
-REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))?")
+REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx|pdf))?")
 REPORT_TYPES = {  # file -> (content type, shown inline)
     "report.html": ("text/html; charset=utf-8", True),
     "report.md": ("text/markdown; charset=utf-8", False),
     "report.json": ("application/json", False),
     "report.docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", False),
+    "report.pdf": ("application/pdf", False),
 }
 # Reports hold text from the scanned site: no scripts, frames or remote loads (as on the scanner).
 REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
@@ -904,7 +905,7 @@ def make_handler(state: State):
         def _report(self, session_id: str, filename: str) -> None:
             """A scan report, fetched by the backend with the chatbot's token (the scanner checks
             that the report is this chatbot's). HTML opens inline under the report CSP (no scripts),
-            md/json/docx download as <session_id>.<ext>."""
+            md/json/docx/pdf download as <session_id>.<ext>."""
             status, body, ctype = backend_raw(state, f"/api/report?{urlencode({'id': session_id, 'file': filename, 'tenant': self._owner()})}")
             if status != 200:
                 self._json(404 if status in (401, 403, 404) else 502,

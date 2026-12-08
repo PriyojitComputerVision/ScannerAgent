@@ -154,7 +154,7 @@ def test_tools_find_issues_and_pip_audit_audits_only_pins(tools_on):
     tools = out["tools"]
     assert {n: tools[n]["status"] for n in code_tools.TOOLS} == {
         "ruff": "ok", "mypy": "ok", "bandit": "ok", "radon": "ok", "semgrep": "not_installed",
-        "codeql": "not_installed", "pip-audit": "ok"}
+        "codeql": "not_installed", "pip-audit": "ok", "pytest": "disabled"}
     # an enabled tool that is not installed (semgrep on Windows) is a note, never a red flag
     note = next(f for f in out["red_flags"] if "semgrep" in f)
     assert note.startswith("Code SAST tool semgrep could not run: semgrep is not installed")
@@ -332,8 +332,9 @@ def test_every_tool_that_cannot_run_gets_the_same_note(monkeypatch, tools_on):
     monkeypatch.setattr(ruff_main, "find_ruff_bin", lambda: (_ for _ in ()).throw(FileNotFoundError()))
     out = code_tools.run_for_archive(_zip([("a.py", "x = 1\n"), ("requirements.txt", "a==1\n")]))
     notes = [f for f in out["red_flags"] if "could not run" in f]
-    assert len(notes) == len(code_tools.TOOLS)
-    for name in code_tools.TOOLS:
+    installable = [t for t in code_tools.TOOLS if t not in code_tools.BUILT_IN]  # pytest is built in
+    assert len(notes) == len(installable)
+    for name in installable:
         assert out["tools"][name]["status"] == "not_installed"
         note = next(f for f in notes if f.startswith(f"Code SAST tool {name} could not run: {name} is not installed ("))
         assert note.endswith("were not checked.") and flag_levels.level(note) == "note"

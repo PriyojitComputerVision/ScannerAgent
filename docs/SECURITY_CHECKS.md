@@ -14,7 +14,7 @@ Every check is read-only towards the target: GET, HEAD, OPTIONS and TRACE only (
 | Source-code SAST | your uploaded / git code | `src/scopeguard/codecheck.py` (`BACKEND_RULES`, `scan_routes`, `scan_file_level`) | Kubernetes Job (or the process sandbox); code is never run |
 | Coding standard + ruff lint | Python files of your code | `src/scopeguard/codestyle.py` | same sandbox, parsed with `ast` / `tokenize`, never executed |
 | Archive safety | the uploaded .zip itself | `src/scopeguard/archive.py` | inside the sandbox |
-| Code tools (ruff, mypy, bandit, radon, semgrep, codeql, pip-audit) | Python files of your code; versions pinned in its requirements-type files | `src/pentest_agent/code_tools.py`, `src/scopeguard/deps.py` | child processes on the server in the same code SAST step (audit hook: no processes, writes only in a temp folder, network only for pip-audit's vulnerability database); code is never run |
+| Code tools (ruff, mypy, bandit, radon, semgrep, codeql, pip-audit, pytest) | Python files of your code; versions pinned in its requirements-type files | `src/pentest_agent/code_tools.py`, `src/scopeguard/deps.py` | child processes on the server in the same code SAST step (audit hook: no processes, writes only in a temp folder, network only for pip-audit's vulnerability database); code is never run |
 
 Profiles (`engine.PROFILES`): `quick` = crawl + passive checks only; `standard` adds safe active checks; `aggressive` / `auth_deep` add payload variants, time-based checks and upload tests.
 
@@ -255,6 +255,7 @@ Run in the graph's `code_sast` step after the sandbox analysis, on the same uplo
 | semgrep | the local rules in `src/pentest_agent/semgrep/python.yml` | `SEMGREP_<rule>` | ERROR high, WARNING medium | `--config <local file> --metrics=off`; optional install |
 | codeql | the bundled `python-security-extended` query suite (data flow: injection, XSS, path traversal, SSRF, unsafe deserialization, weak crypto, ...) | `CODEQL_PY_<query>` | the query's security-severity (9+ critical, 7+ high, 4+ medium, else low) | opt-in (`CODE_TOOLS` must name `codeql`; the CLI is free only for open-source code), `CODEQL_BIN`, `--ram=CODEQL_RAM_MB`, no pack downloads |
 | pip-audit | known vulnerabilities (OSV or PyPI) in exactly pinned versions | `VULNERABLE_DEPENDENCY` (one per package version) | medium (pip-audit gives no CVSS) | `--disable-pip --no-deps`, our own `name==version` files (a package pinned at two versions: one run per batch); `PIP_AUDIT_SERVICE` |
+| pytest | built-in static check: are there pytest tests (test_*.py / *_test.py with `def test_*`, conftest.py, pytest config) and is pytest declared? Counted from the text, never run | `PYTEST_NO_TESTS` (+ a red flag), `PYTEST_NOT_DECLARED` | low / info | on by default (`CODE_TOOLS` names `pytest`); nothing to install |
 
 Requirements-type files (`scopeguard.deps.is_requirements_file`): `requirements*.txt` / `*.in` (also in a `requirements/` folder), `constraints*.txt`, `pyproject.toml` (PEP 621, PEP 735 groups, Poetry), `setup.cfg`, `Pipfile`, `Pipfile.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `pylock*.toml`. Only entries pinned to one version (`==` / `===`, Poetry's bare version, lock files) are audited; the rest is listed as not audited. Packages from git, a path or a URL and the project itself are skipped.
 
@@ -321,10 +322,12 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_no_llm_and_call_counts.py` | No LLM (the console switch, LLM_ENABLED and a scan's own use_llm) and the one LLM call counter shared by the console, MCP, A2A, the chatbot and the CLI tools (per entry point). |
 | `tests/test_output_guard.py` | Output guard (pentest_agent/output_guard.py): what a prompt injection makes the model write is removed from the summary; honest summaries are untouched. |
 | `tests/test_paths.py` | pentest_agent/paths.py: the repo's files in a checkout, the wheel's copies when pip-installed. |
+| `tests/test_pdf_report.py` | PDF report (scopeguard.pdf_report) and the author note in every report format. |
 | `tests/test_polite_recon.py` | Recon is faster without straining the target: a few requests at once, one at a time on strain, pages in crawl order, every page (and #fragment of it) fetched once. Local server only. |
 | `tests/test_probe_checks.py` | Hand-written probe checks and the probe result cache. No real network: responses are built in memory or served by httpx.MockTransport. |
 | `tests/test_probe_context.py` | Probe planner context: chunked and summarized when too large, then the plan runs (no network). |
 | `tests/test_prompts.py` | Prompts live in a gitignored folder; a missing prompt must degrade to the deterministic fallbacks instead of crashing. |
+| `tests/test_pytest_check.py` | The code SAST step's pytest check: the project's pytest tests are counted statically (never run); no tests = a finding and a red flag, tests without pytest declared = an info finding. |
 | `tests/test_pyversion.py` | Python version policy: 3.12-3.14 supported, 3.15+ work in progress, 3.11 and older refused. |
 | `tests/test_quiet_errors.py` | Expected failures are reported in plain words, not as tracebacks or cut-off tool output. |
 | `tests/test_rate_limit.py` | HTTP 429 handling: target links (engine + httpx transport), LLM retries, backend limits. |

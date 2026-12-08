@@ -23,7 +23,7 @@ shows the scanner's verified result and explains it.
   red flags, report files, audit record) comes straight from the scanner. The model only
   writes the analysis around it, so it cannot misfile a severity or invent a file path.
 - **Report links:** the report files in that block are buttons. HTML opens in a new tab,
-  md/json/docx download. They go to `/reports/<id>/<file>` on the UI's own origin; the
+  md/json/docx/pdf download. They go to `/reports/<id>/<file>` on the UI's own origin; the
   backend fetches the file from the scanner with the chatbot's JWT in the `Authorization`
   header, so the page never holds a token. Only report paths become links; the scanner
   still checks that the report is this chatbot's (owner = its token subject).

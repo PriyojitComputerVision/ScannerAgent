@@ -147,7 +147,7 @@ def build() -> str:
             ["Coding standard + ruff lint", "Python files of your code", "`src/scopeguard/codestyle.py`",
              "same sandbox, parsed with `ast` / `tokenize`, never executed"],
             ["Archive safety", "the uploaded .zip itself", "`src/scopeguard/archive.py`", "inside the sandbox"],
-            ["Code tools (ruff, mypy, bandit, radon, semgrep, codeql, pip-audit)",
+            ["Code tools (ruff, mypy, bandit, radon, semgrep, codeql, pip-audit, pytest)",
              "Python files of your code; versions pinned in its requirements-type files",
              "`src/pentest_agent/code_tools.py`, `src/scopeguard/deps.py`",
              ("child processes on the server in the same code SAST step (audit hook: no processes, writes only "
@@ -234,6 +234,10 @@ def build() -> str:
              "`VULNERABLE_DEPENDENCY` (one per package version)", "medium (pip-audit gives no CVSS)",
              ("`--disable-pip --no-deps`, our own `name==version` files (a package pinned at two versions: one run "
              "per batch); `PIP_AUDIT_SERVICE`")],
+            ["pytest", ("built-in static check: are there pytest tests (test_*.py / *_test.py with `def test_*`, "
+                        "conftest.py, pytest config) and is pytest declared? Counted from the text, never run"),
+             "`PYTEST_NO_TESTS` (+ a red flag), `PYTEST_NOT_DECLARED`", "low / info",
+             "on by default (`CODE_TOOLS` names `pytest`); nothing to install"],
         ]),
         "",
         ("Requirements-type files (`scopeguard.deps.is_requirements_file`): `requirements*.txt` / `*.in` (also "

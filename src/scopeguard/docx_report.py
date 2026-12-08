@@ -22,7 +22,13 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from scopeguard import citations
-from scopeguard.report import distinct_steps, location_lines, where_heading
+from scopeguard.report import (
+    AUTHOR,
+    REPORT_NOTE,
+    distinct_steps,
+    location_lines,
+    where_heading,
+)
 
 ORDER = ["critical", "high", "medium", "low", "info"]
 SEV_COLORS = {  # badge fill, text on fill
@@ -222,7 +228,7 @@ class _Builder:
             styles[name].font.size = Pt(8)
             styles[name].font.color.rgb = RGBColor.from_string(MUTED)
         self.doc.core_properties.title = _clean(title)[:250]
-        self.doc.core_properties.author = "ScopeGuard"
+        self.doc.core_properties.author = AUTHOR
         self.doc.core_properties.subject = "Automated web security assessment"
         self.doc.core_properties.keywords = "security, DAST, SAST, OWASP"
 
@@ -622,6 +628,8 @@ def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[st
            "can include false positives and must be triaged by a qualified reviewer before remediation or "
            "disclosure. Absence of findings does not prove the application is secure.",
            color=MUTED, size=9)
+    note = b.para(REPORT_NOTE, bold=True, color=ACCENT, size=9.5, space_after=0)
+    _para_shade_border(note, "F3F5F9", border="2FD6A3")
 
     b.header_footer(f"Security report · {target}")
     out = Path(path)

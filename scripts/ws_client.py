@@ -792,7 +792,7 @@ def _report(msg: dict, args: argparse.Namespace) -> int:
               f"({msg.get('cache_age_seconds')}s old; --force-refresh for a new scan)")
     else:
         print(f"[done]   session {msg.get('session_id')} complete")
-    for key in ("report_url", "report_md_url", "report_json_url", "report_docx_url"):
+    for key in ("report_url", "report_md_url", "report_json_url", "report_docx_url", "report_pdf_url"):
         if msg.get(key):
             print(f"         {key:<16} {msg[key]}")
     if not args.no_auth and msg.get("report_url"):

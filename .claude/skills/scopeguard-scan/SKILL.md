@@ -104,7 +104,7 @@ else's site is an attack on it, whatever the intent.
      waiting for its provider's per-minute token budget); pass it on instead of retrying. A
      standard scan of a real site can take several minutes.
 
-7. **Report the result** (format below), and offer the HTML or DOCX report from `report_files`.
+7. **Report the result** (format below), and offer the HTML, PDF or DOCX report from `report_files`.
 
 `status` values:
 
@@ -242,8 +242,10 @@ the admin role (`scan:source`) and covers **Python projects only for now** (tell
    `code_sast.coding_standard`. Mention them after the security findings, never instead of them.
    The same step runs **ruff, mypy, bandit, radon, semgrep** (and **CodeQL** when the operator turned it on) on the Python files and **pip-audit** on the
    versions pinned in requirements-type files (`requirements*.txt`, `pyproject.toml`, `setup.cfg`,
-   `Pipfile(.lock)`, `uv.lock`, `poetry.lock`, `pdm.lock`); static only, nothing is run or installed.
-   Rule ids: `RUFF_*`, `MYPY_*`, `BANDIT_*`, `RADON_COMPLEXITY`, `SEMGREP_*`, `CODEQL_*`, `VULNERABLE_DEPENDENCY`
+   `Pipfile(.lock)`, `uv.lock`, `poetry.lock`, `pdm.lock`), plus a **pytest** check that counts the project's pytest
+   tests without running them (`code_sast.tools.pytest`: `test_files`, `test_functions`, `declared`; no tests =
+   `PYTEST_NO_TESTS` and a red flag: suggest adding tests for the fixed findings); static only, nothing is run or installed.
+   Rule ids: `RUFF_*`, `MYPY_*`, `BANDIT_*`, `RADON_COMPLEXITY`, `SEMGREP_*`, `CODEQL_*`, `VULNERABLE_DEPENDENCY`, `PYTEST_NO_TESTS`, `PYTEST_NOT_DECLARED`
    (one per vulnerable package version, with the advisory ids and the version that fixes them; fix it by
    raising the pin). `code_sast.tools` gives each tool's `status`: only `ok` means it ran; say so when a
    tool was `not_installed` (semgrep often is), `failed`, `timeout` or `disabled` (CodeQL is opt-in), and never call its
