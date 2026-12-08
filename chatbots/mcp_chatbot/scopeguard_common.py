@@ -1032,10 +1032,11 @@ REPORT_FILES = {  # file -> (content type, shown inline)
     "report.md": ("text/markdown; charset=utf-8", False),
     "report.json": ("application/json", False),
     "report.docx": ("application/vnd.openxmlformats-officedocument.wordprocessingml.document", False),
+    "report.pdf": ("application/pdf", False),
 }
 REPORT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")  # the scanner's SESSION_ID_RE
-_REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx))")
-_REPORT_LABELS = {"html": "Open HTML report", "md": "Markdown", "json": "JSON", "docx": "Word (DOCX)"}
+_REPORT_PATH_RE = re.compile(r"/reports/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/(report\.(?:html|md|json|docx|pdf))")
+_REPORT_LABELS = {"html": "Open HTML report", "md": "Markdown", "json": "JSON", "docx": "Word (DOCX)", "pdf": "PDF"}
 # A scanned page's report viewer forbids scripts, frames and remote loads (same as the scanner's).
 REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
 

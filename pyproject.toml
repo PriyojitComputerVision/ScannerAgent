@@ -1,6 +1,6 @@
 [project]
 name = "pentest-agent"
-version = "0.3.9"
+version = "0.3.10"
 description = "Autonomous, guard-railed web security scanner agent (pure-Python DAST/SAST, Docker-free sandbox) orchestrated with LangGraph + Groq or OpenRouter. For use ONLY against targets you own or are explicitly authorized to test."
 # The PyPI page is README.md with its repo-relative links pointed at GitHub
 # ([tool.hatch.metadata.hooks.fancy-pypi-readme] below); the README in the repo keeps relative links.
@@ -38,6 +38,8 @@ dependencies = [
     # TLS verification against the OS trust store (company SSL-inspection roots installed by IT)
     "truststore>=0.10",
     "python-docx>=1.1.2",
+    # PDF report (BSD); brings Pillow for the logo
+    "reportlab>=4.2",
     "markdown>=3.7",
     "pyjwt[crypto]>=2.9.0",
     "tenacity>=9.0.0",
@@ -141,6 +143,12 @@ show_missing = false
 [build-system]
 requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
+
+[tool.mypy]
+# Libraries that ship no type information: imported as Any (the code SAST self-scan uses its own config).
+[[tool.mypy.overrides]]
+module = ["reportlab.*", "defusedxml.*", "google.protobuf.*", "ruff.*"]
+ignore_missing_imports = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pentest_agent", "src/scopeguard"]

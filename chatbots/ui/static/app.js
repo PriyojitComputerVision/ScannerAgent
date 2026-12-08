@@ -74,7 +74,7 @@ async function api(method, name, body, query) {
 // ---------------------------------------------------------------- tiny safe Markdown
 // Only scan report files are links: /reports/<session id>/report.<ext>, opened through this
 // page's own origin (serve_ui.py fetches them with the chatbot's token). Any other URL stays text.
-const REPORT_PATH = /^\/reports\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(report\.(?:html|md|json|docx))$/;
+const REPORT_PATH = /^\/reports\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/(report\.(?:html|md|json|docx|pdf))$/;
 
 function reportHref(url) {
   let path;

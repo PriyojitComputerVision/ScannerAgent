@@ -128,13 +128,16 @@ def test_shutdown_without_kubectl_only_stops_commands(monkeypatch, tmp_path):
 
 
 def test_the_server_cleans_the_sandbox_on_exit():
-    from pathlib import Path
+    import inspect
 
-    src = Path(__file__).resolve().parents[1] / "src" / "pentest_agent" / "websocket_server.py"
-    text = src.read_text(encoding="utf-8")
-    finally_block = text[text.index("            yield\n\n        finally:"):]
-    assert finally_block.index("k8s.stop_commands()") < finally_block.index("pending.cancel()")
-    assert "code_upload.shutdown_sandbox" in finally_block and "_stop_sandbox_on_signals()" in text
+    from pentest_agent import websocket_server as ws
+
+    life = inspect.getsource(ws.lifespan)
+    assert "await _shut_down()" in life[life.index("finally:"):]  # every exit path runs the shutdown
+    shut = inspect.getsource(ws._shut_down)
+    assert shut.index("k8s.stop_commands()") < shut.index("pending.cancel()")  # commands stop first
+    assert "code_upload.shutdown_sandbox" in shut
+    assert "_stop_sandbox_on_signals()" in inspect.getsource(ws._start_sandbox)
 
 
 def _fake_exec(answers: dict, calls: list):

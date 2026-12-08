@@ -117,7 +117,7 @@
         <div class="tags"><i class="tag you">human</i></div>
 
         <div class="node"><span class="t">code_sast</span><span>your source code, sandboxed</span></div>
-        <div class="mod"><b>code_upload.analyse_for_scan → Kubernetes Job (or the Python process sandbox)</b><span>pre/post guardrails (sandbox + code step); no network; non-Python files marked partial; .exe/.bat/.cmd = warnings, .sh = notes; PEP 8 + ruff lint rules for Python; then code_tools on the host (static, never run): ruff, mypy, bandit, radon, semgrep, codeql (opt-in) + pip-audit on pinned requirements (only network: the vulnerability DB); one report · parallel with sandbox_check and dast</span></div>
+        <div class="mod"><b>code_upload.analyse_for_scan → Kubernetes Job (or the Python process sandbox)</b><span>pre/post guardrails (sandbox + code step); no network; non-Python files marked partial; .exe/.bat/.cmd = warnings, .sh = notes; PEP 8 + ruff lint rules for Python; then code_tools on the host (static, never run): ruff, mypy, bandit, radon, semgrep, codeql (opt-in) + pip-audit on pinned requirements (only network: the vulnerability DB) + pytest check (tests counted, never run; none = red flag); one report · parallel with sandbox_check and dast</span></div>
         <div class="tags"><i class="tag box">sandbox</i></div>
 
         <div class="node"><span class="t">sast</span><span>only if sandbox check is off</span></div>
@@ -144,8 +144,8 @@
         <div class="mod"><b>pentest_agent/dedupe.py · scopeguard/citations.py</b><span>one finding per issue + URL (merged duplicates, highest severity), red flags, built-in summary citing [Sn]</span></div>
         <div class="tags"></div>
 
-        <div class="node"><span class="t">report</span><span>html · md · json · docx</span></div>
-        <div class="mod"><b>tools/report_tool.py · scopeguard report / docx_report</b><span>all four formats from the same structured data</span></div>
+        <div class="node"><span class="t">report</span><span>html · pdf · md · json · docx</span></div>
+        <div class="mod"><b>tools/report_tool.py · scopeguard report / docx_report / pdf_report</b><span>all five formats from the same structured data; author note in each</span></div>
         <div class="tags"><i class="tag disk">disk</i></div>
 
         <div class="node new last"><span class="t">audit</span><span>every route ends here</span></div>

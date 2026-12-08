@@ -67,7 +67,7 @@ def check_python():
 @guarded("environment", "dependencies")
 def check_dependencies():
     mods = {"fastapi": "fastapi", "uvicorn": "uvicorn", "langgraph": "langgraph", "langchain": "langchain",
-            "langchain_groq": "langchain-groq", "langchain_openrouter": "langchain-openrouter", "httpx": "httpx", "bs4": "beautifulsoup4", "docx": "python-docx",
+            "langchain_groq": "langchain-groq", "langchain_openrouter": "langchain-openrouter", "httpx": "httpx", "bs4": "beautifulsoup4", "docx": "python-docx", "reportlab": "reportlab",
             "Crypto": "pycryptodome", "jwt": "pyjwt", "mcp": "mcp", "a2a": "a2a-sdk", "aiosqlite": "aiosqlite"}
     missing = []
     for mod, pkg in mods.items():
