@@ -79,23 +79,8 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
     state = CheckpointState.load(checkpoint_path, fingerprint)
     resumed_from = len(state.done)
 
-    sandbox: dict = {"kind": backend}
     cfg = k8s_config or k8s.K8sConfig()
-    if backend == "kubernetes":
-        ok, why = k8s.cluster_status(cfg)
-        if not ok:
-            if require_kubernetes:
-                raise CodescanError(f"Kubernetes sandbox unavailable: {why}")
-            backend = "process"
-            sandbox = {"kind": "process", "fallback_reason": f"Kubernetes sandbox unavailable: {why}",
-                       # not installed / not running = a normal run in the Python sandbox (a note);
-                       # a reachable but unsafe cluster (RBAC, NetworkPolicy, probe) stays a red flag
-                       "fallback_expected": k8s.not_available(why)}
-        else:
-            sandbox.update({"namespace": cfg.namespace, "image": cfg.image, "network": "deny-all NetworkPolicy",
-                            "runtime_class": cfg.runtime_class or None, "workload": "Job"})
-    if backend == "process":
-        sandbox.setdefault("network", "blocked by audit hook")
+    backend, sandbox = _choose_backend(backend, cfg, require_kubernetes)
 
     def _record(attempt: dict) -> None:
         """Keep the attempt in the checkpoint state and report it (audit trail) right away."""
@@ -149,34 +134,18 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
                 continue  # same attempt again, in the process sandbox
             raise CodescanError(f"Kubernetes sandbox failed: {exc}") from exc
         final = state.absorb(run.stdout)
-        attempt = {"memory_mb": memory_mb, "multiplier": mult, "seconds": round(time.monotonic() - started, 1),
-                   "files_done_total": len(state.done), "exit_code": run.returncode, "reason": run.reason or None}
-        if final is not None and final.get("ok"):
-            attempt["outcome"] = "ok"
-            _record(attempt)
+        outcome = _outcome(final, run)
+        _record({"memory_mb": memory_mb, "multiplier": mult, "seconds": round(time.monotonic() - started, 1),
+                 "files_done_total": len(state.done), "exit_code": run.returncode, "reason": run.reason or None,
+                 "outcome": outcome})
+        if outcome == "ok":
             break
-        if final is not None:  # the worker refused the input (bad zip, limits)
-            attempt["outcome"] = "refused"
-            _record(attempt)
-            _save(state, checkpoint_path)
-            raise CodescanError(str(final.get("error") or "archive refused"))
-        if run.timed_out:
-            attempt["outcome"] = "timeout"
-            _record(attempt)
-            _save(state, checkpoint_path)
-            raise CodescanError(f"sandbox exceeded {timeout}s; {len(state.done)} file(s) are checkpointed "
-                                "and a new run resumes from there")
-        if run.oom:
-            attempt["outcome"] = "oom"
-            _record(attempt)
-            _save(state, checkpoint_path)  # survive a server restart too
-            i += 1
+        _save(state, checkpoint_path)  # every other outcome is checkpointed (survives a server restart too)
+        if outcome == "oom":
+            i += 1  # the next, larger memory limit
             continue
-        attempt["outcome"] = "error"
-        _record(attempt)
-        _save(state, checkpoint_path)
-        problem = f"analyzer exited {run.returncode}: {run.stderr.strip()[-400:]}"
-        if _fall_back(problem):
+        problem = _attempt_problem(outcome, final, run, timeout, len(state.done))
+        if outcome == "error" and _fall_back(problem):
             continue  # same attempt again, in the process sandbox (resumes from the checkpoint)
         raise CodescanError(problem)
     if final is None:
@@ -194,6 +163,42 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
     if checkpoint_path and os.path.exists(checkpoint_path):
         os.remove(checkpoint_path)  # complete: nothing left to resume
     return out
+
+
+def _choose_backend(backend: str, cfg: k8s.K8sConfig, require_kubernetes: bool) -> tuple[str, dict]:
+    """The backend this scan uses and its ``sandbox`` block: Kubernetes when the cluster is usable,
+    else the Python process sandbox (refused with ``require_kubernetes``)."""
+    if backend == "kubernetes":
+        ok, why = k8s.cluster_status(cfg)
+        if ok:
+            return backend, {"kind": backend, "namespace": cfg.namespace, "image": cfg.image,
+                             "network": "deny-all NetworkPolicy", "runtime_class": cfg.runtime_class or None,
+                             "workload": "Job"}
+        if require_kubernetes:
+            raise CodescanError(f"Kubernetes sandbox unavailable: {why}")
+        # not installed / not running = a normal run in the Python sandbox (a note);
+        # a reachable but unsafe cluster (RBAC, NetworkPolicy, probe) stays a red flag
+        return "process", {"kind": "process", "fallback_reason": f"Kubernetes sandbox unavailable: {why}",
+                           "fallback_expected": k8s.not_available(why), "network": "blocked by audit hook"}
+    return backend, {"kind": backend, "network": "blocked by audit hook"}
+
+
+def _outcome(final: dict | None, run) -> str:
+    """ok | refused (the worker refused the input: bad zip, limits) | timeout | oom | error."""
+    if final is not None:
+        return "ok" if final.get("ok") else "refused"
+    if run.timed_out:
+        return "timeout"
+    return "oom" if run.oom else "error"
+
+
+def _attempt_problem(outcome: str, final: dict | None, run, timeout: int, done: int) -> str:
+    """The error message of an attempt that ended in refused / timeout / error."""
+    if outcome == "refused":
+        return str((final or {}).get("error") or "archive refused")
+    if outcome == "timeout":
+        return f"sandbox exceeded {timeout}s; {done} file(s) are checkpointed and a new run resumes from there"
+    return f"analyzer exited {run.returncode}: {run.stderr.strip()[-400:]}"
 
 
 def _save(state: CheckpointState, path: str | None) -> None:

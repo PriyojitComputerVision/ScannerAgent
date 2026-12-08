@@ -144,6 +144,12 @@ show_missing = false
 requires = ["hatchling", "hatch-fancy-pypi-readme"]
 build-backend = "hatchling.build"
 
+[tool.mypy]
+# Libraries that ship no type information: imported as Any (the code SAST self-scan uses its own config).
+[[tool.mypy.overrides]]
+module = ["reportlab.*", "defusedxml.*", "google.protobuf.*", "ruff.*"]
+ignore_missing_imports = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pentest_agent", "src/scopeguard"]
 exclude = ["**/CLAUDE.md", "**/__pycache__"]

@@ -1128,8 +1128,9 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   (website-less, scope `code`) reports no ruff, mypy or bandit finding and no function at radon
   rank E/F. Where bandit is wrong by design (fixed-argument `subprocess` calls, UI labels that contain
   the word "password", the demo app's public fake login), the line carries
-  `# nosec <test id> - <reason>`; anything else is fixed in the code. `uv run pytest --cov` reports
-  test coverage of `src/`.
+  `# nosec <test id> - <reason>`; anything else is fixed in the code. A full `uv run mypy src` against the
+  installed libraries is clean too (`[tool.mypy]` in `pyproject.toml` only marks reportlab, defusedxml, protobuf
+  and ruff as untyped). `uv run pytest --cov` reports test coverage of `src/`.
 * **Remediation**: every rule carries a fix, and the IDOR, XSS, DOM, DoS, injection and SSRF rules carry
   structured guidance (`scopeguard/remediation.py`): a summary, ordered steps, a **before/after code fix in
   the language of the affected file** (JS/TS, Python or PHP) and OWASP Cheat Sheet links. Reports have a
