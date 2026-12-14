@@ -668,6 +668,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_scan_scope.py` | What a scan tests (graph choose_scope step): website + code, the website only, or the code only. |
 | `tests/test_schemas.py` | Pydantic schemas: TargetInput, Finding, FinalReport, report links. |
 | `tests/test_scopeguard_sandbox.py` | Verifies the Docker-free sandbox really blocks escapes. Stdlib only (runs under pytest or directly). |
+| `tests/test_sso_auto_login.py` | Automatic SSO sign-in: through a form-based identity provider with stored credentials (tools/sso_login.py), and in a browser window the server opens for the operator, with the session captured afterwards (tools/browser_signin.py, websocket_server._ask_sign_in). No real network, no real browser. |
 | `tests/test_system_trust_store.py` | SYSTEM_TRUST_STORE: TLS client verification against the OS trust store (truststore), for company laptops whose SSL-inspection root certificate is only in the operating system's store. Server-side TLS (uvicorn's HTTPS) must keep working: only client contexts change. |
 | `tests/test_textsafe.py` | Hyperlinks are removed from all text read from scanned websites. |
 | `tests/test_tool_authz.py` | RBAC + ABAC at every tool invocation (pentest_agent/tool_authz.py): graph tools, MCP tools, A2A. |

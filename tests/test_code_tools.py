@@ -322,7 +322,7 @@ def test_mypy_notes_only_is_a_clean_run(monkeypatch, tools_on, tmp_path):
 
 
 def test_every_tool_that_cannot_run_gets_the_same_note(monkeypatch, tools_on):
-    """Not installed (or no Windows build): one wording for every tool, always a note."""
+    """Not installed: one wording for every tool, always a note."""
     from scopeguard import flag_levels
 
     monkeypatch.setattr(code_tools, "_version", lambda tool: None)  # pretend no tool is installed
@@ -338,9 +338,9 @@ def test_every_tool_that_cannot_run_gets_the_same_note(monkeypatch, tools_on):
         assert out["tools"][name]["status"] == "not_installed"
         note = next(f for f in notes if f.startswith(f"Code SAST tool {name} could not run: {name} is not installed ("))
         assert note.endswith("were not checked.") and flag_levels.level(note) == "note"
-    monkeypatch.setattr(code_tools.os, "name", "nt")
-    assert "no native Windows build" in code_tools._not_installed("semgrep").detail
-    assert "Windows" not in code_tools._not_installed("bandit").detail
+    monkeypatch.setattr(code_tools.os, "name", "nt")  # semgrep has a Windows build: same wording there
+    assert code_tools._not_installed("semgrep").detail == (
+        "semgrep is not installed (uv tool install semgrep, or pipx install semgrep)")
 
 
 # ------------------------------------------------------------------ CodeQL (opt-in)

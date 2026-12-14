@@ -79,8 +79,10 @@ else's site is an attack on it, whatever the intent.
      `uv run scopeguard-mcp credentials add NAME --target HOST --login-url URL --username USER`
      (add `--username-field` and `--password-field` matching the form's input names).
    - MFA test accounts: add `--totp` (the authenticator's base32 key, prompted): the scan computes
-     the codes itself. SSO sites: the user signs in in their own browser, then the operator stores
-     the session: `uv run scopeguard-mcp credentials add NAME --target HOST --session`.
+     the codes itself. SSO sites whose identity provider has an HTML login form (Keycloak, Authentik,
+     ADFS, ...): add `--idp-host IDP_HOST` and the scan signs in there itself (not Google / Microsoft /
+     GitHub / Apple: those need the user). Otherwise the user signs in in their own browser, then the
+     operator stores the session: `uv run scopeguard-mcp credentials add NAME --target HOST --session`.
    - Signing in needs the admin role.
    - For the demo app, use `start_demo_scan(sign_in=true)`.
 

@@ -1100,10 +1100,10 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     refuses a file that names a package twice, so the pins go in batches (each package once per run)
     and the results are merged. A run that fails shows pip-audit's own error line ("pip-audit error:
     ..."); "vulnerability database not reachable" appears only for network errors.
-  - **semgrep** cannot share this venv (it pins MCP 1.x) and has no native Windows build: install it on its
-    own (`uv tool install semgrep`, the Docker image does) or set `SEMGREP_BIN`; otherwise it is reported as
-    "not installed" with a note, e.g. on Windows: "Code SAST tool semgrep could not run: semgrep is not
-    installed (uv tool install semgrep; no native Windows build); its 8 local rules (...) were not checked."
+  - **semgrep** cannot share this venv (it pins MCP 1.x): install it on its own (`uv tool install semgrep`;
+    Linux, macOS and Windows, the Docker image does) or set `SEMGREP_BIN`; otherwise it is reported as
+    "not installed" with a note: "Code SAST tool semgrep could not run: semgrep is not installed (uv tool
+    install semgrep, or pipx install semgrep); its 8 local rules (...) were not checked."
   - **CodeQL** is **opt-in**: add `codeql` to `CODE_TOOLS`. The CodeQL CLI is free only for open-source code
     and academic research; analysing private or commercial code needs a GitHub Advanced Security licence, so
     turn it on only for code you may analyse with it. Unpack the CodeQL bundle (CLI + query packs, from
@@ -1261,8 +1261,32 @@ validate/gate -> recon+crawl -> auth -> [human sign-in: SSO / MFA] -> JS SAST ->
 ## Sign-in with SSO / MFA (human in the loop)
 
 The agent signs in to a target by itself with a JWT, a stored session or a username/password form
-(plus a TOTP secret for MFA). It never signs in to an identity provider (Okta, Entra ID, Google,
-Auth0, SAML/OIDC, ...): that is your browser's job.
+(plus a TOTP secret for MFA). For SSO there are two automatic ways in:
+
+* **Automatic IdP sign-in** (no human): when the credentials name the identity provider
+  (`idp_hosts`, e.g. a profile made with `credentials add ... --idp-host login.example-idp.com`), the auth
+  step follows the site's SSO redirect, fills in the IdP's HTML login form (user name and password, also
+  on two pages; a TOTP code when the profile has `--totp`), passes on the SAML / OIDC response pages and
+  comes back to the site signed in (`tools/sso_login.py`). The user name, password and code go only to
+  the named IdP host (https only) and the site; Google, Microsoft, GitHub, Apple, Facebook and GitLab
+  sign-ins need JavaScript and forbid automation, so they are refused and still pause. Works with
+  form-based IdPs such as Keycloak, Authentik, ADFS or a classic Okta / Auth0 login page.
+* **Sign-in window** (you sign in, nothing to copy): when the scan pauses for SSO in the console, the
+  server opens the sign-in page in a browser window on your computer (the installed Edge or Chrome,
+  driven by Playwright: `pip install "pentest-agent[browser]"`; a fresh private profile each time). Sign in
+  there as usual (SSO, MFA, CAPTCHA). Once the site shows you signed in, its session cookies are
+  captured, the window closes and the scan continues; the session is checked like a handed-over one
+  (`tools/browser_signin.py`). Only when the server runs on loopback (`WS_HOST`), i.e. on your machine,
+  and `BROWSER_SIGN_IN=true` (default). Closing the window keeps the manual hand-over. Linux: needs a
+  desktop session (`DISPLAY` / `WAYLAND_DISPLAY`; over SSH `ssh -X`); a headless server uses the hand-over.
+  Docker: the image ships Playwright's Chromium; forward your display and set
+  `BROWSER_SIGN_IN_FORWARDED_DISPLAY=true` (see [Docker](#docker)).
+  **Proof of the session:** the page the window landed on (the hand-over link) is opened with the
+  session and once without it; a visitor without it being turned away proves it. A login form every
+  visitor gets (an admin login in a footer) never counts against it. When nothing proves it (a public
+  site), the report gets a **note**, not a warning: you did sign in, which cookie carries the session
+  (set only after sign-in) and which are visitor cookies (e.g. a version cookie every visitor gets);
+  for a manual hand-over copy the session cookie(s), not the visitor ones. Cookie names only, never values.
 
 **1. Recon decides how the site signs in.** While crawling it looks for the hand-off to an identity
 provider on every page (a redirect to another host's sign-in or to an SSO endpoint, a SAML form, an
@@ -1281,7 +1305,8 @@ visitor to sign-in (`protected_url`). The console log and the chatbot show "Sign
 | password form, then MFA | no TOTP secret | the scan **pauses**: you type the code |
 | password form | nothing | red flag (or a pause with `interactive_auth: true`) |
 | SSO only | a stored session profile | the session is checked and used; expired = red flag "SSO login failed" |
-| SSO only | nothing | the scan **pauses**: you sign in in your own browser and hand over the session |
+| SSO only | username + password + `idp_hosts` | the agent signs in through the IdP's form itself; if that fails, the scan pauses |
+| SSO only | nothing | the scan **pauses**: a sign-in window opens (console on this machine) and captures the session, or you hand it over |
 | password + SSO | username + password | password first; if it fails, the scan pauses for SSO |
 
 `interactive_auth` (WebSocket) / `pause_for_sign_in` (MCP, A2A): left out = pause for SSO and MFA
@@ -1293,7 +1318,7 @@ No answer within `AUTH_INPUT_TIMEOUT_SECONDS` (300) = skip: the scan continues u
 
 | Entry point | What you see | Answer | Skip (escape hatch) |
 | --- | --- | --- | --- |
-| Browser console | sign-in dialog: why, identity provider, "Site signs in with", an **Open the sign-in page in a new tab** button (a page cannot open a tab without your click), the steps, code / cookie / bearer fields with an eye button | Continue signed in | the Skip button or **Esc** |
+| Browser console | a **sign-in window** opens on your computer for SSO (session captured automatically after you sign in); the sign-in dialog shows why, the identity provider, "Site signs in with", and as a fallback an **Open the sign-in page in a new tab** button (focused: Enter opens it), the steps, code / cookie / bearer fields with an eye button | sign in in the window, or Continue signed in | the Skip button or **Esc** (closes the window) |
 | WebSocket | `input_required` with `request.type` `sign_in` | `auth_response` `mfa_code` / `session` | `auth_response` `skip` |
 | MCP | `get_scan`: `status: input_required`, `sign_in` {kind, login_url, idp_host, evidence, methods, timeout} | `submit_sign_in(scan_id, action="mfa_code", code=...)` or `action="session", credentials=<session profile>` | `skip_sign_in(scan_id)` |
 | A2A | task state `input-required` with the same `sign_in` data | reply on the task `{"action": "sign_in", "answer": "mfa_code", "code": ...}` or `"answer": "session", "credentials": ...` | `{"action": "skip_sign_in"}` |
@@ -1720,6 +1745,20 @@ docker run --rm -p 8765:8765 --env-file .env \
 The container runs **pytest** (offline; keys masked), then the **golden-dataset drift check** (needs
 `GROQ_API_KEY`), then starts the **server** on `0.0.0.0:8765`, stopping at the first failure with that
 step's exit code. `-e GOLDEN_ARGS=--allow-no-llm` skips the model part. `.env` is never copied into the image.
+
+**SSO sign-in window from the container** (Linux desktop host, X11): the image includes Playwright's
+Chromium. Allow local clients on your X server, forward the display and declare it yours:
+
+```bash
+xhost +local:
+docker run --rm -p 8765:8765 --env-file .env -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix --ipc=host \
+  -e BROWSER_SIGN_IN_FORWARDED_DISPLAY=true pentest-agent
+xhost -local:   # afterwards
+```
+
+Without a forwarded display (a server, Docker Desktop on Windows/macOS) the console's sign-in dialog
+(cookie hand-over) is used. Never set `BROWSER_SIGN_IN_FORWARDED_DISPLAY` on a shared server: the window
+would open on that server's screen.
 
 ## Docker-free sandbox (`src/scopeguard/sandbox.py`, `worker.py`)
 
