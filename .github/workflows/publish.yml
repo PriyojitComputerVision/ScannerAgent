@@ -1,4 +1,14 @@
-# Publish pentest-agent to PyPI when a GitHub release is published (tag vX.Y.Z).
+# Publish pentest-agent to PyPI automatically, with an automatic version bump.
+#
+# Every push to main that changes what ships in the package (src/, pyproject.toml, prompts/, the bundled
+# k8s manifests and golden dataset, or this workflow) is released. The version (plan job):
+#   * pyproject.toml's version, when it is higher than the last tag v<X.Y.Z> (a bump made by hand, e.g. 0.4.0);
+#   * otherwise the next patch after the last tag (v0.3.11 -> 0.3.12), written into pyproject.toml and
+#     pentest_agent/__init__.py inside the runner only (main is protected; nothing is committed).
+# Then: tests, build, self-test, PyPI upload, and the tag v<version> + GitHub release (notes generated
+# from the merged pull requests, wheel and sdist attached). Docs-only pushes release nothing.
+# Publishing a GitHub release by hand (tag vX.Y.Z) still works, and "Run workflow" releases main now
+# (or retries a version whose upload failed: its tag is only made after the upload).
 #
 # Uses PyPI Trusted Publishing (OIDC): no API token is stored in GitHub. One-time setup on pypi.org:
 # project pentest-agent > Publishing > Add a trusted publisher: owner PriyojitComputerVision,
@@ -8,8 +18,19 @@
 name: Publish to PyPI
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - src/**
+      - pyproject.toml
+      - prompts/**
+      - k8s/sandbox.yaml
+      - k8s/kind-calico.yaml
+      - golden/golden_dataset.json
+      - .github/workflows/publish.yml
   release:
     types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,13 +40,56 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  plan:
+    name: Version to release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Version (pyproject.toml if higher than the last tag, else the next patch)
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          git ls-remote --tags --refs origin 'refs/tags/v*' | sed 's#.*refs/tags/##' > tags.txt
+          python3 - <<'PY'
+          import os, re, sys, tomllib
+          def parse(v):
+              m = re.fullmatch(r"v?(\d+)\.(\d+)\.(\d+)", v.strip())
+              return tuple(map(int, m.groups())) if m else None
+          tags = [t for t in (parse(x) for x in open("tags.txt")) if t]
+          last = max(tags, default=(0, 0, 0))
+          file_version = parse(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])
+          if os.environ["EVENT"] == "release":
+              version = parse(os.environ["TAG"])
+              if not version:
+                  sys.exit(f"::error::release tag {os.environ['TAG']} is not vX.Y.Z")
+              why = "the published release's tag"
+          elif file_version and file_version > last:
+              version, why = file_version, "pyproject.toml (higher than the last tag)"
+          else:
+              version, why = (last[0], last[1], last[2] + 1), f"next patch after v{'.'.join(map(str, last))}"
+          text = ".".join(map(str, version))
+          print(f"Releasing {text}: {why}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"version={text}\nrelease=true\n")
+          PY
+
   tests:
     name: Tests (lint, pytest on 3.12-3.14, chatbot)
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/tests.yml
 
   build:
     name: Build and check
-    needs: tests
+    needs: [plan, tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -36,15 +100,22 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: The tag matches the package version
+      - name: Set the release version (in this runner only)
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
-          if [ "${TAG#v}" != "$version" ]; then
-            echo "::error::release tag $TAG does not match pyproject.toml version $version"
-            exit 1
-          fi
+          python - <<'PY'
+          import os, re
+          from pathlib import Path
+          v = os.environ["VERSION"]
+          for path, pattern, line in (("pyproject.toml", r'(?m)^version = "[^"]*"', f'version = "{v}"'),
+                                      ("src/pentest_agent/__init__.py", r'(?m)^__version__ = "[^"]*"', f'__version__ = "{v}"')):
+              p = Path(path)
+              text, n = re.subn(pattern, line, p.read_text(encoding="utf-8"), count=1)
+              assert n == 1, f"no version line in {path}"
+              p.write_text(text, encoding="utf-8")
+          print("version", v)
+          PY
 
       - name: Build the wheel and sdist
         run: |
@@ -70,7 +141,7 @@ jobs:
 
   smoke:
     name: Self-test on Python ${{ matrix.python }}
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -87,16 +158,18 @@ jobs:
           path: dist/
 
       - name: Install the wheel in a clean environment and run the built-in self-test
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
         run: |
           python -m venv /tmp/smoke
           /tmp/smoke/bin/pip install dist/*.whl
           mkdir /tmp/smoke-home && cd /tmp/smoke-home
-          /tmp/smoke/bin/python -c "import sys, pentest_agent; print(sys.version.split()[0], 'version', pentest_agent.__version__)"
+          /tmp/smoke/bin/python -c "import sys, pentest_agent; print(sys.version.split()[0], 'version', pentest_agent.__version__); assert pentest_agent.__version__ == '$VERSION'"
           SCOPEGUARD_HOME=/tmp/smoke-home /tmp/smoke/bin/scopeguard --simulate
 
   publish:
     name: Upload to PyPI
-    needs: [tests, build, smoke]
+    needs: [plan, tests, build, smoke]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -112,3 +185,24 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           skip-existing: true   # a re-run uploads what is missing instead of failing on a file PyPI has
+
+  github-release:
+    name: Tag and GitHub release
+    needs: [plan, publish]
+    if: github.event_name != 'release'   # a hand-made release already has both
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # the tag and the release; nothing else
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+
+      - name: Create tag v<version> on this commit and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --generate-notes

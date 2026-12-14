@@ -333,16 +333,25 @@ python3.12 -m venv /tmp/sg && /tmp/sg/bin/pip install dist/*.whl
 cd "$(mktemp -d)" && /tmp/sg/bin/scopeguard --simulate && /tmp/sg/bin/scopeguard-files list
 ```
 
-Releases are published by GitHub Actions (`.github/workflows/publish.yml`), not from a laptop. Each
-release needs a new `version` in `pyproject.toml`; PyPI never accepts the same version twice.
+Releases are published by GitHub Actions (`.github/workflows/publish.yml`), not from a laptop, and
+the version is bumped automatically:
 
-1. On a branch, set the new `version` (and `__version__`), update the version lists (LEGAL, NOTICE,
-   README) and `THIRD_PARTY_NOTICES.md`, run the tests, open a pull request and merge it into `main`.
-2. On GitHub: **Releases → Draft a new release**, tag `v<version>` on `main` (e.g. `v0.3.3`), write the
-   notes, **Publish release**.
+1. Merge a pull request into `main`. Every push to `main` that changes what ships in the package
+   (`src/`, `pyproject.toml`, `prompts/`, the bundled k8s manifests and golden dataset) is released;
+   docs-only changes are not.
+2. The version: `pyproject.toml`'s version when it is higher than the last tag `v<X.Y.Z>` (raise it by
+   hand for a minor or major release, e.g. `0.4.0`, together with the version lists in LEGAL, NOTICE,
+   README and `THIRD_PARTY_NOTICES.md`); otherwise the next patch after the last tag (`v0.3.11` ->
+   `0.3.12`). An automatic bump is written into `pyproject.toml` and `__version__` inside the runner
+   only, since `main` is protected and nothing is committed; the repository's files keep the last
+   hand-set version. After the upload the workflow creates the tag `v<version>` on that commit and the
+   GitHub release (notes generated from the merged pull requests, wheel and sdist attached). PyPI never
+   accepts the same version twice.
+   Publishing a GitHub release by hand (tag `v<version>`) still works, and **Actions → Publish to PyPI →
+   Run workflow** releases `main` now or retries a version whose upload failed.
 3. The workflow first runs the **Tests** workflow (`.github/workflows/tests.yml`: ruff, the full pytest
    suite and the self-test on Python 3.12, 3.13 and 3.14, and the MCP chatbot's tests); nothing is
-   built or uploaded unless they pass. It then checks that the tag matches `pyproject.toml`, builds the wheel and sdist, refuses files
+   built or uploaded unless they pass. It then builds the wheel and sdist, refuses files
    that must not ship (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel), installs the
    wheel in a clean environment on **each supported Python (3.12, 3.13, 3.14)** and runs
    `scopeguard --simulate`, then uploads to PyPI.
@@ -351,7 +360,8 @@ The upload uses **PyPI Trusted Publishing** (OIDC): no API token is stored in Gi
 One-time setup: on pypi.org, project `pentest-agent` → **Publishing** → **Add a trusted publisher**
 (GitHub): owner `PriyojitComputerVision`, repository `ScannerAgent`, workflow `publish.yml`,
 environment `pypi`. On GitHub, **Settings → Environments → New environment** `pypi`; add yourself as a
-**required reviewer** so every upload waits for your approval.
+**required reviewer** so every upload waits for your approval (without one, a merged version bump is
+uploaded with no further step).
 
 Manual upload (only if the workflow cannot be used), TestPyPI first:
 
