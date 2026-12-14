@@ -1635,7 +1635,7 @@ wheels = [
 
 [[package]]
 name = "pentest-agent"
-version = "0.3.11"
+version = "0.3.12"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
