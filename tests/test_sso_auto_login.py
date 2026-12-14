@@ -125,7 +125,7 @@ def test_wrong_password_and_unnamed_or_plain_http_idps_send_nothing(sites):
     assert not out.ok and "did not accept" in out.detail
     fake = sites(redirect_to="https://evil.example.net/auth")
     out = sso_login.sso_login(f"https://{SITE}/login", _creds(), {SITE})
-    assert not out.ok and "evil.example.net" in out.detail and "idp_hosts" in out.detail
+    assert not out.ok and out.detail.count("evil.example.net") == 1 and "idp_hosts" in out.detail
     assert fake.posts_to() == set() and fake.hosts() == {SITE}
     fake = sites(redirect_to=f"http://{IDP}/auth")
     out = sso_login.sso_login(f"https://{SITE}/login", _creds(), {SITE})
