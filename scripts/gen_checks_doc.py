@@ -17,7 +17,7 @@ from pathlib import Path
 
 from pentest_agent import code_tools
 from pentest_agent.tools.probe_models import PARAMETER_PROBES, ProbeType
-from scopeguard import codecheck, codestyle, engine
+from scopeguard import asvs, codecheck, codestyle, engine, frameworks
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -119,6 +119,70 @@ def _test_files() -> list[list[str]]:
         first = " ".join((doc or TEST_NOTES.get(path.name, "")).split("\n\n")[0].split())
         rows.append([f"`tests/{path.name}`", first or "-"])
     return rows
+
+
+def _asvs_ids(ids) -> str:
+    return ", ".join(f"{asvs.label(r)} {asvs.SUMMARIES.get(r, '')}".strip() for r in ids) or "none (no ASVS requirement)"
+
+
+def _asvs_section() -> list[str]:
+    """OWASP ASVS 5.0.0 mapping (scopeguard/asvs.py): rule ids, website checks by title, CWE fallback."""
+    rules = [[f"`{rid}`", _asvs_ids(ids)] for rid, ids in sorted(asvs.RULES.items())]
+    rules += [[f"`{rid}`", _asvs_ids(())] for rid in sorted(asvs.UNMAPPED_RULES)]
+    rules += [[f"`{p}*`", _asvs_ids(())] for p in asvs.UNMAPPED_PREFIXES]
+    tiers = {"all": "all", "standard": "standard+", "aggressive": "aggressive / auth_deep"}
+    titles = [[f"`{pattern.pattern}`", tiers[tier], _asvs_ids(ids)] for pattern, ids, tier in asvs.TITLE_RULES]
+    cwes = [[f"CWE-{n}", ", ".join(asvs.sort_ids(ids))] for n, ids in sorted(asvs.CWE.items())]
+    return [
+        f"## OWASP ASVS {asvs.VERSION} mapping (`src/scopeguard/asvs.py`)",
+        "",
+        ("Every finding carries the ASVS requirement ids it fails (`asvs` in report.json, get_scan, the "
+         "console), and every report has an ASVS coverage section. A finding is mapped by its rule id first, "
+         "then (website checks) by its title, then (code tools) by its CWE; no match = no ASVS requirement. "
+         "Guide: [docs/ASVS.md](ASVS.md)."),
+        "",
+        "### By rule id (website JavaScript and source code)",
+        "",
+        *_table(["Rule", "ASVS requirement(s)"], rules),
+        "",
+        "### Website checks, by finding title (first match wins)",
+        "",
+        *_table(["Title pattern", "Profiles", "ASVS requirement(s)"], titles),
+        "",
+        "### By CWE (code tools: bandit, semgrep, CodeQL; anything without a rule or title match)",
+        "",
+        *_table(["CWE", "ASVS requirement(s)"], cwes),
+        "",
+    ]
+
+
+def _frameworks_section() -> list[str]:
+    """Framework crosswalk (scopeguard/frameworks.py): ASVS requirement -> the other frameworks, Top 10 by CWE."""
+    keys = frameworks._ASVS_KEYS
+    rows = []
+    for rid in asvs.sort_ids(asvs.SUMMARIES):
+        row = frameworks._row_for(rid)
+        rows.append([asvs.label(rid), *(", ".join(row.get(fw, ())) or "-" for fw in keys)])
+    top10 = [[f"{cat}:2025 {frameworks.TOP10_2025[cat]}", len(cwes.split())]
+             for cat, cwes in frameworks._TOP10_2025_CWES.items()]
+    return [
+        "## Security framework crosswalk (`src/scopeguard/frameworks.py`)",
+        "",
+        ("Every finding also carries `frameworks`: OWASP Top 10:2025 (by CWE, else its Top 10:2021 category), "
+         "and through its ASVS ids the WSTG 4.2 tests, Proactive Controls 2024, cheat sheets, NIST SP 800-53 "
+         "Rev. 5, NIST CSF 2.0 and CIS Controls v8.1. Prompt-injection findings add LLM01:2025 (OWASP Top 10 "
+         "for LLM Applications) and AISVS 2.1.3. SAMM and MASVS are scan-level context only. "
+         "Guide: [docs/FRAMEWORKS.md](FRAMEWORKS.md)."),
+        "",
+        "### By ASVS requirement (most specific entry: requirement > section > chapter)",
+        "",
+        *_table(["ASVS", *(frameworks.SHORT[fw] for fw in keys)], rows),
+        "",
+        "### OWASP Top 10:2025, CWEs per category (official lists)",
+        "",
+        *_table(["Category", "CWEs"], top10),
+        "",
+    ]
 
 
 def build() -> str:
@@ -246,6 +310,8 @@ def build() -> str:
         "entries pinned to one version (`==` / `===`, Poetry's bare version, lock files) are audited; the "
         "rest is listed as not audited. Packages from git, a path or a URL and the project itself are skipped."),
         "",
+        *_asvs_section(),
+        *_frameworks_section(),
         "## Automated tests (`tests/`)",
         "",
         ("Run everything with `uv run pytest` (no real network or LLM calls; the golden live judge needs "

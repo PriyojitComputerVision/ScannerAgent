@@ -145,11 +145,13 @@ Use this shape. Keep it short and lead with what matters:
 Severity: critical N · high N · medium N · low N · info N
 
 **Top issues**
-1. [HIGH] <title> (<cwe>): <affected_url>
+1. [HIGH] <title> (<cwe>, ASVS <asvs ids>): <affected_url>
    Why it matters: <one plain sentence>
    Fix: <recommendation, made concrete for their stack if you know it>
 ...
 
+**OWASP ASVS 5.0**: L1 <with_findings>/<checked> · L2 ... · L3 ... (from get_scan.asvs.levels)
+**Top 10:2025**: <ids from get_scan.frameworks.with_findings.top10_2025>
 **Red flags**: <coverage limits: no credentials, throttling, out-of-scope hosts>
 **Time**: <started at UTC> → <ended at UTC> (<total span>), from the report's header
 **Report**: <report_files.html URL>
@@ -159,6 +161,18 @@ Severity: critical N · high N · medium N · low N · info N
   reflected parameter), so recommend checking each one before treating it as confirmed.
 - Group the long tail of identical header findings ("Missing CSP" on 12 pages) into one line
   instead of listing each.
+- Every finding has `asvs`: the OWASP ASVS 5.0.0 requirement ids it fails (e.g. `V3.4.3`), and
+  `get_scan.asvs` sums them up per level. A requirement with no finding was checked, not passed, and
+  most of ASVS (documentation, business logic, auth flows) is never checked automatically
+  (`asvs.not_checked`). Never tell the user the app "meets ASVS L1/L2". Grouping fixes by requirement
+  is often clearer than listing findings.
+- Every finding also has `frameworks`: OWASP Top 10:2025 (`top10_2025`), the WSTG 4.2 tests that
+  confirm it by hand (`wstg`), Proactive Controls (`proactive`), OWASP cheat sheets for the fix
+  (`cheat_sheets`, page `https://cheatsheetseries.owasp.org/cheatsheets/<name>_Cheat_Sheet.html`),
+  NIST SP 800-53 / CSF 2.0 and CIS Controls ids, and for prompt injection LLM01:2025 + AISVS 2.1.3.
+  `get_scan.frameworks.context` has the scan-level notes (NIST RA-5, CIS 7/16, SAMM, MASVS). These ids
+  name the control a finding affects; never claim compliance with any of them. Mobile apps and the
+  app's own LLM features are not tested.
 - Mention coverage limits from red flags, for example "login area not tested: no credentials", or
   "csp_weakness at /: the site sent no response ... (tried 5 times), so this check was not run" (the site
   was slow or throttling; a later scan may cover it). That is a coverage gap, not a vulnerability.
