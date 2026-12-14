@@ -42,6 +42,7 @@ atexit.register(shutil.rmtree, _TMP_ROOT, ignore_errors=True)
 os.environ.setdefault("GROQ_API_KEY", "test-key-not-a-real-credential")
 os.environ["TLS_MODE"] = "off"  # a local .env with HTTPS on must not change the tests
 os.environ["SYSTEM_TRUST_STORE"] = "false"  # tests never depend on this machine's trust store
+os.environ["BROWSER_SIGN_IN"] = "false"  # tests never open a real sign-in window (they fake browser_signin)
 os.environ["LLM_PROVIDER"] = "groq"  # a local .env set to openrouter must not change the tests
 os.environ["OPENROUTER_API_KEY"] = ""
 os.environ["LLM_CALLS_DB"] = str(_TMP_ROOT / "llm" / "llm_calls.sqlite")  # never the real counter

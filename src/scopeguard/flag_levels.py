@@ -26,6 +26,8 @@ LABELS = {ERROR: "Error", WARN: "Warning", NOTE: "Note"}
 RULES: tuple[tuple[str, str], ...] = (
     # before ERROR: the reason after it may say "failed" / "unreachable", it is still only a note
     (NOTE, r"code sast tools? (?:[a-z-]+ )?(?:could not run|did not run)"),
+    # you signed in and the site accepted the session; only the proof is missing (names the cookie to take)
+    (NOTE, r"^signed in: you signed in to the website"),
     (ERROR, (r"\b(failed|crashed|violation)\b|not accepted|raised an error|safety stop|could not be written"
             r"|prompt injection|unreachable|refused")),
     (WARN, r"^login url .* outside the scan scope"),

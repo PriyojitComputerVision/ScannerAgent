@@ -3,6 +3,11 @@
 #   docker build -t pentest-agent .
 #   docker run --rm -p 8765:8765 --env-file .env -v "$PWD/keys:/app/keys" pentest-agent
 #
+# SSO sign-in window on a Linux desktop host (X11): forward your display and say it is yours
+#   docker run ... -e DISPLAY -v /tmp/.X11-unix:/tmp/.X11-unix --ipc=host \
+#       -e BROWSER_SIGN_IN_FORWARDED_DISPLAY=true pentest-agent
+# (allow local clients on your X server first: `xhost +local:`; undo with `xhost -local:`).
+#
 # The container runs, in order, and stops at the first failure:
 #   1. pytest + coverage            (offline; LLM/LangSmith keys are masked for this step)
 #   2. golden dataset drift check   (needs GROQ_API_KEY; prints NO_DRIFT / DATA_DRIFT /
@@ -28,8 +33,9 @@ WORKDIR /app
 RUN useradd --create-home --uid 10001 app
 
 # git: source code from a git link at the SAST step (pentest_agent/code_source.py: hardened shallow clone).
+# libatomic1: Playwright's bundled Node needs it (sign-in window).
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git ca-certificates \
+ && apt-get install -y --no-install-recommends git ca-certificates libatomic1 \
  && rm -rf /var/lib/apt/lists/*
 
 # semgrep for the code SAST step's tools (pentest_agent/code_tools.py): its own uv tool environment,
@@ -50,9 +56,18 @@ COPY golden/golden_dataset.json ./golden/golden_dataset.json
 # prompts/ is part of the repo (if the files are empty, the
 # LLM steps fall back to their deterministic output).
 COPY prompts ./prompts
+# k8s manifests: force-included in the package (pyproject) and read by the sandbox bring-up.
+COPY k8s/sandbox.yaml k8s/kind-calico.yaml ./k8s/
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 
+# Sign-in window (pentest_agent/tools/browser_signin.py): Playwright's Chromium and the system
+# libraries it needs, in a shared folder the app user can read. The window opens only on a display
+# you forward into the container and declare as yours (BROWSER_SIGN_IN_FORWARDED_DISPLAY=true);
+# without it the console's sign-in dialog (cookie hand-over) is used, as before.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN uv sync --frozen \
+    && uv run playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/* \
     && sed -i 's/\r$//' /usr/local/bin/entrypoint.sh \
     && chmod 0755 /usr/local/bin/entrypoint.sh \
     && mkdir -p data/reports data/checkpoints golden/results keys \

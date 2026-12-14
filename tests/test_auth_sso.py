@@ -29,6 +29,7 @@ from pentest_agent.schemas import (
 from pentest_agent.tools import auth_flow
 from pentest_agent.tools.auth_detect import sso_signal
 from pentest_agent.tools.recon import login_methods
+from scopeguard import flag_levels
 
 ALLOWED = {"app.example.com"}
 
@@ -119,6 +120,85 @@ def test_a_session_is_proven_on_a_page_that_needs_sign_in(monkeypatch):
     failed = auth_flow.verify_session("https://app.example.com/", {"sid": "x"}, {}, ALLOWED,
                                       protected_url="https://app.example.com/account")
     assert not failed["ok"] and "sign-in page" in failed["detail"]
+
+
+ADMIN_FORM = ('<form class="login-form" id="admin-login-form" method="post" action="/admin/login">'
+              '<input name="password" type="password"></form>')
+
+
+def _site_client(pages, anonymous):
+    class Client:
+        def __init__(self, *a, cookies=None, **k):
+            self.signed_in = bool(cookies)
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url): return (pages if self.signed_in else anonymous)[url]
+    return Client
+
+
+def test_a_login_form_every_visitor_sees_does_not_reject_the_session(monkeypatch):
+    """A portfolio home page with an admin login in its footer, signed in or not (a real report)."""
+    home = "https://app.example.com/"
+    page = _resp(200, text=f"<p>Welcome</p>{ADMIN_FORM}")
+    monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client({home: page}, {home: page}))
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED)
+    assert result["ok"] and not result["verified"], result
+
+
+def test_a_login_form_that_only_the_session_gets_rejects_it(monkeypatch):
+    home = "https://app.example.com/"
+    signed = _resp(200, text=f"<p>Sign in again</p>{ADMIN_FORM}"
+                   '<form id="login" action="/session"><input type="password" name="pw"></form>')
+    anon = _resp(200, text=f"<p>Welcome</p>{ADMIN_FORM}")
+    monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client({home: signed}, {home: anon}))
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED)
+    assert not result["ok"] and result["detail"] == "the target still shows its login form"
+
+
+def test_the_landing_page_proves_the_session_when_visitors_are_turned_away(monkeypatch):
+    """The page the sign-in window landed on opens with the session; a visitor without it is sent to sign-in."""
+    home, dash = "https://app.example.com/", "https://app.example.com/dashboard"
+    signed = {home: _resp(200, text="<p>public</p>"), dash: _resp(200, text="<p>your projects</p>")}
+    anon = {home: _resp(200, text="<p>public</p>"), dash: _resp(302, "https://app.example.com/login")}
+    monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client(signed, anon))
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED, landing_url=dash)
+    assert result["ok"] and result["verified"] and "turns away a visitor without it" in result["detail"]
+
+
+def test_an_unproven_session_is_a_note_that_names_the_session_cookie(monkeypatch):
+    """A public site (the anonymous visitor gets site_version too): you did sign in; sid is the session."""
+    home = "https://app.example.com/"
+    page = _resp(200, text=f"<p>Welcome</p>{ADMIN_FORM}")
+
+    class Client:
+        def __init__(self, *a, cookies=None, **k):
+            self.cookies = {} if cookies else {"site_version": "1"}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def get(self, url): return page
+
+    monkeypatch.setattr(auth_flow, "rate_limited_client", Client)
+    challenge = {"kind": "sso", "status": "pending", "idp_host": "github.com"}
+    update = auth_flow.resolve_challenge(
+        challenge, {}, {"action": "session", "cookie": "site_version=1; sid=abc12345",
+                        "landing_url": "https://app.example.com/?code=one-time#x"}, home, sorted(ALLOWED))
+    assert update["auth_challenge"]["status"] == "signed_in" and update["auth_challenge"]["verified"] is False
+    note = update["red_flags"][0]
+    assert note.startswith("Signed in: you signed in to the website in the sign-in window")
+    assert "Session cookie(s) the scan relies on: sid." in note
+    assert "Ignored as visitor cookies (every visitor gets them): site_version." in note
+    assert "one-time" not in note and "abc12345" not in note  # no OAuth code, no cookie value
+    assert flag_levels.level(note) == "note"
+
+
+def test_the_landing_url_keeps_no_query_or_credentials():
+    from pentest_agent.schemas import HumanAuthResponse
+
+    reply = HumanAuthResponse(action="session", cookie="sid=abc12345",
+                              landing_url="https://user:pw@app.example.com/home?code=x#frag")
+    assert reply.landing_url == "https://app.example.com/home"
+    with pytest.raises(ValueError):
+        HumanAuthResponse(action="session", cookie="sid=abc12345", landing_url="javascript:alert(1)")
 
 
 def test_failed_sso_is_marked_failed_sso_login(monkeypatch):
@@ -299,3 +379,76 @@ def test_answers_are_validated_like_the_websocket():
     with pytest.raises(ValueError):
         HumanAuthResponse.model_validate({"action": "session"})
     assert HumanAuthResponse.model_validate({"action": "skip"}).action == "skip"
+
+
+def _fake_window(monkeypatch, result, delay=0.3):
+    """The sign-in window (tools/browser_signin.py) without a browser: returns ``result`` after ``delay``."""
+    import time
+
+    from pentest_agent.tools import browser_signin
+
+    seen = {}
+
+    def capture(login_url, target_url, timeout, cancel):
+        seen["url"], seen["cancel"] = login_url, cancel
+        time.sleep(delay)
+        return result
+    monkeypatch.setattr(browser_signin, "available", lambda: (True, ""))
+    monkeypatch.setattr(browser_signin, "capture", capture)
+    return seen
+
+
+async def _until_done(scan_id):
+    for _ in range(40):
+        view = await _call("get_scan", {"scan_id": scan_id, "wait_seconds": 1})
+        if view["status"] not in ("running", "input_required"):
+            return view
+        await asyncio.sleep(0.1)
+    return view
+
+
+async def test_mcp_scan_opens_a_sign_in_window_and_resumes_with_the_captured_session(pausing, monkeypatch):
+    from pentest_agent.tools import browser_signin
+
+    seen = _fake_window(monkeypatch, browser_signin.Capture(True, {"sid": "abc12345"}, "captured", "msedge"))
+    started = await _call("start_scan", {"target_url": "https://app.example.com/", "authorization_confirmed": True,
+                                         "profile": "quick"})
+    waiting = await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
+    assert waiting["status"] == "input_required" and waiting["sign_in"]["sign_in_window"] is True
+    assert "sign-in window opened" in waiting["next_step"]
+    done = await _until_done(started["scan_id"])
+    assert done["status"] == "completed" and seen["url"] == "https://app.example.com/login"
+    assert pausing.resumed == {"action": "session", "vault": True}  # the captured cookie went through the vault
+    assert any("session captured" in n["message"] for n in done.get("notices", []))
+    assert "abc12345" not in json.dumps(done)
+
+
+async def test_a_closed_window_leaves_the_mcp_hand_over_and_skip(pausing, monkeypatch):
+    from pentest_agent.tools import browser_signin
+
+    _fake_window(monkeypatch, browser_signin.Capture(False, detail="the sign-in window was closed"), delay=0.05)
+    svc = mcp_mod.service()
+    run = await svc.start_scan("https://app.example.com/", authorization_confirmed=True, profile="quick")
+    await svc.wait(run.scan_id, 5)
+    for _ in range(20):
+        if run.sign_in and run.sign_in["sign_in_window"] is False:
+            break
+        await asyncio.sleep(0.05)
+    assert run.status == "input_required" and run.sign_in["sign_in_window"] is False
+    assert any("window was closed" in n["message"] for n in run.notices)
+    await svc.skip_sign_in(run.scan_id)
+    await svc.wait(run.scan_id, 5)
+    assert pausing.resumed == {"action": "skip"}
+
+
+async def test_skip_closes_an_open_mcp_window_and_mfa_opens_none(pausing, monkeypatch):
+    from pentest_agent.tools import browser_signin
+
+    seen = _fake_window(monkeypatch, browser_signin.Capture(False, detail="the sign-in was answered"), delay=0.5)
+    svc = mcp_mod.service()
+    run = await svc.start_scan("https://app.example.com/", authorization_confirmed=True, profile="quick")
+    await svc.wait(run.scan_id, 5)
+    await svc.skip_sign_in(run.scan_id)
+    await svc.wait(run.scan_id, 5)
+    assert seen["cancel"].is_set() and pausing.resumed == {"action": "skip"}
+    assert scan_service.sign_in_view({"kind": "mfa"}, "mcp", 30)["sign_in_window"] is False
