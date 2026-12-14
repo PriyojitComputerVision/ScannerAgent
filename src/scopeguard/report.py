@@ -13,7 +13,7 @@ import json
 import re
 from pathlib import Path
 
-from scopeguard import citations, flag_levels
+from scopeguard import asvs, citations, flag_levels, frameworks
 
 ORDER = ["critical", "high", "medium", "low", "info"]
 
@@ -149,6 +149,82 @@ def _recommendations_html(recommendations: list[dict]) -> list[str]:
     return b
 
 
+def asvs_text(f) -> str:
+    """``"V3.4.3 (L2), V3.4.6 (L2)"`` for a finding (dict or model), ``"n/a"`` when no ASVS requirement applies."""
+    return ", ".join(asvs.label(r) for r in asvs.ids_of(f)) or "n/a"
+
+
+def asvs_rows(cov: dict | None) -> tuple[list[list[str]], list[list[str]]]:
+    """(per-level rows, per-requirement rows) of an ASVS coverage dict, as plain text cells."""
+    if not cov or not cov.get("levels"):
+        return [], []
+    levels = [[f"L{x['level']}", str(x["total"]), str(x["checked"]), str(x["with_findings"])] for x in cov["levels"]]
+    reqs = [[r["id"], f"L{r['level']}", r["chapter"], r["summary"], asvs.result_text(r)]
+            for r in cov.get("requirements") or []]
+    return levels, reqs
+
+
+ASVS_LEVEL_HEADER = ["Level", "Requirements in ASVS", "Checked by this scan", "With findings"]
+ASVS_REQ_HEADER = ["Requirement", "Level", "Chapter", "What it asks", "Result"]
+
+
+def asvs_heading(cov: dict) -> str:
+    return f"{asvs.STANDARD} {cov.get('version') or asvs.VERSION} coverage"
+
+
+def asvs_footer(cov: dict) -> str:
+    return asvs.footer(cov)
+
+
+def _asvs_html(cov: dict | None) -> list[str]:
+    levels, reqs = asvs_rows(cov)
+    if not levels or not cov:
+        return []
+    b = [f"<h2>{_e(asvs_heading(cov))}</h2>", f'<p class="small">{_e(asvs.NOTE)}</p>', "<table><tr>"
+         + "".join(f"<th>{_e(h)}</th>" for h in ASVS_LEVEL_HEADER) + "</tr>"]
+    b += ["<tr>" + "".join(f"<td>{_e(c)}</td>" for c in row) + "</tr>" for row in levels]
+    b += ["</table>", f'<p class="small">{_e(asvs_footer(cov))}</p>']
+    if reqs:
+        b.append("<table><tr>" + "".join(f"<th>{_e(h)}</th>" for h in ASVS_REQ_HEADER) + "</tr>")
+        b += ["<tr>" + "".join(f"<td>{_e(c)}</td>" for c in row) + "</tr>" for row in reqs]
+        b.append("</table>")
+    return b
+
+
+FRAMEWORK_HEADER = ["Framework", "Version", "Items with findings (count)"]
+FRAMEWORK_HEADING = "Security framework crosswalk"
+
+
+def frameworks_text(f) -> str:
+    """One line per finding: ``Top 10:2025: A02:2025 ... · WSTG: WSTG-CONF-07 · NIST 800-53: SC-8 ...``."""
+    return frameworks.compact_text(f)
+
+
+def cheat_sheet_links(f) -> list[tuple[str, str]]:
+    """(title, URL) of the finding's OWASP cheat sheets (fixed base URL, names from a fixed table)."""
+    out = []
+    for name in frameworks.ids_of(f).get("cheat_sheets", []):
+        url = frameworks.cheat_sheet_url(name)
+        if url:
+            out.append((frameworks.CHEAT_SHEETS[name] + " Cheat Sheet", url))
+    return out
+
+
+def _frameworks_html(cw: dict | None) -> list[str]:
+    rows = frameworks.rows(cw)
+    if not cw or not cw.get("frameworks"):
+        return []
+    b = [f"<h2>{_e(FRAMEWORK_HEADING)}</h2>", f'<p class="small">{_e(cw.get("note"))}</p>']
+    if rows:
+        b.append("<table><tr>" + "".join(f"<th>{_e(h)}</th>" for h in FRAMEWORK_HEADER) + "</tr>")
+        b += ["<tr>" + "".join(f"<td>{_e(c)}</td>" for c in row) + "</tr>" for row in rows]
+        b.append("</table>")
+    b += ["<h3>How this scan relates to each framework</h3>", "<ul>"]
+    b += [f"<li><b>{_e(c.get('framework'))}:</b> {_e(c.get('text'))}</li>" for c in cw.get("context") or []]
+    b.append("</ul>")
+    return b
+
+
 def _guardrails_html(guardrails: dict) -> list[str]:
     b: list[str] = []
     b += ["<h2>Guardrails</h2>", "<table><tr><th>Stage</th><th>Check</th><th>Result</th><th>Detail</th></tr>"]
@@ -172,11 +248,16 @@ def _finding_html(f, sources: dict[str, dict]) -> list[str]:
     b += ['<div class="finding">',
           f'<h3><span class="sev {_e(sev)}">{_e(sev)}</span> {_e(_val(f, "title"))}{ref}</h3>',
           (f'<div class="small">Category: {_e(_val(f, "category"))} · CWE: {cwe_html} · '
+          f'ASVS: {_e(asvs_text(f))} · '
           f'Confidence: {_e(_val(f, "confidence"))} · Source: {_e(_val(f, "source"))}</div>'),
           (f'<div class="small">URL: {_link(_val(f, "affected_url"))}</div>'
            if str(_val(f, "affected_url") or "").startswith(("http://", "https://"))
            else f'<div class="small">File and line: <code>{_e(_val(f, "affected_url"))}</code></div>'),
+          f'<div class="small">Frameworks: {_e(frameworks_text(f))}</div>',
           f"<p>{_e(_val(f, 'description'))}</p>"]
+    links = cheat_sheet_links(f)
+    if links:
+        b.append('<div class="small">How to fix: ' + " · ".join(_link(u, t) for t, u in links) + "</div>")
     if _val(f, "evidence"):
         b.append(f"<pre>{_e(_val(f, 'evidence'))}</pre>")
     if _val(f, "recommendation"):
@@ -202,8 +283,10 @@ def _sources_html(sources: dict[str, dict]) -> list[str]:
 def render_html(*, title: str, meta: list[tuple[str, str]], summary: str | None, findings: list,
                 sources: dict[str, dict], red_flags: list[str], blocked: list[str],
                 downloads: list[tuple[str, str]] | None = None, download_base: str | None = None,
-                recommendations: list[dict] | None = None, guardrails: dict | None = None) -> str:
-    """Self-contained HTML report. `findings` may be dicts or pydantic Findings."""
+                recommendations: list[dict] | None = None, guardrails: dict | None = None,
+                asvs_coverage: dict | None = None, frameworks_crosswalk: dict | None = None) -> str:
+    """Self-contained HTML report. `findings` may be dicts or pydantic Findings; `asvs_coverage` is
+    scopeguard.asvs.coverage(...) (OWASP ASVS section, left out when None)."""
     counts = {s: sum(1 for f in findings if str(_val(f, "severity")).lower() == s) for s in ORDER}
     b = [f"<h1>{_e(title)}</h1>", '<ul class="meta">']
     b += [f"<li><b>{_e(k)}:</b> {_e(v)}</li>" for k, v in meta]
@@ -222,6 +305,8 @@ def render_html(*, title: str, meta: list[tuple[str, str]], summary: str | None,
         b += ["<h2>Red flags and notes</h2>", '<ul class="flags">'] + [
             f'<li class="flag {flag_levels.level(r)}"><b>{flag_levels.label(r)}</b> {_e(r)}</li>'
             for r in flag_levels.ordered(red_flags)] + ["</ul>"]
+    b += _asvs_html(asvs_coverage)
+    b += _frameworks_html(frameworks_crosswalk)
     if recommendations:
         b += _recommendations_html(recommendations)
     if guardrails:
@@ -341,6 +426,9 @@ def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dic
         L += ["", *cov]
     if result.get("endpoints"):
         L += ["## Backend/API endpoints referenced", ""] + [f"- {e}" for e in result["endpoints"][:50]] + [""]
+    cov_asvs = result.get("asvs") or asvs.coverage(f, ["website"], result.get("profile"), target)
+    L += ["", *asvs.markdown_lines(cov_asvs)]
+    L += frameworks.markdown_lines(result.get("frameworks") or frameworks.crosswalk(f, ["website"]))
     if result["red_flags"]:
         L += ["", "## Red flags and notes", ""] + [f"- **{flag_levels.label(x)}:** {x}"
                                                   for x in flag_levels.ordered(result["red_flags"])]
@@ -350,7 +438,9 @@ def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dic
         ref = f" [{sid}](#src-{sid})" if sid else ""
         L += [f"### [{x['severity'].upper()}] {x['title']}{ref}", "",
               (f"- **Category:** {x['category']}  |  **CWE:** {x.get('cwe') or 'n/a'}  |  "
+              f"**ASVS:** {asvs_text(x)}  |  "
               f"**Confidence:** {x['confidence']}  |  **Source:** {x['source']}"),
+              f"- **Frameworks:** {frameworks_text(x)}",
               f"- **URL:** {x.get('affected_url') or 'n/a'}", "", x["description"], ""]
         if x.get("evidence"):
             L += ["```", x["evidence"], "```", ""]
@@ -365,6 +455,12 @@ def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dic
 def write_reports(out_dir: str, target: str, result: dict, mode: str) -> dict:
     d = Path(out_dir)
     d.mkdir(parents=True, exist_ok=True)
+    # OWASP ASVS: each finding's requirement ids, and the scan's coverage (the CLI scans the website).
+    findings = [{**x, "asvs": asvs.ids_of(x)} for x in result["findings"]]
+    findings = [{**x, "frameworks": frameworks.ids_of(x)} for x in findings]
+    result = {**result, "findings": findings,
+              "asvs": asvs.coverage(findings, ["website"], result.get("profile"), target),
+              "frameworks": frameworks.crosswalk(findings, ["website"])}
     sources = citations.build_sources(result["findings"])
     md = render_markdown(target, result, mode, sources)
     paths = {"md": d / "report.md", "json": d / "report.json", "html": d / "report.html"}
@@ -384,14 +480,16 @@ def write_reports(out_dir: str, target: str, result: dict, mode: str) -> dict:
         findings=result["findings"], sources=sources, red_flags=result["red_flags"],
         blocked=result["external_links_blocked"],
         downloads=HTML_DOWNLOADS,
-        download_base=d.name),
+        download_base=d.name,
+        asvs_coverage=result["asvs"], frameworks_crosswalk=result["frameworks"]),
         encoding="utf-8")
     try:
         from scopeguard.docx_report import build_docx
         build_docx(d / "report.docx", title="Security Scan Report", target=target, meta=meta,
                    summary=summary, findings=result["findings"], sources=sources,
                    red_flags=result["red_flags"], blocked=result["external_links_blocked"],
-                   summary_heading="Summary")
+                   summary_heading="Summary", asvs_coverage=result["asvs"],
+                   frameworks_crosswalk=result["frameworks"])
         paths["docx"] = d / "report.docx"
     except ImportError:  # python-docx is optional for the stdlib CLI
         pass
@@ -400,7 +498,8 @@ def write_reports(out_dir: str, target: str, result: dict, mode: str) -> dict:
         build_pdf(d / "report.pdf", title="Security Scan Report", target=target, meta=meta,
                   summary=summary, findings=result["findings"], sources=sources,
                   red_flags=result["red_flags"], blocked=result["external_links_blocked"],
-                  summary_heading="Summary")
+                  summary_heading="Summary", asvs_coverage=result["asvs"],
+                   frameworks_crosswalk=result["frameworks"])
         paths["pdf"] = d / "report.pdf"
     except ImportError:  # reportlab is optional for the stdlib CLI
         pass

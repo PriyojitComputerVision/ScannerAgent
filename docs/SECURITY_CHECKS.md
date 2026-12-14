@@ -259,6 +259,331 @@ Run in the graph's `code_sast` step after the sandbox analysis, on the same uplo
 
 Requirements-type files (`scopeguard.deps.is_requirements_file`): `requirements*.txt` / `*.in` (also in a `requirements/` folder), `constraints*.txt`, `pyproject.toml` (PEP 621, PEP 735 groups, Poetry), `setup.cfg`, `Pipfile`, `Pipfile.lock`, `uv.lock`, `poetry.lock`, `pdm.lock`, `pylock*.toml`. Only entries pinned to one version (`==` / `===`, Poetry's bare version, lock files) are audited; the rest is listed as not audited. Packages from git, a path or a URL and the project itself are skipped.
 
+## OWASP ASVS 5.0.0 mapping (`src/scopeguard/asvs.py`)
+
+Every finding carries the ASVS requirement ids it fails (`asvs` in report.json, get_scan, the console), and every report has an ASVS coverage section. A finding is mapped by its rule id first, then (website checks) by its title, then (code tools) by its CWE; no match = no ASVS requirement. Guide: [docs/ASVS.md](ASVS.md).
+
+### By rule id (website JavaScript and source code)
+
+| Rule | ASVS requirement(s) |
+|---|---|
+| `ADMIN_ROUTE_NO_AUTH` | V8.2.1 (L1) Function-level access needs explicit permission |
+| `AWS_ACCESS_KEY` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `BIND_ALL_INTERFACES_DEBUG` | V13.4.2 (L2) Debug modes are disabled in production |
+| `COMMAND_INJECTION_INPUT` | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `CORS_WILDCARD` | V3.4.2 (L1) CORS Access-Control-Allow-Origin is a fixed value or an allowlist |
+| `CSRF_PROTECTION_DISABLED` | V3.5.1 (L1) Cross-site requests to sensitive functions are rejected (anti-CSRF) |
+| `DB_URL_WITH_PASSWORD` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `DEBUG_ENABLED` | V13.4.2 (L2) Debug modes are disabled in production |
+| `DOM_JS_URL_INJECTION` | V1.2.2 (L1) URLs built from untrusted data are encoded; only safe URL schemes (no javascript:) |
+| `DOM_OPEN_REDIRECT` | V3.7.2 (L2) No automatic redirects to untrusted hosts (open redirect) |
+| `DOM_XSS_SOURCE_TO_SINK` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `FAST_HASH_PASSWORD` | V11.4.2 (L2) Passwords are stored with a slow password hash |
+| `GENERIC_TOKEN` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `GOOGLE_API_KEY` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `HARDCODED_JWT_SECRET` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `HARDCODED_SECRET` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `HTTP_CALL_NO_TIMEOUT` | V16.5.2 (L2) Calls to external resources fail safely (timeouts) |
+| `IDOR_DIRECT_OBJECT_LOOKUP` | V8.2.2 (L1) Data-level access is checked per object (no IDOR) |
+| `IDOR_ROUTE_NO_OWNERSHIP_CHECK` | V8.2.2 (L1) Data-level access is checked per object (no IDOR) |
+| `INSECURE_COOKIE` | V3.3.1 (L1) Cookies have the Secure attribute, V3.3.2 (L2) Cookies set SameSite according to their purpose, V3.3.4 (L2) Session cookies have the HttpOnly attribute |
+| `INSECURE_DESERIALIZATION` | V1.5.2 (L2) Untrusted data is deserialized only with safe, restricted types |
+| `JS_API_TOKEN` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `JS_DOCUMENT_WRITE` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `JS_DOM_XSS` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `JS_EVAL` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `JS_FUNCTION_CONSTRUCTOR` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `JS_HTTP_URL` | V12.2.1 (L1) TLS for all client connections, no fallback to plain HTTP |
+| `JS_INNERHTML` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `JS_INSERT_ADJACENT_HTML` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `JS_POSTMESSAGE_WILDCARD` | V3.5.5 (L2) postMessage data from untrusted origins is discarded |
+| `JS_STORAGE_TOKEN` | V14.3.3 (L2) No sensitive data in browser storage (localStorage, sessionStorage) |
+| `JS_STRING_TIMER` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `JS_WEAK_RANDOM` | V11.5.1 (L2) Non-guessable values come from a cryptographically secure RNG |
+| `JWT_NO_VERIFY` | V9.1.1 (L1) Self-contained tokens (JWT) have their signature verified, V9.1.2 (L1) Token algorithms are allowlisted (never 'none') |
+| `LARGE_BODY_LIMIT` | V5.2.1 (L1) Uploads and request bodies have a size limit, V15.2.2 (L2) Defences against resource-hungry requests (CPU, memory exhaustion) |
+| `LDAP_XPATH_INJECTION` | V1.2.6 (L2) LDAP queries are protected against injection, V1.2.7 (L2) XPath queries are protected against injection |
+| `LOGIN_ROUTE_NO_RATE_LIMIT` | V6.3.1 (L1) Login, reset and OTP routes resist brute force (rate limiting) |
+| `LOG_SENSITIVE_DATA` | V16.2.5 (L2) Sensitive data is not written to logs |
+| `LOOP_SIZE_FROM_INPUT` | V15.2.2 (L2) Defences against resource-hungry requests (CPU, memory exhaustion) |
+| `MASS_ASSIGNMENT` | V15.3.3 (L2) Mass assignment is prevented (allowed fields per action) |
+| `NODE_CHILD_PROCESS` | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `NODE_SQL_TEMPLATE` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `NODE_VM_RUN` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `NOSQL_INJECTION` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `NPM_INSTALL_SCRIPT` | V15.2.4 (L3) Third-party code comes from the expected, verified source |
+| `OLD_TLS_VERSION` | V12.1.1 (L1) Only TLS 1.2 and 1.3 are enabled |
+| `OPEN_REDIRECT` | V3.7.2 (L2) No automatic redirects to untrusted hosts (open redirect) |
+| `PASSWORD_LITERAL` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `PATH_TRAVERSAL` | V5.3.2 (L1) File paths are not built from user input (path traversal) |
+| `PIPE_TO_SHELL` | V15.2.4 (L3) Third-party code comes from the expected, verified source |
+| `POSTMESSAGE_NO_ORIGIN_CHECK` | V3.5.5 (L2) postMessage data from untrusted origins is discarded |
+| `PRIVATE_KEY` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
+| `PROTOTYPE_POLLUTION` | V15.3.6 (L2) JavaScript is written to prevent prototype pollution |
+| `PY_ARCHIVE_EXTRACTALL` | V5.3.3 (L3) Archive extraction ignores member paths (Zip Slip) |
+| `PY_EVAL_EXEC` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `PY_HTTP_PLAINTEXT_CALL` | V12.3.1 (L2) Outbound connections from the application use TLS |
+| `PY_OS_SYSTEM` | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `PY_PICKLE_LOAD` | V1.5.2 (L2) Untrusted data is deserialized only with safe, restricted types |
+| `PY_SHELL_TRUE` | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `PY_TEMPFILE_MKTEMP` | V15.4.2 (L3) No time-of-check / time-of-use races on resources |
+| `PY_YAML_UNSAFE_LOAD` | V1.5.2 (L2) Untrusted data is deserialized only with safe, restricted types |
+| `REDOS_NESTED_QUANTIFIER` | V1.3.12 (L3) Regular expressions avoid catastrophic backtracking (ReDoS) |
+| `REGEX_FROM_INPUT` | V1.3.12 (L3) Regular expressions avoid catastrophic backtracking (ReDoS), V1.2.9 (L2) Untrusted input is escaped before use in a regular expression |
+| `SQLALCHEMY_TEXT_FORMAT` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `SQL_CONCAT_REQUEST` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `SQL_STRING_BUILD` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `SSRF_REQUEST_URL` | V1.3.6 (L2) Outbound requests to user-supplied URLs are allowlisted (SSRF) |
+| `SSTI_TEMPLATE_FROM_INPUT` | V1.3.7 (L2) Templates are never built from untrusted input (template injection) |
+| `STATIC_IV` | V11.3.4 (L3) Nonces and IVs are never reused |
+| `STRING_TIMER_EVAL` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `TIMING_UNSAFE_COMPARE` | V11.2.4 (L3) Secrets are compared in constant time |
+| `TLS_VERIFY_DISABLED` | V12.3.2 (L2) TLS clients validate server certificates |
+| `UNPINNED_REMOTE_ADD` | V15.2.4 (L3) Third-party code comes from the expected, verified source |
+| `VULNERABLE_DEPENDENCY` | V15.2.1 (L1) Third-party components have no known vulnerabilities past their fix window |
+| `WEAK_CIPHER` | V11.3.1 (L1) No ECB mode or weak padding, V11.3.2 (L1) Only approved ciphers and modes (e.g. AES-GCM) |
+| `WEAK_HASH` | V11.4.1 (L1) Only approved hash functions (no MD5 / SHA-1) |
+| `WEAK_RANDOM_SECRET` | V11.5.1 (L2) Non-guessable values come from a cryptographically secure RNG |
+| `XML_ENTITY_EXPANSION` | V1.5.1 (L1) XML parsers do not resolve external entities (XXE) |
+| `XSS_ANGULAR_BYPASS` | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_AUTOESCAPE_OFF` | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_FSTRING_RESPONSE` | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_JQUERY_HTML` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_MARK_SAFE` | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_REACT_DANGEROUS_HTML` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_REFLECTED_RESPONSE` | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_TEMPLATE_UNESCAPED` | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XSS_VUE_SVELTE_RAW_HTML` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `XXE_EXTERNAL_ENTITIES` | V1.5.1 (L1) XML parsers do not resolve external entities (XXE) |
+| `CONTAINER_RUNS_AS_ROOT` | none (no ASVS requirement) |
+| `DJANGO_ALLOWED_HOSTS_ALL` | none (no ASVS requirement) |
+| `K8S_PRIVILEGED` | none (no ASVS requirement) |
+| `OBFUSCATED_CODE` | none (no ASVS requirement) |
+| `PYTEST_NOT_DECLARED` | none (no ASVS requirement) |
+| `PYTEST_NO_TESTS` | none (no ASVS requirement) |
+| `PY_ASSERT_SECURITY` | none (no ASVS requirement) |
+| `TROJAN_SOURCE_BIDI` | none (no ASVS requirement) |
+| `WORLD_WRITABLE` | none (no ASVS requirement) |
+| `STYLE_*` | none (no ASVS requirement) |
+
+### Website checks, by finding title (first match wins)
+
+| Title pattern | Profiles | ASVS requirement(s) |
+|---|---|---|
+| `Content-Security-Policy` | all | V3.4.3 (L2) A Content-Security-Policy restricts scripts and other resources |
+| `clickjacking\|X-Frame-Options\|frame-ancestors` | all | V3.4.6 (L2) CSP frame-ancestors prevents framing (clickjacking) |
+| `X-Content-Type-Options` | all | V3.4.4 (L2) X-Content-Type-Options: nosniff is sent on every response |
+| `Referrer-Policy` | all | V3.4.5 (L2) A Referrer-Policy keeps sensitive URL data from third parties |
+| `Cross-Origin-Opener-Policy\|noopener\|tabnabbing` | all | V3.4.8 (L3) Cross-Origin-Opener-Policy isolates documents (tabnabbing) |
+| `Cross-Origin-Resource-Policy` | all | V3.5.8 (L3) Cross-Origin-Resource-Policy limits cross-origin embedding |
+| `Permissions-Policy\|security\.txt\|prompt injection\|robots\.txt\|Page fetch failed\|endpoints referenced\|File upload detected` | all | none (no ASVS requirement) |
+| `Strict-Transport-Security\|HSTS` | all | V3.4.1 (L1) Strict-Transport-Security is sent on every response |
+| `Subresource Integrity` | all | V3.6.1 (L3) Externally hosted scripts use Subresource Integrity |
+| `plaintext HTTP\|plain HTTP\|mixed content` | all | V12.2.1 (L1) TLS for all client connections, no fallback to plain HTTP |
+| `HttpOnly` | all | V3.3.4 (L2) Session cookies have the HttpOnly attribute |
+| `SameSite` | all | V3.3.2 (L2) Cookies set SameSite according to their purpose |
+| `Cookie\b.*\bSecure\b` | all | V3.3.1 (L1) Cookies have the Secure attribute |
+| `phpinfo\|pprof` | all | V13.4.2 (L2) Debug modes are disabled in production |
+| `server-status\|server-info\|actuator\|ELMAH\|API documentation` | all | V13.4.5 (L2) Internal documentation and monitoring endpoints are not exposed |
+| `error disclosure\|stack trace` | all | V16.5.1 (L2) Errors return a generic message (no stack traces) |
+| `Directory listing` | all | V13.4.3 (L2) No directory listings |
+| `anti-CSRF` | all | V3.5.1 (L1) Cross-site requests to sensitive functions are rejected (anti-CSRF) |
+| `Server header\|version disclosed\|software/version` | all | V13.4.6 (L3) No detailed version information about backend components |
+| `\bTRACE\b` | all | V13.4.4 (L2) HTTP TRACE is not supported |
+| `HTTP methods` | all | V4.1.4 (L3) Only the HTTP methods the application uses are allowed |
+| `preflight` | all | V3.5.2 (L1) CORS preflight does not allow untrusted origins |
+| `\bCORS\b\|origin reflected` | all | V3.4.2 (L1) CORS Access-Control-Allow-Origin is a fixed value or an allowlist |
+| `Host header injection` | all | V4.1.3 (L2) Proxy-set headers (X-Forwarded-*) cannot be overridden by users |
+| `GraphQL introspection` | all | V4.3.2 (L2) GraphQL introspection is disabled in production |
+| `\.git\b\|\.svn\b\|Subversion` | all | V13.4.1 (L1) No source control metadata (.git, .svn) is deployed |
+| `\.env\b\|configuration file\|docker-compose\|web\.config\|\.npmrc\|AWS credentials\|private key` | all | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code, V13.4.7 (L3) Only intended file types are served (no backups, configs, source) |
+| `database (?:backup\|dump)\|\.DS_Store\|source map` | all | V13.4.7 (L3) Only intended file types are served (no backups, configs, source) |
+| `phpMyAdmin\|Adminer` | all | V15.2.3 (L2) No extraneous functionality (admin tools, test code) in production |
+| `user list\|enumeration` | all | V6.3.8 (L3) Valid user names cannot be enumerated |
+| `crossdomain\.xml\|clientaccesspolicy\|Flash\|Silverlight` | all | V3.7.1 (L2) No obsolete client technology (Flash, Silverlight) |
+| `may be cached\|response.*cached` | all | V14.3.2 (L2) Sensitive responses send Cache-Control: no-store |
+| `javascript: URL` | standard+ | V1.2.2 (L1) URLs built from untrusted data are encoded; only safe URL schemes (no javascript:) |
+| `template injection` | standard+ | V1.3.7 (L2) Templates are never built from untrusted input (template injection) |
+| `CRLF\|header injection\|Reflected input\|XSS\|input marker reflected` | standard+ | V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
+| `SQL injection` | standard+ | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `command injection` | aggressive / auth_deep | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `Open redirect` | standard+ | V3.7.2 (L2) No automatic redirects to untrusted hosts (open redirect) |
+| `Path traversal` | standard+ | V5.3.2 (L1) File paths are not built from user input (path traversal) |
+| `upload.*code execution` | aggressive / auth_deep | V5.3.1 (L1) Uploaded files are never executed as server-side code |
+| `upload.*(?:dangerous\|disguised)` | aggressive / auth_deep | V5.2.2 (L1) Uploaded files are checked against allowed types |
+| `upload.*size limit` | aggressive / auth_deep | V5.2.1 (L1) Uploads and request bodies have a size limit |
+
+### By CWE (code tools: bandit, semgrep, CodeQL; anything without a rule or title match)
+
+| CWE | ASVS requirement(s) |
+|---|---|
+| CWE-22 | V5.3.2 |
+| CWE-23 | V5.3.2 |
+| CWE-73 | V5.3.2 |
+| CWE-77 | V1.2.5 |
+| CWE-78 | V1.2.5 |
+| CWE-79 | V1.2.1, V3.2.2 |
+| CWE-80 | V1.2.1 |
+| CWE-89 | V1.2.4 |
+| CWE-90 | V1.2.6 |
+| CWE-94 | V1.3.2 |
+| CWE-95 | V1.3.2 |
+| CWE-113 | V1.2.1 |
+| CWE-208 | V11.2.4 |
+| CWE-209 | V16.5.1 |
+| CWE-215 | V13.4.2 |
+| CWE-259 | V13.3.1 |
+| CWE-285 | V8.2.1 |
+| CWE-295 | V12.3.2 |
+| CWE-307 | V6.3.1 |
+| CWE-319 | V12.2.1 |
+| CWE-321 | V13.3.1 |
+| CWE-327 | V11.3.2, V11.4.1 |
+| CWE-328 | V11.4.1 |
+| CWE-329 | V11.3.4 |
+| CWE-330 | V11.5.1 |
+| CWE-338 | V11.5.1 |
+| CWE-346 | V3.5.5 |
+| CWE-347 | V9.1.1 |
+| CWE-352 | V3.5.1 |
+| CWE-367 | V15.4.2 |
+| CWE-377 | V15.4.2 |
+| CWE-400 | V15.2.2 |
+| CWE-434 | V5.2.2 |
+| CWE-489 | V13.4.2 |
+| CWE-494 | V15.2.4 |
+| CWE-502 | V1.5.2 |
+| CWE-522 | V13.3.1 |
+| CWE-523 | V3.4.1 |
+| CWE-530 | V13.4.7 |
+| CWE-532 | V16.2.5 |
+| CWE-538 | V13.4.7 |
+| CWE-548 | V13.4.3 |
+| CWE-601 | V3.7.2 |
+| CWE-611 | V1.5.1 |
+| CWE-614 | V3.3.1 |
+| CWE-639 | V8.2.2 |
+| CWE-643 | V1.2.7 |
+| CWE-770 | V15.2.2 |
+| CWE-776 | V1.5.1 |
+| CWE-798 | V13.3.1 |
+| CWE-829 | V3.6.1 |
+| CWE-862 | V8.2.1 |
+| CWE-915 | V15.3.3 |
+| CWE-916 | V11.4.2 |
+| CWE-918 | V1.3.6 |
+| CWE-922 | V14.3.3 |
+| CWE-942 | V3.4.2 |
+| CWE-943 | V1.2.4 |
+| CWE-1004 | V3.3.4 |
+| CWE-1035 | V15.2.1 |
+| CWE-1104 | V15.2.1 |
+| CWE-1275 | V3.3.2 |
+| CWE-1321 | V15.3.6 |
+| CWE-1333 | V1.3.12 |
+| CWE-1336 | V1.3.7 |
+| CWE-1395 | V15.2.1 |
+
+## Security framework crosswalk (`src/scopeguard/frameworks.py`)
+
+Every finding also carries `frameworks`: OWASP Top 10:2025 (by CWE, else its Top 10:2021 category), and through its ASVS ids the WSTG 4.2 tests, Proactive Controls 2024, cheat sheets, NIST SP 800-53 Rev. 5, NIST CSF 2.0 and CIS Controls v8.1. Prompt-injection findings add LLM01:2025 (OWASP Top 10 for LLM Applications) and AISVS 2.1.3. SAMM and MASVS are scan-level context only. Guide: [docs/FRAMEWORKS.md](FRAMEWORKS.md).
+
+### By ASVS requirement (most specific entry: requirement > section > chapter)
+
+| ASVS | WSTG | Proactive Controls | Cheat sheets | NIST 800-53 | NIST CSF | CIS v8.1 |
+|---|---|---|---|---|---|---|
+| V1.2.1 (L1) | WSTG-INPV-01, WSTG-INPV-02, WSTG-INPV-15 | C3 | Cross_Site_Scripting_Prevention | SI-10 | PR.PS | 16 |
+| V1.2.2 (L1) | WSTG-CLNT-01 | C3 | Cross_Site_Scripting_Prevention | SI-10 | PR.PS | 16 |
+| V1.2.4 (L1) | WSTG-INPV-05 | C3 | SQL_Injection_Prevention | SI-10 | PR.PS | 16 |
+| V1.2.5 (L1) | WSTG-INPV-12 | C3 | OS_Command_Injection_Defense | SI-10 | PR.PS | 16 |
+| V1.2.6 (L2) | WSTG-INPV-06 | C3 | LDAP_Injection_Prevention | SI-10 | PR.PS | 16 |
+| V1.2.7 (L2) | WSTG-INPV-09 | C3 | Injection_Prevention | SI-10 | PR.PS | 16 |
+| V1.2.9 (L2) | - | C3 | Injection_Prevention | SI-10 | PR.PS | 16 |
+| V1.3.2 (L1) | WSTG-INPV-11, WSTG-CLNT-02 | C3 | Injection_Prevention | SI-10 | PR.PS | 16 |
+| V1.3.6 (L2) | WSTG-INPV-19 | C10 | Server_Side_Request_Forgery_Prevention | SC-7, SI-10 | PR.PS | 16 |
+| V1.3.7 (L2) | WSTG-INPV-18 | C3 | Injection_Prevention | SI-10 | PR.PS | 16 |
+| V1.3.12 (L3) | - | C3 | Denial_of_Service | SI-10, SC-5 | PR.PS | 16 |
+| V1.5.1 (L1) | WSTG-INPV-07 | C3 | XML_External_Entity_Prevention | SI-10 | PR.PS | 16 |
+| V1.5.2 (L2) | - | C3 | Deserialization | SI-10 | PR.PS | 16 |
+| V3.2.2 (L1) | WSTG-CLNT-01, WSTG-CLNT-03 | C8 | DOM_based_XSS_Prevention | SI-10 | PR.PS | 16 |
+| V3.3.1 (L1) | WSTG-SESS-02 | C7, C8 | Session_Management | SC-23, SC-8 | PR.PS | 16 |
+| V3.3.2 (L2) | WSTG-SESS-02 | C7, C8 | Session_Management | SC-23, SC-8 | PR.PS | 16 |
+| V3.3.4 (L2) | WSTG-SESS-02 | C7, C8 | Session_Management | SC-23, SC-8 | PR.PS | 16 |
+| V3.4.1 (L1) | WSTG-CONF-07 | C8 | HTTP_Strict_Transport_Security | SC-8 | PR.PS | 16 |
+| V3.4.2 (L1) | WSTG-CLNT-07 | C8 | HTTP_Headers | AC-4 | PR.PS | 16 |
+| V3.4.3 (L2) | - | C8 | Content_Security_Policy | CM-6 | PR.PS | 16 |
+| V3.4.4 (L2) | - | C8 | HTTP_Headers | CM-6 | PR.PS | 16 |
+| V3.4.5 (L2) | - | C8 | HTTP_Headers | CM-6 | PR.PS | 16 |
+| V3.4.6 (L2) | WSTG-CLNT-09 | C8 | Clickjacking_Defense | CM-6 | PR.PS | 16 |
+| V3.4.8 (L3) | - | C8 | HTTP_Headers | CM-6 | PR.PS | 16 |
+| V3.5.1 (L1) | WSTG-SESS-05 | C8 | Cross-Site_Request_Forgery_Prevention | SC-23 | PR.PS | 16 |
+| V3.5.2 (L1) | WSTG-CLNT-07 | C8 | HTTP_Headers | AC-4 | PR.PS | 16 |
+| V3.5.5 (L2) | WSTG-CLNT-11 | C8 | HTTP_Headers | AC-4 | PR.PS | 16 |
+| V3.5.8 (L3) | - | C8 | HTTP_Headers | CM-6 | PR.PS | 16 |
+| V3.6.1 (L3) | - | C6, C8 | Third_Party_Javascript_Management | SI-7 | PR.PS | 16 |
+| V3.7.1 (L2) | WSTG-CONF-08, WSTG-CLNT-08 | C8 | HTML5_Security | CM-6 | PR.PS | 16 |
+| V3.7.2 (L2) | WSTG-CLNT-04 | C8 | Unvalidated_Redirects_and_Forwards | SI-10 | PR.PS | 16 |
+| V4.1.3 (L2) | WSTG-INPV-17 | C3 | REST_Security | SI-10 | PR.PS | 16 |
+| V4.1.4 (L3) | WSTG-CONF-06 | C5 | REST_Security | CM-7 | PR.PS | 16 |
+| V4.3.2 (L2) | WSTG-APIT-01 | C5 | GraphQL | CM-7 | PR.PS | 16 |
+| V5.2.1 (L1) | WSTG-BUSL-08, WSTG-BUSL-09 | C3 | File_Upload | SI-10, SC-5 | PR.PS | 16 |
+| V5.2.2 (L1) | WSTG-BUSL-08, WSTG-BUSL-09 | C3 | File_Upload | SI-10 | PR.PS | 16 |
+| V5.3.1 (L1) | WSTG-BUSL-08, WSTG-BUSL-09 | C3 | File_Upload | SI-10 | PR.PS | 16 |
+| V5.3.2 (L1) | WSTG-ATHZ-01 | C3 | Input_Validation | AC-3, SI-10 | PR.PS | 16 |
+| V5.3.3 (L3) | WSTG-ATHZ-01 | C3 | File_Upload | AC-3, SI-10 | PR.PS | 16 |
+| V6.3.1 (L1) | WSTG-ATHN-03 | C7 | Authentication | AC-7 | PR.AA | 5, 16 |
+| V6.3.8 (L3) | WSTG-IDNT-04 | C7 | Authentication | IA-6 | PR.AA | 5, 16 |
+| V8.2.1 (L1) | WSTG-ATHZ-02, WSTG-ATHZ-03 | C1 | Authorization | AC-3, AC-6 | PR.AA | 6, 16 |
+| V8.2.2 (L1) | WSTG-ATHZ-04 | C1 | Insecure_Direct_Object_Reference_Prevention | AC-3, AC-6 | PR.AA | 6, 16 |
+| V9.1.1 (L1) | - | C7 | JSON_Web_Token_for_Java | SC-23 | PR.AA | 16 |
+| V9.1.2 (L1) | - | C7 | JSON_Web_Token_for_Java | SC-23 | PR.AA | 16 |
+| V11.2.4 (L3) | WSTG-CRYP-04 | C2 | Cryptographic_Storage | SC-13 | PR.DS | 3, 16 |
+| V11.3.1 (L1) | WSTG-CRYP-04 | C2 | Cryptographic_Storage | SC-13 | PR.DS | 3, 16 |
+| V11.3.2 (L1) | WSTG-CRYP-04 | C2 | Cryptographic_Storage | SC-13 | PR.DS | 3, 16 |
+| V11.3.4 (L3) | WSTG-CRYP-04 | C2 | Cryptographic_Storage | SC-13 | PR.DS | 3, 16 |
+| V11.4.1 (L1) | WSTG-CRYP-04 | C2 | Cryptographic_Storage | SC-13 | PR.DS | 3, 16 |
+| V11.4.2 (L2) | WSTG-CRYP-04 | C2 | Password_Storage | IA-5, SC-13 | PR.DS | 3, 16 |
+| V11.5.1 (L2) | WSTG-CRYP-04 | C2 | Cryptographic_Storage | SC-13 | PR.DS | 3, 16 |
+| V12.1.1 (L1) | WSTG-CRYP-01 | C2 | Transport_Layer_Security | SC-8 | PR.DS | 3, 16 |
+| V12.2.1 (L1) | WSTG-CRYP-03, WSTG-ATHN-01 | C2 | Transport_Layer_Security | SC-8 | PR.DS | 3, 16 |
+| V12.3.1 (L2) | WSTG-CRYP-01 | C2 | Transport_Layer_Security | SC-8 | PR.DS | 3, 16 |
+| V12.3.2 (L2) | WSTG-CRYP-01 | C2 | Transport_Layer_Security | SC-8, SC-17 | PR.DS | 3, 16 |
+| V13.3.1 (L2) | WSTG-INFO-05 | C2 | Secrets_Management | SC-12, IA-5 | PR.DS | 3, 16 |
+| V13.4.1 (L1) | WSTG-CONF-04, WSTG-INFO-05 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V13.4.2 (L2) | WSTG-CONF-02, WSTG-ERRH-01 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V13.4.3 (L2) | WSTG-CONF-02 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V13.4.4 (L2) | WSTG-CONF-06 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V13.4.5 (L2) | WSTG-CONF-05, WSTG-INFO-04 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V13.4.6 (L3) | WSTG-INFO-02 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V13.4.7 (L3) | WSTG-CONF-03, WSTG-CONF-04 | C5 | Error_Handling | CM-6, CM-7 | PR.PS | 4, 16 |
+| V14.3.2 (L2) | WSTG-ATHN-06 | C2 | HTML5_Security | SC-28 | PR.DS | 3, 16 |
+| V14.3.3 (L2) | WSTG-CLNT-12 | C8 | HTML5_Security | SC-28 | PR.DS | 3, 16 |
+| V15.2.1 (L1) | - | C6 | Vulnerable_Dependency_Management | SI-2, RA-5 | PR.PS | 2, 7, 16 |
+| V15.2.2 (L2) | - | C4 | Denial_of_Service | SC-5 | PR.PS | 16 |
+| V15.2.3 (L2) | WSTG-CONF-05 | C5 | Input_Validation | CM-7 | PR.PS | 16 |
+| V15.2.4 (L3) | - | C6 | Software_Supply_Chain_Security | SR-3, SI-7 | PR.PS | 2, 16 |
+| V15.3.3 (L2) | - | C3 | Mass_Assignment | AC-3, SI-10 | PR.PS | 16 |
+| V15.3.6 (L2) | - | C3 | Prototype_Pollution_Prevention | SI-10 | PR.PS | 16 |
+| V15.4.2 (L3) | - | C4 | Input_Validation | - | PR.PS | 16 |
+| V16.2.5 (L2) | - | C9 | Logging | AU-3 | PR.PS | 8, 16 |
+| V16.5.1 (L2) | WSTG-ERRH-01, WSTG-ERRH-02 | C3 | Error_Handling | SI-11 | PR.PS | 8, 16 |
+| V16.5.2 (L2) | - | C3 | Error_Handling | SI-17 | PR.PS | 8, 16 |
+
+### OWASP Top 10:2025, CWEs per category (official lists)
+
+| Category | CWEs |
+|---|---|
+| A01:2025 Broken Access Control | 40 |
+| A02:2025 Security Misconfiguration | 16 |
+| A03:2025 Software Supply Chain Failures | 7 |
+| A04:2025 Cryptographic Failures | 32 |
+| A05:2025 Injection | 37 |
+| A06:2025 Insecure Design | 39 |
+| A07:2025 Authentication Failures | 36 |
+| A08:2025 Software or Data Integrity Failures | 14 |
+| A09:2025 Security Logging and Alerting Failures | 5 |
+| A10:2025 Mishandling of Exceptional Conditions | 24 |
+
 ## Automated tests (`tests/`)
 
 Run everything with `uv run pytest` (no real network or LLM calls; the golden live judge needs `GOLDEN_LIVE=1`). Other gates: `uv run ruff check src tests` (lint), `uv run python -m scopeguard.cli --simulate` (all planted issues found), `uv run golden-check --allow-no-llm` (data drift) and `uv run pentest-audit verify` (audit chain).
@@ -271,6 +596,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_admission.py` | Server-wide admission queues (pentest_agent/admission.py) and their use in the WebSocket endpoint and HTTP middleware. |
 | `tests/test_api_auth.py` | API authentication (RS256 JWT, auto refresh) and RBAC, at the API and in the agents. |
 | `tests/test_archive_safety.py` | Uploaded archives: hostile entries are flagged and never extracted; only text files the analyzer reads are written, inside the extraction folder. |
+| `tests/test_asvs.py` | OWASP ASVS 5.0.0 mapping (scopeguard.asvs): the requirement table, rule / title / CWE mapping of every check, per-scan coverage, and the ASVS data in findings, reports, get_scan and the console. |
 | `tests/test_audit.py` | Audit log: hash chain, HMAC, report hashes, redaction, the graph's last node, server-side records for requests that never reach the graph, API and CLIs. |
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
@@ -299,6 +625,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
 | `tests/test_flag_levels.py` | Red-flag levels (scopeguard/flag_levels.py): errors, warnings and scope notes, the same in the reports, get_scan and the browser console (its FLAG_RULES mirror). |
+| `tests/test_frameworks.py` | Security framework crosswalk (scopeguard.frameworks): OWASP Top 10:2025, WSTG 4.2, Proactive Controls 2024, Cheat Sheets, NIST SP 800-53 / CSF 2.0, CIS v8.1, LLM Top 10 / AISVS per finding, SAMM / MASVS context per scan, and the crosswalk in findings, reports, get_scan and the console. |
 | `tests/test_git_link_target.py` | A git clone link is source code, not a website: it is refused as a website scan target everywhere. |
 | `tests/test_gitignore.py` | The project's .gitignore decides what the code SAST leaves out (scopeguard/gitignore.py). |
 | `tests/test_golden_dataset.py` | Golden dataset: schema, deterministic data checks, model checks, judge gate, drift verdict. |

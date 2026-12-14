@@ -23,9 +23,19 @@ from pathlib import Path
 
 from scopeguard import citations
 from scopeguard.report import (
+    ASVS_LEVEL_HEADER,
+    ASVS_REQ_HEADER,
     AUTHOR,
+    FRAMEWORK_HEADER,
+    FRAMEWORK_HEADING,
     REPORT_NOTE,
+    asvs_footer,
+    asvs_heading,
+    asvs_rows,
+    asvs_text,
+    cheat_sheet_links,
     distinct_steps,
+    frameworks_text,
     location_lines,
     where_heading,
 )
@@ -442,6 +452,63 @@ def _docx_overview(b: _Builder, findings: list, counts: dict[str, int]) -> None:
     b.para(space_after=2)
 
 
+def _docx_table(b: _Builder, header: Sequence[str], rows: list[list[str]], widths: Sequence[float]) -> None:
+    """A plain table with a shaded header row (repeated on every page)."""
+    t = b.doc.add_table(rows=1, cols=len(header))
+    t.style = "Table Grid"
+    _cell_margins(t)
+    for cell, text in zip(t.rows[0].cells, header, strict=True):
+        _shade(cell, ACCENT)
+        r = cell.paragraphs[0].add_run(text)
+        r.bold = True
+        r.font.color.rgb = b.RGB.from_string("FFFFFF")
+        r.font.size = b.Pt(9)
+    _repeat_header(t.rows[0])
+    for row in rows:
+        cells = t.add_row().cells
+        for cell, text in zip(cells, row, strict=True):
+            cell.paragraphs[0].add_run(_clean(text)).font.size = b.Pt(8.5)
+    for row in t.rows:
+        for cell, w in zip(row.cells, widths, strict=True):
+            cell.width = b.Cm(w)
+    b.para(space_after=2)
+
+
+def _docx_asvs(b: _Builder, cov: dict | None) -> None:
+    """OWASP ASVS coverage: per-level counts, then every requirement checked (with findings first)."""
+    levels, reqs = asvs_rows(cov)
+    if not levels or not cov:
+        return
+    from scopeguard import asvs
+
+    b.doc.add_heading(asvs_heading(cov), level=2)
+    b.para(asvs.NOTE, italic=True, color=MUTED, size=9)
+    _docx_table(b, ASVS_LEVEL_HEADER, levels, (2.0, 5.0, 5.0, 5.0))
+    b.para(asvs_footer(cov), color=MUTED, size=9)
+    if reqs:
+        _docx_table(b, ASVS_REQ_HEADER, reqs, (2.2, 1.4, 4.0, 6.4, 3.0))
+
+
+def _docx_frameworks(b: _Builder, cw: dict | None) -> None:
+    """Security framework crosswalk: ids with findings per framework, then the scan-level context."""
+    if not cw or not cw.get("frameworks"):
+        return
+    from scopeguard import frameworks
+
+    b.doc.add_heading(FRAMEWORK_HEADING, level=2)
+    b.para(cw.get("note") or "", italic=True, color=MUTED, size=9)
+    rows = frameworks.rows(cw)
+    if rows:
+        _docx_table(b, FRAMEWORK_HEADER, rows, (4.2, 1.6, 11.2))
+    b.para("How this scan relates to each framework", bold=True, color=ACCENT, size=10, space_after=1)
+    for c in cw.get("context") or []:
+        p = b.doc.add_paragraph(style="List Bullet")
+        head = p.add_run(_clean(c.get("framework")) + ": ")
+        head.bold = True
+        head.font.size = b.Pt(9)
+        p.add_run(_clean(c.get("text"))).font.size = b.Pt(9)
+
+
 def _docx_red_flags(b: _Builder, red_flags: list[str]) -> None:
     doc = b.doc
     if red_flags:  # errors red, warnings amber, notes grey (scope notices are not failures)
@@ -519,7 +586,8 @@ def _docx_findings(b: _Builder, findings: list, sources: dict[str, dict]) -> Non
         b.detail_grid(
             [("Category", _val(f, "category") or "n/a"), ("CWE", cwe_cell),
              ("Confidence", str(_val(f, "confidence") or "n/a").capitalize()),
-             ("Detected by", _val(f, "source") or "n/a")],
+             ("Detected by", _val(f, "source") or "n/a"),
+             ("OWASP ASVS", asvs_text(f)), ("Finding ID", _val(f, "id") or "n/a")],
             wide=("Affected URL" if str(affected_url or "").startswith(("http://", "https://")) else "File and line",
                   lambda p, u=affected_url: b.link_or_text(p, u, size=8.5, mono=True)),
         )
@@ -544,6 +612,16 @@ def _docx_findings(b: _Builder, findings: list, sources: dict[str, dict]) -> Non
             rr.bold = True
             rr.font.color.rgb = b.RGB.from_string("1E7B4F")
             rp.add_run(_clean(rec))
+        fp = b.para(space_after=6)
+        fr = fp.add_run("Frameworks: ")
+        fr.bold = True
+        fr.font.size = b.Pt(8.5)
+        ft = fp.add_run(_clean(frameworks_text(f)))
+        ft.font.size = b.Pt(8.5)
+        ft.font.color.rgb = b.RGB.from_string(MUTED)
+        for title, url in cheat_sheet_links(f):
+            fp.add_run("  ·  ")
+            b.link_or_text(fp, url, title, size=8.5)
 
 
 def _docx_sources(b: _Builder, sources: dict[str, dict]) -> None:
@@ -586,8 +664,11 @@ def _docx_blocked(b: _Builder, blocked: list[str]) -> None:
 def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[str, str]],
                summary: str | None, findings: list, sources: dict[str, dict], red_flags: list[str],
                blocked: list[str], summary_heading: str = "Executive Summary",
-               recommendations: list[dict] | None = None, guardrails: dict | None = None) -> Path:
+               recommendations: list[dict] | None = None, guardrails: dict | None = None,
+               asvs_coverage: dict | None = None, frameworks_crosswalk: dict | None = None) -> Path:
     """Write a formatted report to ``path``. Raises ImportError without python-docx.
+
+    ``asvs_coverage``: scopeguard.asvs.coverage(...) for the OWASP ASVS section (none when None).
 
     ``recommendations`` / ``guardrails``: the source-code SAST step's per-rule fixes and pre/post
     guardrail verdicts, so the scan's one report also holds everything about the code."""
@@ -607,6 +688,10 @@ def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[st
     _docx_overview(b, findings, counts)
 
     _docx_red_flags(b, red_flags)
+
+    _docx_asvs(b, asvs_coverage)
+
+    _docx_frameworks(b, frameworks_crosswalk)
 
     _docx_recommendations(b, recommendations)
 

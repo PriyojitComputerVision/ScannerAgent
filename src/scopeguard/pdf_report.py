@@ -23,7 +23,22 @@ from pathlib import Path
 
 from scopeguard import citations, flag_levels
 from scopeguard.docx_report import ORDER, SEV_COLORS, _sev, _val
-from scopeguard.report import REPORT_NOTE, distinct_steps, location_lines, where_heading
+from scopeguard.report import (
+    ASVS_LEVEL_HEADER,
+    ASVS_REQ_HEADER,
+    FRAMEWORK_HEADER,
+    FRAMEWORK_HEADING,
+    REPORT_NOTE,
+    asvs_footer,
+    asvs_heading,
+    asvs_rows,
+    asvs_text,
+    cheat_sheet_links,
+    distinct_steps,
+    frameworks_text,
+    location_lines,
+    where_heading,
+)
 
 
 def default_logo() -> Path | None:
@@ -223,6 +238,44 @@ def _recommendations(d: _Pdf, recommendations: list[dict] | None) -> list:
     return flow
 
 
+def _head_row(header: Sequence[str]) -> tuple[str, ...]:
+    return tuple(f"<font color='#FFFFFF'><b>{_x(h)}</b></font>" for h in header)
+
+
+def _asvs(d: _Pdf, cov: dict | None) -> list:
+    """OWASP ASVS coverage: per-level counts, then every requirement checked (with findings first)."""
+    levels, reqs = asvs_rows(cov)
+    if not levels or not cov:
+        return []
+    from scopeguard import asvs
+
+    flow = [d.p(_x(asvs_heading(cov)), d.h2), d.p(f"<i>{_x(asvs.NOTE)}</i>", d.small), d.gap(3),
+            d.grid([_head_row(ASVS_LEVEL_HEADER), *[tuple(_x(c) for c in r) for r in levels]],
+                   (2.0, 5.0, 5.0, 5.0), head=True),
+            d.gap(3), d.p(_x(asvs_footer(cov)), d.small), d.gap(3)]
+    if reqs:
+        flow.append(d.grid([_head_row(ASVS_REQ_HEADER), *[tuple(_x(c) for c in r) for r in reqs]],
+                           (2.1, 1.3, 3.8, 6.4, 3.4), head=True))
+    return flow
+
+
+def _frameworks(d: _Pdf, cw: dict | None) -> list:
+    """Security framework crosswalk: ids with findings per framework, then the scan-level context."""
+    if not cw or not cw.get("frameworks"):
+        return []
+    from scopeguard import frameworks
+
+    flow = [d.p(_x(FRAMEWORK_HEADING), d.h2), d.p(f"<i>{_x(cw.get('note'))}</i>", d.small), d.gap(3)]
+    rows = frameworks.rows(cw)
+    if rows:
+        flow.append(d.grid([_head_row(FRAMEWORK_HEADER), *[tuple(_x(c) for c in r) for r in rows]],
+                           (4.0, 1.6, 11.4), head=True))
+    flow += [d.gap(4), d.p("How this scan relates to each framework", d.label)]
+    flow += [d.p(f"&bull; <b>{_x(c.get('framework'))}:</b> {_x(c.get('text'))}", d.cell)
+             for c in cw.get("context") or []]
+    return flow
+
+
 def _guardrails(d: _Pdf, guardrails: dict | None) -> list:
     if not guardrails:
         return []
@@ -262,7 +315,9 @@ def _findings(d: _Pdf, findings: list, sources: dict[str, dict]) -> list:
         where = "Affected URL" if str(url or "").startswith(("http://", "https://")) else "File and line"
         details = d.grid([("Category", _x(_val(f, "category") or "n/a"), "CWE", cwe_cell),
                           ("Confidence", _x(str(_val(f, "confidence") or "n/a").capitalize()),
-                           "Detected by", _x(_val(f, "source") or "n/a"))], (2.7, 5.8, 2.7, 5.8))
+                           "Detected by", _x(_val(f, "source") or "n/a")),
+                          ("OWASP ASVS", _x(asvs_text(f)), "Finding ID", _x(_val(f, "id") or "n/a"))],
+                         (2.7, 5.8, 2.7, 5.8))
         location = d.grid([(where, d.link(url, mono=True) if url else "n/a")], (2.7, 14.3))
         location.setStyle(d.TableStyle([("LINEABOVE", (0, 0), (-1, 0), 0, d.colors.white)]))
         block = [head, details, location, d.gap(4)]
@@ -272,6 +327,9 @@ def _findings(d: _Pdf, findings: list, sources: dict[str, dict]) -> list:
             block.append(KeepTogether([d.p("Evidence", d.label), _code_box(d, str(_val(f, "evidence"))[:1500])]))
         if _val(f, "recommendation"):
             block += [d.gap(3), d.p(f'<font color="{FIX}"><b>Recommendation:</b></font> {_x(_val(f, "recommendation"))}')]
+        links = " · ".join(d.link(u, t) for t, u in cheat_sheet_links(f))
+        block += [d.gap(2), d.p(f"<b>Frameworks:</b> {_x(frameworks_text(f))}" + (f"<br/>{links}" if links else ""),
+                                d.small)]
         block.append(d.gap(8))
         flow += [CondPageBreak(4.5 * d.cm), KeepTogether(block[:3])]
         flow += block[3:]
@@ -413,7 +471,8 @@ def build_pdf(path: str | Path, *, title: str, target: str, meta: list[tuple[str
               summary: str | None, findings: list, sources: dict[str, dict], red_flags: list[str],
               blocked: list[str], summary_heading: str = "Executive Summary",
               recommendations: list[dict] | None = None, guardrails: dict | None = None,
-              logo: Path | None = None) -> Path:
+              logo: Path | None = None, asvs_coverage: dict | None = None,
+              frameworks_crosswalk: dict | None = None) -> Path:
     """Write the PDF report to ``path`` (same inputs as ``docx_report.build_docx``; ``logo`` defaults
     to the console favicon). Raises ImportError without reportlab."""
     from reportlab.lib.pagesizes import A4
@@ -429,6 +488,8 @@ def build_pdf(path: str | Path, *, title: str, target: str, meta: list[tuple[str
     flow.append(d.p(d.cited(summary, sources)) if summary else d.p("<i>No summary available.</i>", d.small))
     flow += _overview(d, findings, counts)
     flow += _red_flags(d, red_flags)
+    flow += _asvs(d, asvs_coverage)
+    flow += _frameworks(d, frameworks_crosswalk)
     flow += _recommendations(d, recommendations)
     flow += _guardrails(d, guardrails)
     flow += _findings(d, findings, sources)
@@ -441,7 +502,7 @@ def build_pdf(path: str | Path, *, title: str, target: str, meta: list[tuple[str
     doc = SimpleDocTemplate(str(out), pagesize=A4, leftMargin=2 * cm, rightMargin=2 * cm,
                             topMargin=2.3 * cm, bottomMargin=2.1 * cm, title=_plain(f"{title}: {target}")[:250],
                             author=AUTHOR, subject="Automated web security assessment",
-                            creator="ScopeGuard Scanner", keywords="security, DAST, SAST, OWASP")
+                            creator="ScopeGuard Scanner", keywords="security, DAST, SAST, OWASP, ASVS")
     cover, later = _page_decor(title, target, logo or default_logo())
     doc.build(flow, onFirstPage=cover, onLaterPages=later, canvasmaker=_numbered_canvas())
     return out

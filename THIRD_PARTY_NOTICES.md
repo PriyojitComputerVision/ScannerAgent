@@ -9,7 +9,7 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.10 (125 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.11 (125 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
 
@@ -17,6 +17,21 @@ Optional extra `postgres` (`pip install "pentest-agent[postgres]"`, PostgreSQL c
 default and not counted above): `langgraph-checkpoint-postgres` (MIT) and `psycopg`, `psycopg-binary` and
 `psycopg-pool` (LGPL-3.0-only). ScopeGuard uses the psycopg packages unmodified, as separate libraries that pip
 installs and Python imports; you can replace them with any compatible version.
+
+**OWASP ASVS data.** `src/scopeguard/asvs.py` lists the requirement ids and levels of the OWASP Application Security
+Verification Standard 5.0.0 (© OWASP Foundation, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/),
+[github.com/OWASP/ASVS](https://github.com/OWASP/ASVS)). No requirement text is copied: the one-line summaries and
+the finding-to-requirement mapping are ScopeGuard's own (see [docs/ASVS.md](docs/ASVS.md)).
+
+**Security framework ids.** `src/scopeguard/frameworks.py` uses ids, short names and links (no body text) from:
+OWASP Top 10:2025 (incl. its per-category CWE lists), Web Security Testing Guide v4.2, Top 10 Proactive Controls
+2024, Cheat Sheet Series, Top 10 for LLM Applications 2025, AI Security Verification Standard 1.01, SAMM 2.0 and
+MASVS 2 (© OWASP Foundation, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)); NIST SP 800-53
+Rev. 5 and the NIST Cybersecurity Framework 2.0 (U.S. government works, not subject to copyright in the United
+States); CIS Critical Security Controls v8.1 (control numbers and titles only; © Center for Internet Security,
+[CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/); CIS Controls® is a trademark of CIS,
+which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own (see
+[docs/FRAMEWORKS.md](docs/FRAMEWORKS.md)).
 
 | Package | Version | License |
 | --- | --- | --- |

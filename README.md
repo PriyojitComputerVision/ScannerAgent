@@ -7,6 +7,11 @@ to package test -> drift check -> server).
 
 > Authorization is mandatory. Only scan systems you own or are explicitly authorized to test.
 
+Every finding is mapped to the **OWASP ASVS 5.0** requirements it fails, and every report shows the scan's ASVS
+coverage per level (see [OWASP ASVS 5.0 mapping](#owasp-asvs-50-mapping) and [docs/ASVS.md](docs/ASVS.md)), and is
+placed in OWASP Top 10:2025, WSTG, Proactive Controls, the Cheat Sheet Series, NIST SP 800-53 / CSF 2.0, CIS
+Controls v8.1 and, for AI findings, the LLM Top 10 and AISVS (see [Security framework crosswalk](#security-framework-crosswalk)).
+
 ## Architecture
 
 New to ScopeGuard? Start with **[How a scan works, told as a story](docs/scan-story.png)**: every
@@ -1379,6 +1384,45 @@ Notes:
   and points `PROMPTS_DIR` at it. With `GOLDEN_LIVE=1`, tests use the real `./prompts`.
 * `docker build` copies `prompts/` into the image, so the image runs with the same prompts as the repo.
 
+## OWASP ASVS 5.0 mapping
+
+`src/scopeguard/asvs.py` (stdlib, deterministic) maps each finding to the
+[OWASP ASVS 5.0.0](https://owasp.org/www-project-application-security-verification-standard/) requirements it fails:
+by rule id (`JS_EVAL` → V1.3.2), by title for website checks (`Missing Content-Security-Policy header` → V3.4.3),
+and by CWE for the code tools (bandit, semgrep, CodeQL). A finding no ASVS requirement covers (PEP 8 style,
+`Permissions-Policy`, container settings) maps to none.
+
+* **Per finding:** `asvs` ids in `report.json`, MCP/A2A `get_scan`, the console (pill + details row, searchable)
+  and every report format (`V3.4.3 (L2)`).
+* **Per scan:** an **OWASP ASVS 5.0.0 coverage** section in md/html/docx/pdf: for L1, L2 and L3, the
+  requirements in ASVS, those this scan checked and those with findings, then one row per checked requirement
+  (findings first). `report.json` holds the full data, and `get_scan.asvs` a summary.
+* **Honest by design:** "checked, nothing found" is not a pass. Active checks are not counted on the `quick`
+  profile, and code rules only when the code SAST step ran. About 300 of the 345 requirements (documentation,
+  business logic, auth flows) always need a human review, and the report says how many.
+
+How to use it to harden an app (pick a level, scan website + code, fix per requirement, re-scan, review the rest
+by hand): [docs/ASVS.md](docs/ASVS.md). The full mapping is generated into
+[docs/SECURITY_CHECKS.md](docs/SECURITY_CHECKS.md#owasp-asvs-500-mapping-srcscopeguardasvspy).
+
+## Security framework crosswalk
+
+`src/scopeguard/frameworks.py` (stdlib, deterministic) places each finding in other frameworks, starting from
+its ASVS ids and its CWE: **OWASP Top 10:2025** (official CWE lists), **WSTG 4.2** (the manual test),
+**Proactive Controls 2024**, **Cheat Sheet Series** (linked "How to fix"), **NIST SP 800-53 Rev. 5**,
+**NIST CSF 2.0**, **CIS Controls v8.1**, and for prompt-injection findings the **OWASP Top 10 for LLM
+Applications 2025** (LLM01) and **AISVS 1.01** (2.1.3). **OWASP SAMM** and **MASVS** do not describe single
+findings, so each report adds scan-level context for them (what the scan is evidence for; mobile apps are not
+scanned).
+
+* **Per finding:** `frameworks` in `report.json`, `get_scan` and the console, and a "Frameworks:" line in every
+  report format.
+* **Per scan:** a **Security framework crosswalk** section in md/html/docx/pdf (ids with findings, count, worst
+  severity, then the context), `report.json` `frameworks`, `get_scan.frameworks`.
+
+Guide: [docs/FRAMEWORKS.md](docs/FRAMEWORKS.md); full table in
+[docs/SECURITY_CHECKS.md](docs/SECURITY_CHECKS.md#security-framework-crosswalk-srcscopeguardframeworkspy).
+
 ## Source citations (anti-hallucination)
 
 Every finding becomes a numbered source `S1..Sn` (most severe first), linked to its in-scope URL and its
@@ -1653,7 +1697,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.10** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.11** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1788,7 +1832,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 
