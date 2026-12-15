@@ -1640,7 +1640,7 @@ wheels = [
 
 [[package]]
 name = "pentest-agent"
-version = "0.3.13"
+version = "0.3.14"
 source = { editable = "." }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
