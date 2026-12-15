@@ -254,7 +254,7 @@ def test_the_console_opens_a_window_and_resumes_with_the_captured_session(monkey
     seen = _window(monkeypatch, browser_signin.Capture(True, {"sid": "abc"}, "captured", "msedge"))
     ws = FakeSocket()
     answer = asyncio.run(websocket_server._ask_sign_in(ws, "s1", REQUEST))
-    assert answer == {"action": "session", "cookie": "sid=abc"}
+    assert answer == {"action": "session", "cookie": "sid=abc", "from_window": True}  # window = seen signed in
     assert seen["args"] == (f"https://{SITE}/login", f"https://{SITE}/")
     first = ws.sent[0]
     assert first["type"] == "input_required" and first["request"]["browser"] == {"opened": True, "why": None}

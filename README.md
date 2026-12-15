@@ -1287,6 +1287,15 @@ The agent signs in to a target by itself with a JWT, a stored session or a usern
   site), the report gets a **note**, not a warning: you did sign in, which cookie carries the session
   (set only after sign-in) and which are visitor cookies (e.g. a version cookie every visitor gets);
   for a manual hand-over copy the session cookie(s), not the visitor ones. Cookie names only, never values.
+  **Signed in, but the scanner cannot reuse it:** the window hands over cookies only, and the scanner
+  checks them with its own requests. When those are turned away although the window saw you signed in,
+  the report gets a **warning** (not an error, not "SSO login failed"): "Sign-in window: you signed in,
+  but the scanner could not reuse that session (...)", naming the page and the likely reason: the site's
+  bot protection challenges the scanner (add the owner bypass header, `pentest-auth bypass add`), the
+  site keeps the sign-in outside cookies (the window saw a token-like browser-storage entry such as
+  `sb-<ref>-auth-token`, or the page's JavaScript sending an `Authorization` header to a host: hand over
+  the bearer token in the sign-in dialog), or the session is tied to the browser itself. Names and
+  hosts only, never values.
 
 **1. Recon decides how the site signs in.** While crawling it looks for the hand-off to an identity
 provider on every page (a redirect to another host's sign-in or to an SSO endpoint, a SAML form, an
@@ -1337,9 +1346,17 @@ proven (a public home page answers 200 to anybody) is used with a red flag. A pa
 on an MFA page or back on the login form is never counted as signed in.
 
 **5. The result.** `sign_in_result` = {kind, status `signed_in` | `failed` | `skipped` |
-`not_attempted`, outcome, verified, idp_host}, e.g. "SSO login failed: the target redirected to its
-sign-in page". It is in the report (the **Sign-in** row of md/html/docx/pdf), `get_scan.sign_in_result`, the
-A2A task's last message and the console log; failures are red flags too.
+`not_attempted`, outcome, verified, idp_host, window_signed_in}, e.g. "SSO login failed: the target
+redirected https://app.example.com/account to its sign-in page" (every rejection names the page it
+came from). It is in the report (the **Sign-in** row of md/html/docx/pdf), `get_scan.sign_in_result`, the
+A2A task's last message and the console log; failures are red flags too. A 401/403 counts against the
+session only when a visitor without it is let in: the site's bot protection answering the scanner
+is reported as such, and a page that turns everybody away says "the session made no difference there".
+`window_signed_in: true` (status still `failed`) = the sign-in window saw you signed in and only the
+scanner could not reuse the session: outcome "SSO login in the sign-in window worked, but the scanner
+could not reuse the session: ...", a **warning**, and no extra "Authenticated areas ... could not be
+tested" flag. **Skipping** the sign-in (or letting the pause time out) is your choice: one **note**
+("Operator skipped the SSO step"), not a red flag, and no "could not be tested" warning either.
 
 **6. Credentials never reach the checkpoint or the LLM.** The request's `jwt`, username, password,
 TOTP secret, stored session, the session the auth step obtains, the pre-MFA session and your answers

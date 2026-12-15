@@ -113,7 +113,7 @@ else's site is an attack on it, whatever the intent.
 | Status | Meaning |
 | --- | --- |
 | `input_required` | Waits for a sign-in (see step 6). |
-| `completed` | The scan finished. `sign_in_result.outcome` says how signing in went, e.g. "SSO login failed: ...": report it. |
+| `completed` | The scan finished. `sign_in_result.outcome` says how signing in went, e.g. "SSO login failed: ...": report it. With `window_signed_in: true` the user did sign in in the window and only the scanner could not reuse the session (a warning with the reason, e.g. hand over the bearer token next time); a skipped sign-in is only a note. |
 | `refused` | A guardrail stopped it before any request was sent. Explain the reason. |
 | `failed` | The scan crashed. `error` is a fixed text (internal details stay in the server log); tell the user and offer to start it again. |
 | `cancelled` | Stopped with `cancel_scan`. |

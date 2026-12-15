@@ -152,7 +152,9 @@ def test_a_login_form_that_only_the_session_gets_rejects_it(monkeypatch):
     anon = _resp(200, text=f"<p>Welcome</p>{ADMIN_FORM}")
     monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client({home: signed}, {home: anon}))
     result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED)
-    assert not result["ok"] and result["detail"] == "the target still shows its login form"
+    assert not result["ok"] and result["reason"] == "rejected"
+    assert result["detail"].startswith("the target still shows its login form on ")
+    assert result["detail"].count("https://app.example.com/") == 1
 
 
 def test_the_landing_page_proves_the_session_when_visitors_are_turned_away(monkeypatch):
@@ -189,6 +191,86 @@ def test_an_unproven_session_is_a_note_that_names_the_session_cookie(monkeypatch
     assert "Ignored as visitor cookies (every visitor gets them): site_version." in note
     assert "one-time" not in note and "abc12345" not in note  # no OAuth code, no cookie value
     assert flag_levels.level(note) == "note"
+
+
+def _status_resp(status, text="", headers=None):
+    return SimpleNamespace(status_code=status, headers=headers or {}, text=text)
+
+
+def test_a_403_from_bot_protection_is_not_a_rejected_session(monkeypatch):
+    home = "https://app.example.com/"
+    wall = _status_resp(403, headers={"x-vercel-mitigated": "challenge"})
+    monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client({home: wall}, {home: _status_resp(200)}))
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED)
+    assert not result["ok"] and result["reason"] == "bot_challenge"
+    assert "bot protection (Vercel" in result["detail"] and result["detail"].count("https://app.example.com/") == 1
+
+
+def test_a_403_every_visitor_gets_names_the_page_and_says_the_session_made_no_difference(monkeypatch):
+    home, dash = "https://app.example.com/", "https://app.example.com/dashboard"
+    signed = {home: _status_resp(200, "<p>public</p>"), dash: _status_resp(403)}
+    anon = {home: _status_resp(200, "<p>public</p>"), dash: _status_resp(403)}
+    monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client(signed, anon))
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED, landing_url=dash)
+    assert not result["ok"] and result["reason"] == "same_as_visitor"
+    assert result["detail"].count("https://app.example.com/dashboard (HTTP 403)") == 1
+    assert flag_levels.level(result["detail"]) != "error"
+    # proof on another page still wins
+    signed[home] = _status_resp(200, "<a href='/logout'>Log out</a>")
+    assert auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED, landing_url=dash)["verified"]
+
+
+def test_a_403_only_the_session_gets_is_a_rejection_naming_the_page(monkeypatch):
+    home = "https://app.example.com/"
+    monkeypatch.setattr(auth_flow, "rate_limited_client",
+                        _site_client({home: _status_resp(403)}, {home: _status_resp(200)}))
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED)
+    assert not result["ok"] and result["reason"] == "rejected"
+    assert result["detail"].startswith("the target answered HTTP 403 on ")
+    assert result["detail"].endswith(" with the session; a visitor without it gets HTTP 200")
+    assert result["detail"].count("https://app.example.com/") == 1
+
+
+def test_a_window_sign_in_the_scanner_cannot_reuse_is_a_warning_with_the_reason(monkeypatch):
+    check = {"ok": False, "verified": False, "reason": "same_as_visitor",
+             "detail": "https://app.example.com/dashboard (HTTP 403) turned the scanner away"}
+    monkeypatch.setattr(auth_flow, "verify_session", lambda *a, **k: check)
+    challenge = {"kind": "sso", "status": "pending", "idp_host": "github.com"}
+    answer = {"action": "session", "cookie": "sid=abc12345", "from_window": True,
+              "token_storage_names": ["sb-xyz-auth-token", "bad name!"], "bearer_hosts": ["xyz.supabase.co"]}
+    update = auth_flow.resolve_challenge(challenge, {}, answer, "https://app.example.com/", sorted(ALLOWED))
+    flag = update["red_flags"][0]
+    assert flag.startswith("Sign-in window: you signed in, but the scanner could not reuse that session")
+    assert flag.count("sb-xyz-auth-token") == 1 and flag.count("xyz.supabase.co") == 1 and "bad name" not in flag
+    assert "abc12345" not in flag
+    assert flag_levels.level(flag) == "warn"
+    assert update["auth_challenge"]["status"] == "failed" and update["auth_challenge"]["window_signed_in"]
+    result = graph.sign_in_result(update, {"sso_detected": {"idp_host": "github.com"}}, first_step=False)
+    assert "worked, but the scanner could not reuse the session" in result["outcome"]
+    assert result["window_signed_in"] is True and "failed" not in result["outcome"]
+    state = {"login_form_detected": True, "auth_performed": False, "auth_challenge": update["auth_challenge"]}
+    assert graph._untested_auth_flag(state) is None  # the warning above already says it
+
+
+def test_a_skipped_sign_in_is_a_note_not_a_red_flag():
+    challenge = {"kind": "sso", "status": "pending"}
+    update = auth_flow.resolve_challenge(challenge, {}, {"action": "skip"}, "https://app.example.com/",
+                                         sorted(ALLOWED))
+    assert flag_levels.level(update["red_flags"][0]) == "note"
+    state = {"login_form_detected": True, "auth_performed": False, "auth_challenge": update["auth_challenge"]}
+    assert graph._untested_auth_flag(state) is None
+    assert graph._untested_auth_flag({"login_form_detected": True}).severity.value == "high"
+
+
+def test_the_window_answer_is_marked_and_carries_names_only():
+    from pentest_agent.tools import browser_signin
+
+    cap = browser_signin.Capture(True, {"sid": "abc12345"}, landing_url="https://app.example.com/home",
+                                 token_storage_names=["sb-ref-auth-token"], bearer_hosts=["api.example.com"])
+    answer = browser_signin.session_answer(cap)
+    assert answer["from_window"] is True and answer["token_storage_names"] == ["sb-ref-auth-token"]
+    assert answer["bearer_hosts"] == ["api.example.com"]
+    assert browser_signin.session_answer(browser_signin.Capture(False)) is None
 
 
 def test_the_landing_url_keeps_no_query_or_credentials():
