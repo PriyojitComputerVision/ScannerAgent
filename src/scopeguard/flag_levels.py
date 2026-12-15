@@ -5,7 +5,8 @@ other sites, or loads Stripe's script, is recorded and never contacted because o
 This classifier gives every flag a level, so reports, the console and the chatbot label it right:
 
 * ``error``: something failed: a sign-in ("SSO login failed: ..."), a step, the sandbox, a guardrail.
-* ``warn``: coverage is reduced: no credentials for a login form, an unproven session, a
+* ``warn``: coverage is reduced: no credentials for a login form, an unproven session, a sign-in
+  the window saw succeed whose session the scanner could not reuse, a
   role without a permission, rate limiting, a partial code scan.
 * ``note``: information about the scope: hosts outside it (not visited / not downloaded), an
   expected sandbox fallback, a sign-in the operator chose to skip, a code SAST tool that could not
@@ -28,6 +29,8 @@ RULES: tuple[tuple[str, str], ...] = (
     (NOTE, r"code sast tools? (?:[a-z-]+ )?(?:could not run|did not run)"),
     # you signed in and the site accepted the session; only the proof is missing (names the cookie to take)
     (NOTE, r"^signed in: you signed in to the website"),
+    # the sign-in window saw you signed in; only the scanner could not reuse the session: reduced coverage
+    (WARN, r"^sign-in window: you signed in, but the scanner could not reuse"),
     (ERROR, (r"\b(failed|crashed|violation)\b|not accepted|raised an error|safety stop|could not be written"
             r"|prompt injection|unreachable|refused")),
     (WARN, r"^login url .* outside the scan scope"),
