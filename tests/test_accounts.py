@@ -152,7 +152,11 @@ def _code(secret: str, offset: int = 0) -> str:
     return totp.code(secret.replace(" ", ""), at=time.time() + offset * totp.PERIOD)
 
 
-def test_mfa_setup_login_replay_and_recovery():
+def test_mfa_setup_login_replay_and_recovery(monkeypatch):
+    # A fixed clock in the middle of a TOTP step: on the live clock a step boundary between enabling MFA and the
+    # replay check made the "replayed" code belong to the next step, which is correctly accepted (a CI flake).
+    now = (time.time() // totp.PERIOD) * totp.PERIOD + totp.PERIOD / 3
+    monkeypatch.setattr(time, "time", lambda: now)
     accounts.create_user("erin", GOOD, ["scanner"])
     setup = accounts.mfa_begin("erin")
     assert setup["otpauth_uri"].startswith("otpauth://totp/ScopeGuard:erin?secret=")
