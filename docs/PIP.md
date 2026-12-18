@@ -52,7 +52,7 @@ With uv: `uv tool install pentest-agent` puts every command on your PATH in its 
 a browser window on your computer and take the session over once you are signed in.
 
 ```bash
-pip install "pentest-agent[browser]"    # Playwright
+pip install "pentest-agent[browser]"    # Playwright (same: pentest-agent[playwright]; everything: pentest-agent[all])
 playwright install chromium             # only if no Edge / Chrome / Brave / Vivaldi / Opera / Chromium is installed
 playwright install firefox webkit       # optional: Playwright's Firefox and WebKit (Safari's engine)
 ```
@@ -105,8 +105,34 @@ Every command has `--help` with its options and examples (`<command> --help`).
 cd ~/scopeguard
 scopeguard --simulate          # self-test: exit 0 = all 14 planted issues found, no LLM needed
 pentest-auth keys              # optional: the server also creates the key pair on first start
-pentest-agent                  # opens the console on sign-in / create account (one-time link without accounts)
+pentest-agent                  # first start: the setup guide (settings file + LLM key), then the console
 ```
+
+**First start: the setup guide.** A new install has no settings file yet. Started in a terminal,
+`pentest-agent` (and `scopeguard-demo`) then asks what to do before anything else:
+
+```text
+[setup] No settings file (.env) in /home/you/scopeguard.
+  1 = create it here (recommended: a few questions, then the console starts)
+  2 = use another file name or path (an existing renamed .env, or a new file there)
+  3 = continue without a settings file (defaults: no LLM key, console on 127.0.0.1:8765)
+  4 = show help and stop
+  Your choice [1]: 1
+
+The details (Enter keeps the default in [brackets]):
+  LLM provider: groq, openrouter or none (no LLM: built-in fallbacks) [groq]: groq
+  GROQ_API_KEY: get one at https://console.groq.com/keys. Typing is hidden; Enter skips (add it later with --setup).
+  GROQ_API_KEY:
+  Hosts agents may scan over MCP / A2A, comma-separated (e.g. localhost:3000; Enter: only the built-in demo target):
+  saved to /home/you/scopeguard/.env: LLM_PROVIDER=groq, GROQ_API_KEY=(set), LLM_ENABLED=true
+```
+
+Only `KEY=value` lines are written (owner-only file on Linux/macOS), and the key is never printed.
+A renamed settings file works too: `pentest-agent --env-file prod.env` (or `SCOPEGUARD_ENV_FILE=prod.env`);
+when that file does not exist but `.env` does, the guide offers to rename `.env` to it, copy it, or start
+a new one. `pentest-agent --setup` asks the questions again for an existing file (its other lines are
+kept); `--no-setup` never asks. Without a terminal (Docker, a service) it prints the same help and starts
+on the defaults, so nothing waits for input.
 
 **Your admin account.** The console starts at sign-in and every new account waits for an admin's
 approval, so a new install needs one admin first. On its first start `pentest-agent` sees that no
@@ -153,7 +179,8 @@ is then analysed in the Python process sandbox.
 ## Settings (.env)
 
 Every setting has a default, so the agent runs without a `.env`. To change one, create `.env` in
-the working folder with `KEY=value` lines. The full list with explanations is
+the working folder with `KEY=value` lines (the first start's guide or `pentest-agent --setup` writes
+the common ones for you; `--env-file NAME` / `SCOPEGUARD_ENV_FILE` use a file with another name). The full list with explanations is
 [`.env.example`](../.env.example) in the repository. The ones most people set:
 
 | Setting | Default | Meaning |

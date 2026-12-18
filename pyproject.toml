@@ -70,6 +70,9 @@ Repository = "https://github.com/PriyojitComputerVision/ScannerAgent"
 Documentation = "https://github.com/PriyojitComputerVision/ScannerAgent/blob/main/docs/PIP.md"
 Issues = "https://github.com/PriyojitComputerVision/ScannerAgent/issues"
 Funding = "https://github.com/sponsors/PriyojitComputerVision"
+Wiki = "https://github.com/PriyojitComputerVision/ScannerAgent/wiki"
+Author = "https://priyojit-chakraborty-ai-engineer.onrender.com"
+"Author on GitHub" = "https://github.com/PriyojitComputerVision"
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"
@@ -124,6 +127,14 @@ postgres = [
 # Edge / Chrome (or `playwright install chromium`); the session is captured after you sign in.
 browser = [
     "playwright>=1.50",
+]
+# The same under its own name: pip install "pentest-agent[playwright]".
+playwright = [
+    "playwright>=1.50",
+]
+# Every optional feature: PostgreSQL stores + the sign-in window.
+all = [
+    "pentest-agent[postgres,browser]",
 ]
 
 [tool.pytest.ini_options]

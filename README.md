@@ -529,6 +529,12 @@ Every report (md, html, docx, pdf; agent and CLI) shows the scan's end-to-end ti
 agent scan the span includes any pause for a human, such as sign-in or the source-code question).
 `report.json` has `started_at`, `finished_at` (CLI: `ended_at`) and `duration_seconds`.
 
+**404 and 403 pages.** A browser that opens a missing page or report gets a readable **404 Page not found**
+page; one that is not signed in, whose sign-in expired or whose role does not allow the page gets
+**403 No access** (status 401 or 403 as before). Both are static pages (`webui/errors/`, no script, the
+console's CSP) with a link back to the console, and never echo the address. API calls and the page's own
+fetch requests keep their JSON errors. The MCP chat page uses the same pages.
+
 Downloads are named after the session id (CLI: the report folder), e.g. `money-dynocde-001.pdf`,
 `.docx`, `.md`, `.json`; on disk they stay `report.*`.
 
@@ -1760,8 +1766,10 @@ files, the Kubernetes and Python sandboxes, building and publishing).
 pip install pentest-agent                  # or: pip install dist/pentest_agent-*.whl  (Python 3.12-3.14)
 mkdir ~/scopeguard && cd ~/scopeguard      # .env, keys/ and data/ live here (or set SCOPEGUARD_HOME)
 scopeguard --simulate                      # self-test (exit 0 = all 14 planted issues found)
-pentest-agent                              # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a);
-                                           # first start: asks for the first admin's user name + password
+pentest-agent                              # first start: setup guide (create .env or use a renamed one,
+                                           # LLM provider + key, scan hosts), then the first admin;
+                                           # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
+pentest-agent --setup                      # ask the setup questions again; --env-file prod.env = another file
 pentest-auth users create-admin            # or create an admin yourself (user name + password asked)
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
@@ -1889,6 +1897,27 @@ callers), `mcp_server/` and `a2a_server/` (each with a `CLAUDE.md` usage guide),
 `golden/golden_dataset.json`, `tests/`, `scripts/simulate_full.py`, `scripts/mcp_client.py`, `scripts/a2a_client.py`,
 `scripts/render_docs.py` (docs diagrams from `docs/src/`), `Dockerfile`, `.mcp.json`.
 `prompts/` holds the LLM prompt texts; see [LLM prompts](#llm-prompts-prompts).
+
+## About the author
+
+<img src="src/pentest_agent/webui/about/photo.jpg" alt="Priyojit Chakraborty" width="96" height="96">
+
+**Priyojit Chakraborty** wrote and maintains ScopeGuard Scanner (`pentest-agent` on PyPI).
+
+- Website: [priyojit-chakraborty-ai-engineer.onrender.com](https://priyojit-chakraborty-ai-engineer.onrender.com)
+- GitHub: [@PriyojitComputerVision](https://github.com/PriyojitComputerVision)
+
+The console and the MCP chat page have an **About** button (top bar and sign-in screen) with the same
+details.
+
+**Help wanted: contributions welcome.** Python 3.15 support (once its dependencies have wheels), code
+SAST for more languages (uploads are Python only for now), more safe checks and probes, and docs and bug
+reports. See [Contributing](#contributing-no-direct-pushes-to-main).
+
+**Need help?** Read this README and the [pip guide](docs/PIP.md), the
+[wiki](https://github.com/PriyojitComputerVision/ScannerAgent/wiki), or open a
+[GitHub issue](https://github.com/PriyojitComputerVision/ScannerAgent/issues). Report security problems
+privately as [SECURITY.md](SECURITY.md) explains. **Contact:** through the author's website or GitHub.
 
 ## Support the project
 

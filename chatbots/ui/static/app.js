@@ -1437,6 +1437,24 @@ function closeProfile() {
   profileBtn.focus();
 }
 profileBtn.addEventListener('click', openProfile);
+// About ScopeGuard and its author: static content (index.html #about), from the header or the sign-in card.
+const aboutBox = document.getElementById('about');
+let aboutReturn = null;
+function openAbout() {
+  aboutReturn = document.activeElement;
+  aboutBox.hidden = false;
+  document.getElementById('about-close').focus();
+}
+function closeAbout() {
+  aboutBox.hidden = true;
+  if (aboutReturn && typeof aboutReturn.focus === 'function') aboutReturn.focus();
+  aboutReturn = null;
+}
+document.getElementById('about-open').addEventListener('click', openAbout);
+document.getElementById('si-about').addEventListener('click', openAbout);
+document.getElementById('about-close').addEventListener('click', closeAbout);
+aboutBox.addEventListener('click', (e) => { if (e.target === aboutBox) closeAbout(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !aboutBox.hidden) { e.stopImmediatePropagation(); closeAbout(); } }, true);
 document.getElementById('profile-close').addEventListener('click', closeProfile);
 profileBox.addEventListener('click', (e) => { if (e.target === profileBox) closeProfile(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !profileBox.hidden) closeProfile(); });

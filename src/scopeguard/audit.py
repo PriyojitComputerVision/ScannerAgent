@@ -268,11 +268,11 @@ def verify(path: str | Path = DEFAULT_PATH, key: str | bytes | None = None,
 
 # --------------------------------------------------------------------------- CLI
 def _dotenv_value(name: str) -> str:
-    """os.environ, else a plain NAME=value line in ./.env (no expansion)."""
+    """os.environ, else a plain NAME=value line in ./.env or SCOPEGUARD_ENV_FILE (no expansion)."""
     if os.environ.get(name):
         return os.environ[name]
     try:
-        for line in Path(".env").read_text(encoding="utf-8").splitlines():
+        for line in Path(os.environ.get("SCOPEGUARD_ENV_FILE") or ".env").read_text(encoding="utf-8").splitlines():
             k, sep, v = line.partition("=")
             if sep and k.strip() == name:
                 return v.strip().strip('"').strip("'")
