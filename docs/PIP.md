@@ -43,10 +43,28 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.15-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.17-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
+
+**Sign-in window** (optional): when a scan pauses for SSO, the console can open the site's sign-in page in
+a browser window on your computer and take the session over once you are signed in.
+
+```bash
+pip install "pentest-agent[browser]"    # Playwright
+playwright install chromium             # only if no Edge / Chrome / Brave / Vivaldi / Opera / Chromium is installed
+playwright install firefox webkit       # optional: Playwright's Firefox and WebKit (Safari's engine)
+```
+
+It uses any browser Playwright can drive: `BROWSER_SIGN_IN_BROWSER=auto` (in `.env`) tries the installed
+Edge, Chrome, Brave, Vivaldi, Opera and Chromium, then Playwright's own Chromium, Firefox and WebKit; name
+one (`firefox`, `brave`, ...) or give the full path of a Chromium-based browser to pick it. The window shows
+a countdown; after a minute without a click or key press (and in the last minute) a "Still there?" popup
+says what happens when the time runs out. Nobody signed in in time = a **"Sign-in timed out"** warning in
+the report (a skip you choose is only a note). The console's sign-in dialog opens on the way in it detected
+for the site (the window, your user name + password typed into the site's own login form, or a session
+cookie / JWT) and lets you switch.
 
 ## Choose a working folder
 

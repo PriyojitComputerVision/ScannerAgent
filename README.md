@@ -1323,12 +1323,34 @@ visitor to sign-in (`protected_url`). The console log and the chatbot show "Sign
 unauthenticated). Pausing needs `scan:authenticated` (admin).
 
 **3. The pause, on every entry point.** The run stops in `auth_challenge` (LangGraph `interrupt()`).
-No answer within `AUTH_INPUT_TIMEOUT_SECONDS` (300) = skip: the scan continues unauthenticated.
+No answer within `AUTH_INPUT_TIMEOUT_SECONDS` (300) = the scan continues unauthenticated with a
+**"Sign-in timed out"** warning (a skip nobody chose; a skip you choose is a note).
+
+**The way in is detected.** The console's sign-in dialog has three views and opens on the one that fits
+the site (`auth_flow.answer_views`, sent as `request.views` {default, offered, why}):
+
+| View | Offered when | Opens first when |
+| --- | --- | --- |
+| Browser window | the sign-in window opened (`BROWSER_SIGN_IN`, loopback server, Playwright) | it opened |
+| User name + password | the site has a password login form | no window, and the site signs in with a password form |
+| Session or JWT | always (cookie header or bearer token) | recon saw the site's API answer 401 `WWW-Authenticate: Bearer` (a window hands over cookies only), or nothing else fits |
+
+User name + password are typed into the site's own login form by the scanner (field names read from the
+form, hidden CSRF fields kept), go through the encrypted vault like every answer and are never logged; a
+site that then asks for a one-time code pauses once more for it. Over MCP and A2A the password view is
+never offered (the values would sit in a transcript): `get_scan.sign_in.views` lists the other ones.
+
+**The sign-in window** works with any browser Playwright can drive (`BROWSER_SIGN_IN_BROWSER`: `auto`
+tries the installed Edge, Chrome, Brave, Vivaldi, Opera, Chromium, then Playwright's Chromium, Firefox,
+WebKit; or a name, or the path of a Chromium-based browser). It shows a countdown banner on every page
+(the identity provider's too); after `IDLE_SECONDS` (60) without a click or key press, and once in the last
+minute, a **"Still there?"** popup says what happens when the time runs out; at zero it says the scan goes
+on without signing in and closes.
 
 | Entry point | What you see | Answer | Skip (escape hatch) |
 | --- | --- | --- | --- |
-| Browser console | a **sign-in window** opens on your computer for SSO (session captured automatically after you sign in); the sign-in dialog shows why, the identity provider, "Site signs in with", and as a fallback an **Open the sign-in page in a new tab** button (focused: Enter opens it), the steps, code / cookie / bearer fields with an eye button | sign in in the window, or Continue signed in | the Skip button or **Esc** (closes the window) |
-| WebSocket | `input_required` with `request.type` `sign_in` | `auth_response` `mfa_code` / `session` | `auth_response` `skip` |
+| Browser console | a **sign-in window** opens on your computer for SSO (session captured automatically after you sign in; countdown + "Still there?" popup); the sign-in dialog opens on the detected view (Browser window / User name + password / Session or JWT tabs), shows why, the identity provider, "Site signs in with", and as a fallback an **Open the sign-in page in a new tab** button (focused: Enter opens it), the steps, code / cookie / bearer fields with an eye button | sign in in the window, or Continue signed in | the Skip button or **Esc** (closes the window) |
+| WebSocket | `input_required` with `request.type` `sign_in` (+ `request.views`) | `auth_response` `mfa_code` / `session` / `password` | `auth_response` `skip` |
 | MCP | `get_scan`: `status: input_required`, `sign_in` {kind, login_url, idp_host, evidence, methods, timeout} | `submit_sign_in(scan_id, action="mfa_code", code=...)` or `action="session", credentials=<session profile>` | `skip_sign_in(scan_id)` |
 | A2A | task state `input-required` with the same `sign_in` data | reply on the task `{"action": "sign_in", "answer": "mfa_code", "code": ...}` or `"answer": "session", "credentials": ...` | `{"action": "skip_sign_in"}` |
 | Chatbot UI | a sign-in card (link to the sign-in page, eye button, Skip) | Send code / Continue signed in (straight to MCP, never through the model) | Skip or **Esc** |
@@ -1355,8 +1377,10 @@ is reported as such, and a page that turns everybody away says "the session made
 `window_signed_in: true` (status still `failed`) = the sign-in window saw you signed in and only the
 scanner could not reuse the session: outcome "SSO login in the sign-in window worked, but the scanner
 could not reuse the session: ...", a **warning**, and no extra "Authenticated areas ... could not be
-tested" flag. **Skipping** the sign-in (or letting the pause time out) is your choice: one **note**
-("Operator skipped the SSO step"), not a red flag, and no "could not be tested" warning either.
+tested" flag. **Skipping** the sign-in is your choice: one **note** ("Operator skipped the SSO step"), not
+a red flag, and no "could not be tested" warning either. A pause **nobody answered** in time is a
+**warning** "Sign-in timed out: nobody signed in within 5:00 (a sign-in window was open and said so); ..."
+and `sign_in_result.timed_out: true` (status `skipped`, outcome "SSO sign-in timed out: ...").
 
 **6. Credentials never reach the checkpoint or the LLM.** The request's `jwt`, username, password,
 TOTP secret, stored session, the session the auth step obtains, the pre-MFA session and your answers
@@ -1739,7 +1763,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.15** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.17** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1888,7 +1912,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 
