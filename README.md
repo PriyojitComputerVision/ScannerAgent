@@ -7,6 +7,12 @@ to package test -> drift check -> server).
 
 > Authorization is mandatory. For use **ONLY** against targets you own or are explicitly authorized to test.
 
+<img src="src/pentest_agent/webui/about/photo.jpg" alt="" width="40" height="40" align="left">
+
+**By Priyojit Chakraborty** · [website](https://priyojit-chakraborty-ai-engineer.onrender.com) ·
+[GitHub](https://github.com/PriyojitComputerVision) · contributions welcome ([about the author](#about-the-author))
+<br clear="left">
+
 Every finding is mapped to the **OWASP ASVS 5.0** requirements it fails, and every report shows the scan's ASVS
 coverage per level (see [OWASP ASVS 5.0 mapping](#owasp-asvs-50-mapping) and [docs/ASVS.md](docs/ASVS.md)), and is
 placed in OWASP Top 10:2025, WSTG, Proactive Controls, the Cheat Sheet Series, NIST SP 800-53 / CSF 2.0, CIS
@@ -1279,7 +1285,9 @@ The agent signs in to a target by itself with a JWT, a stored session or a usern
   form-based IdPs such as Keycloak, Authentik, ADFS or a classic Okta / Auth0 login page.
 * **Sign-in window** (you sign in, nothing to copy): when the scan pauses for SSO in the console, the
   server opens the sign-in page in a browser window on your computer (the installed Edge or Chrome,
-  driven by Playwright: `pip install "pentest-agent[browser]"`; a fresh private profile each time). Sign in
+  driven by Playwright: `pip install "pentest-agent[playwright]"`, or `[browser]`; a fresh private profile each
+  time; no Docker needed. With no usable browser the first start offers to download Playwright's Chromium,
+  and `pentest-agent --install-browsers [chromium|firefox|webkit|all]` downloads them at any time). Sign in
   there as usual (SSO, MFA, CAPTCHA). Once the site shows you signed in, its session cookies are
   captured, the window closes and the scan continues; the session is checked like a handed-over one
   (`tools/browser_signin.py`). Only when the server runs on loopback (`WS_HOST`), i.e. on your machine,
@@ -1770,13 +1778,15 @@ pentest-agent                              # first start: setup guide (create .e
                                            # LLM provider + key, scan hosts), then the first admin;
                                            # console at http://127.0.0.1:8765/ (+ MCP /mcp, A2A /a2a)
 pentest-agent --setup                      # ask the setup questions again; --env-file prod.env = another file
+pip install "pentest-agent[playwright]"    # sign-in window; the next start offers Playwright's Chromium if
+                                           # no Edge / Chrome is installed (or: pentest-agent --install-browsers)
 pentest-auth users create-admin            # or create an admin yourself (user name + password asked)
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.18** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.19** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1946,7 +1956,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

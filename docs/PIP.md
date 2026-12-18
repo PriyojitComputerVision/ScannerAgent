@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.18-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.19-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -52,10 +52,18 @@ With uv: `uv tool install pentest-agent` puts every command on your PATH in its 
 a browser window on your computer and take the session over once you are signed in.
 
 ```bash
-pip install "pentest-agent[browser]"    # Playwright (same: pentest-agent[playwright]; everything: pentest-agent[all])
-playwright install chromium             # only if no Edge / Chrome / Brave / Vivaldi / Opera / Chromium is installed
-playwright install firefox webkit       # optional: Playwright's Firefox and WebKit (Safari's engine)
+pip install "pentest-agent[playwright]" # Playwright (same: pentest-agent[browser]; everything: pentest-agent[all])
+pentest-agent                           # no usable browser found: offers to download Playwright's Chromium
+pentest-agent --install-browsers        # download Playwright's Chromium now (all = Chromium, Firefox, WebKit)
 ```
+
+pip cannot download a browser while it installs a package, so the browser comes with the first start:
+when Playwright is installed but no browser it can drive is there (no Edge, Chrome, Brave, Vivaldi,
+Opera or Chromium, nothing Playwright downloaded), the start asks once in the terminal
+`Download Playwright's Chromium now (about 150 MB)? y/n` and runs `python -m playwright install chromium`
+for you. An installed Edge or Chrome needs nothing. Without a terminal it prints the command instead, and a
+failed download never stops the start. No Docker needed: the window opens on your own desktop
+(Windows, macOS, a Linux desktop session).
 
 It uses any browser Playwright can drive: `BROWSER_SIGN_IN_BROWSER=auto` (in `.env`) tries the installed
 Edge, Chrome, Brave, Vivaldi, Opera and Chromium, then Playwright's own Chromium, Firefox and WebKit; name
