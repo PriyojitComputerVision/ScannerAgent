@@ -1,5 +1,7 @@
 # pentest-agent (ScopeGuard)
 
+[![PyPI Downloads](https://static.pepy.tech/personalized-badge/pentest-agent?period=total&units=INTERNATIONAL_SYSTEM&left_color=BLACK&right_color=GREEN&left_text=downloads)](https://pepy.tech/projects/pentest-agent)
+
 Autonomous, guard-railed **web security scanner agent** (pure-Python DAST/SAST, Docker-free sandbox)
 orchestrated with LangGraph + Groq or OpenRouter, exposed over a WebSocket, MCP and A2A. **No OWASP ZAP,
 no Java**: all scanning is pure Python and runs in a Docker-free sandbox; code checks and uploaded code run in Kubernetes Jobs (a Dockerfile is provided only
