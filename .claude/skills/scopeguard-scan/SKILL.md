@@ -99,7 +99,9 @@ else's site is an attack on it, whatever the intent.
      `submit_sign_in(scan_id, action="session", credentials=<profile>)`. Or `skip_sign_in(scan_id)` to
      continue unauthenticated. `sign_in.views.default` says which hand-over fits this site (`browser`:
      a sign-in window opened on the agent's computer, tell the user to sign in there (its "Still there?"
-     popup can also skip signing in: the scan then continues, status `running`); `token`: a session
+     popup can also skip signing in: the scan then continues, status `running`; or "Hand over through
+     your agent": the window closes, `sign_in.sign_in_window` turns false and the scan waits for your
+     `submit_sign_in` with a credential profile, or `skip_sign_in`); `token`: a session
      or jwt profile, e.g. when the site's API wants a bearer token; `mfa`) and `views.why` says why.
      No answer within `sign_in.timeout_seconds` = the scan goes on unauthenticated with the warning
      "Sign-in timed out" (tell the user; a skip they chose is only a note). Never ask for
@@ -184,6 +186,17 @@ Severity: critical N · high N · medium N · low N · info N
   "csp_weakness at /: the site sent no response ... (tried 5 times), so this check was not run" (the site
   was slow or throttling; a later scan may cover it). That is a coverage gap, not a vulnerability.
   A clean scan of half the app is not a clean app.
+- Findings state only what was observed; pass that on as written and never fill the gaps:
+  - "File upload detected" with `form not observed (HTTP 403)` (low confidence): the page with the form
+    answered with an error, so its accepted types and size limit are unknown and no upload test ran.
+    Suggest a signed-in scan; never describe it as "accepts any file". `accept attribute not set` means
+    the form itself was seen and has no client-side type restriction.
+  - "Risky HTTP methods advertised" (WSTG-CONF-06) names only risky methods (PUT, DELETE, PATCH, TRACE,
+    WebDAV); an `Allow` header with only GET / HEAD / OPTIONS / POST is never reported. Advertised is not
+    proven: confirm by hand before calling it exploitable.
+  - "Backend/API endpoints referenced by the frontend" lists real paths only: an unfilled JavaScript
+    template such as `/api/clicks?${query}` appears as `/api/clicks`, and placeholders in the path are
+    left out.
 
 ## Fixing findings in the user's code
 
