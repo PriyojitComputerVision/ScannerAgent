@@ -319,3 +319,17 @@ def test_browser_gets_the_404_and_403_pages_and_fetch_keeps_json(page):
     assert get("/api/me", "navigate")[1].startswith("application/json")
     assert get("/reports/abc/report.html", "cors")[1].startswith("application/json")
     assert get("/ui/error.css", "no-cors")[0] == 200
+
+
+def test_page_asset_links_carry_the_file_version():
+    """Like the console: a changed favicon / app.js gets a new ?v= URL, so browsers never keep the old one."""
+    import hashlib
+
+    mod = _serve_ui()
+    page = mod.versioned_html(mod.FILES["/"][0].read_bytes()).decode()
+    want = hashlib.sha256(mod.FAVICON.read_bytes()).hexdigest()[:12]
+    assert f'"/favicon.png?v={want}"' in page
+    for url in ("/app.js", "/app.css", "/theme.js", "/about/photo.jpg"):
+        assert f'"{url}?v=' in page and f'"{url}"' not in page, url
+    error = mod.versioned_html(mod.ERROR_PAGES[404].read_bytes()).decode()
+    assert f'"/ui/favicon.png?v={want}"' in error and '"/ui/error.css?v=' in error

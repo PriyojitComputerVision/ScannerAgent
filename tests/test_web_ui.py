@@ -120,6 +120,29 @@ def test_dark_and_light_theme_switch_on_both_pages():
         assert res.status_code == 200 and res.headers["content-type"].startswith("text/javascript")
 
 
+def test_asset_links_carry_the_file_version_so_a_new_favicon_shows_at_once(tmp_path, monkeypatch):
+    """Browsers keep tab icons in their own cache, keyed by URL: every asset link in a served page
+    gets ?v=<SHA-256 of the file>, so a changed favicon (or app.js) has a new URL."""
+    import hashlib
+
+    want = hashlib.sha256(web_ui.FAVICON_PATH.read_bytes()).hexdigest()[:12]
+    with TestClient(app) as client:
+        page = client.get("/").text
+        assert page.count(f'"/ui/favicon.png?v={want}"') == 2  # the tab icon and the top-left logo
+        for url in ("/ui/app.css", "/ui/app.js", "/ui/theme.js", "/ui/about/photo.jpg"):
+            assert re.search(rf'"{re.escape(url)}\?v=[0-9a-f]{{12}}"', page), url
+            assert f'"{url}"' not in page
+        assert client.get(f"/ui/favicon.png?v={want}").content == web_ui.FAVICON_PATH.read_bytes()
+        missing = client.get("/no-such-page", headers={"Sec-Fetch-Mode": "navigate"})
+        assert missing.status_code == 404 and f"/ui/favicon.png?v={want}" in missing.text
+    # a new file = a new version
+    icon = tmp_path / "favicon.png"
+    icon.write_bytes(b"one")
+    first = web_ui.asset_version(icon)
+    icon.write_bytes(b"two!")
+    assert web_ui.asset_version(icon) != first
+
+
 def test_favicon_is_a_png():
     assert web_ui.FAVICON_PATH.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 

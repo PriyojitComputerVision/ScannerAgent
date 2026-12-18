@@ -109,96 +109,227 @@ def _cell(ref: str, value: str, style: int = 0) -> str:
     return f'<c r="{ref}" t="inlineStr" s="{style}"><is><t{space}>{text}</t></is></c>'
 
 
-def _sheet(rows: Sequence[Sequence[str]], widths: Sequence[float], *, header: bool = False,
-           styles: Sequence[Sequence[int]] | None = None) -> str:
-    cols = "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths))
-    body = []
-    for r, row in enumerate(rows, 1):
-        cells = "".join(_cell(f"{_col(c)}{r}", v, (styles[r - 1][c] if styles and c < len(styles[r - 1]) else 0))
-                        for c, v in enumerate(row))
-        body.append(f'<row r="{r}">{cells}</row>')
-    view = ('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
-            'state="frozen"/></sheetView></sheetViews>') if header else ""
-    last = f"{_col(max(len(widths), 1) - 1)}{max(len(rows), 1)}"
-    filt = f'<autoFilter ref="A1:{last}"/>' if header and len(rows) > 1 else ""
-    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-            f"{view}<cols>{cols}</cols><sheetData>{''.join(body)}</sheetData>{filt}</worksheet>")
+# Cell styles (the cellXfs index in _STYLES). Every table cell has a border; headers and the title
+# have a bold (medium / thick) navy one; severities are coloured badges like in the Word and PDF reports.
+PLAIN, HEADER, KEY, TITLE, BODY, BODY_ALT, LINK, ABOUT_TITLE, ABOUT_TEXT = 0, 1, 2, 3, 4, 5, 6, 7, 8
+SEVERITY_STYLE = {"critical": 9, "high": 10, "medium": 11, "low": 12, "info": 13}
+SEVERITY_FILL = {"critical": "7B1E1E", "high": "C0392B", "medium": "D68910", "low": "2E86C1", "info": "7F8C8D"}
+LEVEL_SEVERITY = {"error": "high", "warn": "medium", "note": "low"}  # red-flag level -> badge colour
+NAVY, LINE, KEY_FILL, ZEBRA, ABOUT_FILL = "1F3A5F", "8A94A6", "E8EDF3", "F5F7FA", "EAF7F2"
 
 
-# Styles: 0 = wrapped text (top), 1 = header (bold white on navy), 2 = bold, 3 = title (bold, larger).
+def _border(color: str, weight: str, sides: tuple[str, ...] = ("left", "right", "top", "bottom")) -> str:
+    parts = "".join(f'<{s} style="{weight}"><color rgb="FF{color}"/></{s}>' if s in sides else f"<{s}/>"
+                    for s in ("left", "right", "top", "bottom"))
+    return f"<border>{parts}<diagonal/></border>"
+
+
+def _fill(color: str) -> str:
+    return f'<fill><patternFill patternType="solid"><fgColor rgb="FF{color}"/><bgColor indexed="64"/></patternFill></fill>'
+
+
+def _xf(font: int, fill: int, border: int, align: str = '<alignment vertical="top" wrapText="1"/>') -> str:
+    return (f'<xf numFmtId="0" fontId="{font}" fillId="{fill}" borderId="{border}" xfId="0" applyFont="1" '
+            f'applyFill="1" applyBorder="1" applyAlignment="1">{align}</xf>')
+
+
+_CENTER = '<alignment horizontal="center" vertical="center" wrapText="1"/>'
+_FONTS = ('<font><sz val="11"/><name val="Calibri"/></font>'                                        # 0 text
+          '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'             # 1 on colour
+          f'<font><b/><sz val="11"/><color rgb="FF{NAVY}"/><name val="Calibri"/></font>'          # 2 key
+          f'<font><b/><sz val="16"/><color rgb="FF{NAVY}"/><name val="Calibri"/></font>'          # 3 title
+          '<font><u/><sz val="11"/><color rgb="FF0563C1"/><name val="Calibri"/></font>')            # 4 link
+_FILLS = ('<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
+          + _fill(NAVY) + _fill(KEY_FILL) + _fill(ZEBRA) + _fill(ABOUT_FILL)                       # 2..5
+          + "".join(_fill(SEVERITY_FILL[s]) for s in ORDER))                                       # 6..10
+_BORDERS = ('<border><left/><right/><top/><bottom/><diagonal/></border>'                            # 0 none
+            + _border(LINE, "thin")                                                                # 1 cells
+            + _border(NAVY, "medium")                                                              # 2 headers
+            + _border(NAVY, "thick", ("bottom",))                                                  # 3 title
+            + _border("2FD6A3", "medium"))                                                         # 4 about
+_CELL_XFS = [('<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1">'
+             '<alignment vertical="top" wrapText="1"/></xf>'),                                      # PLAIN
+             _xf(1, 2, 2, _CENTER),                                                                # HEADER
+             _xf(2, 3, 1),                                                                         # KEY
+             _xf(3, 0, 3, '<alignment vertical="center"/>'),                                       # TITLE
+             _xf(0, 0, 1),                                                                         # BODY
+             _xf(0, 4, 1),                                                                         # BODY_ALT
+             _xf(4, 0, 1),                                                                         # LINK
+             _xf(3, 5, 4, '<alignment vertical="center"/>'),                                       # ABOUT_TITLE
+             _xf(0, 5, 4)]                                                                         # ABOUT_TEXT
+_CELL_XFS += [_xf(1, 6 + i, 2, _CENTER) for i in range(len(ORDER))]                               # severities
 _STYLES = (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
-    '<fonts count="4"><font><sz val="11"/><name val="Calibri"/></font>'
-    '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'
-    '<font><b/><sz val="11"/><name val="Calibri"/></font>'
-    '<font><b/><sz val="14"/><name val="Calibri"/></font></fonts>'
-    '<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'
-    '<fill><patternFill patternType="solid"><fgColor rgb="FF1F3A5F"/><bgColor indexed="64"/></patternFill></fill></fills>'
-    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    f'<fonts count="5">{_FONTS}</fonts><fills count="{6 + len(ORDER)}">{_FILLS}</fills>'
+    f'<borders count="5">{_BORDERS}</borders>'
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    '<cellXfs count="4">'
-    '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
-    '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>'
-    '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
-    '<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-    "</cellXfs></styleSheet>"
+    f'<cellXfs count="{len(_CELL_XFS)}">{"".join(_CELL_XFS)}</cellXfs></styleSheet>'
 )
 
+_R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_REL_LINK = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+_REL_DRAWING = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing"
+_REL_IMAGE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+PHOTO_PX = 110  # the author's photo, square
 
-def _summary_rows(title: str, target: str, meta: list[tuple[str, str]], findings: list,
-                  red_flags: list[str]) -> tuple[list[list[str]], list[list[int]]]:
-    rows: list[list[str]] = [[title], ["Target", target]]
-    styles: list[list[int]] = [[3], [2, 0]]
+
+class _Sheet:
+    """One worksheet: rows with a style per cell, fixed (branding) hyperlinks and an optional photo."""
+
+    def __init__(self, name: str, widths: Sequence[float], *, header: bool = False):
+        self.name, self.widths, self.header = name, widths, header
+        self.rows: list[list[str]] = []
+        self.styles: list[list[int]] = []
+        self.heights: dict[int, float] = {}
+        self.links: list[tuple[str, str]] = []   # (cell ref, https url from branding)
+        self.photo: tuple[int, int] | None = None  # (column, row), 0-based
+
+    def add(self, row: Sequence[str], styles: Sequence[int], height: float | None = None) -> int:
+        self.rows.append(list(row))
+        self.styles.append(list(styles))
+        if height:
+            self.heights[len(self.rows)] = height
+        return len(self.rows)
+
+    def rels(self, drawing: int | None) -> str:
+        items = [f'<Relationship Id="rIdL{i}" Type="{_REL_LINK}" Target="{escape(url)}" TargetMode="External"/>'
+                 for i, (_, url) in enumerate(self.links, 1)]
+        if drawing is not None:
+            items.append(f'<Relationship Id="rIdD1" Type="{_REL_DRAWING}" Target="../drawings/drawing{drawing}.xml"/>')
+        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + "".join(items) + "</Relationships>")
+
+    def xml(self, with_photo: bool) -> str:
+        cols = "".join(f'<col min="{i + 1}" max="{i + 1}" width="{w}" customWidth="1"/>'
+                       for i, w in enumerate(self.widths))
+        body = []
+        for r, (row, styles) in enumerate(zip(self.rows, self.styles, strict=True), 1):
+            cells = "".join(_cell(f"{_col(c)}{r}", v, styles[c] if c < len(styles) else BODY)
+                            for c, v in enumerate(row))
+            ht = f' ht="{self.heights[r]}" customHeight="1"' if r in self.heights else ""
+            body.append(f'<row r="{r}"{ht}>{cells}</row>')
+        view = ('<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" '
+                'state="frozen"/></sheetView></sheetViews>') if self.header else \
+            '<sheetViews><sheetView workbookViewId="0" showGridLines="0"/></sheetViews>'
+        last = f"{_col(max(len(self.widths), 1) - 1)}{max(len(self.rows), 1)}"
+        filt = f'<autoFilter ref="A1:{last}"/>' if self.header and len(self.rows) > 1 else ""
+        links = ("<hyperlinks>" + "".join(f'<hyperlink ref="{ref}" r:id="rIdL{i}"/>'
+                                          for i, (ref, _) in enumerate(self.links, 1)) + "</hyperlinks>"
+                 if self.links else "")
+        drawing = '<drawing r:id="rIdD1"/>' if with_photo else ""
+        return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                f'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{_R_NS}">'
+                f"{view}<cols>{cols}</cols><sheetData>{''.join(body)}</sheetData>{filt}{links}{drawing}</worksheet>")
+
+
+def _drawing(col: int, row: int) -> str:
+    """The photo, anchored at one cell (no text from the scan in it)."""
+    emu = PHOTO_PX * 9525
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+            '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" '
+            'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+            f'<xdr:oneCellAnchor><xdr:from><xdr:col>{col}</xdr:col><xdr:colOff>95250</xdr:colOff>'
+            f'<xdr:row>{row}</xdr:row><xdr:rowOff>95250</xdr:rowOff></xdr:from><xdr:ext cx="{emu}" cy="{emu}"/>'
+            '<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="2" name="Author photo" descr="'
+            f'{escape(branding.AUTHOR)}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>'
+            f'<xdr:blipFill><a:blip xmlns:r="{_R_NS}" r:embed="rIdI1"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>'
+            f'<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{emu}" cy="{emu}"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:ln w="19050"><a:solidFill><a:srgbClr val="2FD6A3"/>'
+            '</a:solidFill></a:ln></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor></xdr:wsDr>')
+
+
+def _about_block(sheet: _Sheet, *, photo_col: int) -> None:
+    """The "About the author" box: bold green-bordered, the photo beside it, links clickable."""
+    first = sheet.add([branding.ABOUT_HEADING, ""], [ABOUT_TITLE, ABOUT_TITLE], height=28)
+    for label, value in branding.about_rows():
+        r = sheet.add([label, value], [KEY, LINK if value.startswith("https://") else ABOUT_TEXT],
+                      height=48 if label == "About" else None)
+        if value.startswith("https://"):
+            sheet.links.append((f"B{r}", value))
+    if branding.logo_path() is not None:
+        sheet.photo = (photo_col, first - 1)
+
+
+def _summary_sheet(title: str, target: str, meta: list[tuple[str, str]], findings: list,
+                   red_flags: list[str]) -> _Sheet:
+    sheet = _Sheet("Summary", (28, 90, 22))
+    sheet.add([title, ""], [TITLE, TITLE], height=30)
+    sheet.add(["Target", target], [KEY, BODY])
     for k, v in meta:
-        rows.append([k, v])
-        styles.append([2, 0])
-    rows.append([])
-    styles.append([])
-    rows.append(["Severity", "Findings"])
-    styles.append([1, 1])
+        sheet.add([k, v], [KEY, BODY])
+    sheet.add([], [])
+    sheet.add(["Severity", "Findings"], [HEADER, HEADER])
     for s in ORDER:
-        rows.append([s, str(sum(1 for f in findings if _sev(f) == s))])
-        styles.append([2, 0])
+        sheet.add([s, str(sum(1 for f in findings if _sev(f) == s))], [SEVERITY_STYLE[s], BODY])
     if red_flags:
-        rows.append([])
-        styles.append([])
-        rows.append(["Level", "Red flags and notes"])
-        styles.append([1, 1])
-        for flag in flag_levels.ordered(red_flags):
-            rows.append([flag_levels.label(flag), flag])
-            styles.append([2, 0])
-    return rows, styles
+        sheet.add([], [])
+        sheet.add(["Level", "Red flags and notes"], [HEADER, HEADER])
+        for i, flag in enumerate(flag_levels.ordered(red_flags)):
+            level = flag_levels.label(flag)
+            badge = SEVERITY_STYLE[LEVEL_SEVERITY.get(level.lower(), "info")]
+            sheet.add([level, flag], [badge, BODY_ALT if i % 2 else BODY])
+    sheet.add([], [])
+    _about_block(sheet, photo_col=2)
+    return sheet
+
+
+def _table_sheet(name: str, header: Sequence[str], rows: list[list[str]], widths: Sequence[float],
+                 severity_col: int | None) -> _Sheet:
+    sheet = _Sheet(name, widths, header=True)
+    sheet.add(header, [HEADER] * len(header), height=22)
+    for i, row in enumerate(rows):
+        styles = [BODY_ALT if i % 2 else BODY] * len(row)
+        if severity_col is not None and row[severity_col] in SEVERITY_STYLE:
+            styles[severity_col] = SEVERITY_STYLE[row[severity_col]]
+        sheet.add(row, styles)
+    return sheet
 
 
 def build_xlsx(path: str | Path, *, title: str, target: str, meta: list[tuple[str, str]], findings: list,
                sources: dict[str, dict] | None = None, red_flags: list[str] | None = None, **_ignored) -> Path:
-    """The workbook: Summary, Findings, Sources, About."""
-    summary, summary_styles = _summary_rows(title, target, meta, findings, red_flags or [])
-    table = [[h for h, _ in COLUMNS], *finding_rows(findings)]
-    table_styles = [[1] * len(COLUMNS)] + [[0] * len(COLUMNS)] * (len(table) - 1)
-    src_rows = [["Id", "Severity", "Title", "Link", "CWE"]] + [
-        [sid, _text(s.get("severity")), _text(s.get("title")), _text(s.get("url")), _text(s.get("cwe"))]
-        for sid, s in (sources or {}).items()]
-    about = [[branding.ABOUT_HEADING], *[[k, v] for k, v in branding.about_rows()]]
+    """The workbook: Summary (with the About box), Findings, Sources, About."""
+    src_rows = [[sid, _text(s.get("severity")).lower(), _text(s.get("title")), _text(s.get("url")),
+                 _text(s.get("cwe"))] for sid, s in (sources or {}).items()]
+    about = _Sheet("About", (14, 90, 22))
+    _about_block(about, photo_col=2)
     sheets = [
-        ("Summary", _sheet(summary, (28, 90), styles=summary_styles)),
-        ("Findings", _sheet(table, [w for _, w in COLUMNS], header=True, styles=table_styles)),
-        ("Sources", _sheet(src_rows, (8, 10, 50, 60, 12), header=True,
-                           styles=[[1] * 5] + [[0] * 5] * (len(src_rows) - 1))),
-        ("About", _sheet(about, (14, 100), styles=[[3]] + [[2, 0]] * (len(about) - 1))),
+        _summary_sheet(title, target, meta, findings, red_flags or []),
+        _table_sheet("Findings", [h for h, _ in COLUMNS], finding_rows(findings), [w for _, w in COLUMNS], 1),
+        _table_sheet("Sources", ["Id", "Severity", "Title", "Link", "CWE"], src_rows, (8, 10, 50, 60, 12), 1),
+        about,
     ]
+    photo = branding.logo_path()
+    drawings: dict[int, int] = {}  # sheet number -> drawing number
+    for i, sheet in enumerate(sheets, 1):
+        if sheet.photo is not None and photo is not None:
+            drawings[i] = len(drawings) + 1
+    files = _package(title, sheets, drawings)
+    path = Path(path)
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, text in files.items():
+            _write(z, name, text.encode("utf-8"))
+        if drawings and photo is not None:
+            _write(z, "xl/media/author.jpeg", photo.read_bytes())
+    return path
+
+
+def _package(title: str, sheets: list[_Sheet], drawings: dict[int, int]) -> dict[str, str]:
+    """Every XML part of the workbook, by name in the zip."""
     files = {
         "[Content_Types].xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
             '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Default Extension="jpeg" ContentType="image/jpeg"/>'
             '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
             '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
             + "".join(f'<Override PartName="/xl/worksheets/sheet{i}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
                       for i in range(1, len(sheets) + 1))
+            + "".join(f'<Override PartName="/xl/drawings/drawing{d}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>'
+                      for d in drawings.values())
             + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>'
             "</Types>"),
         "_rels/.rels": (
@@ -215,9 +346,8 @@ def build_xlsx(path: str | Path, *, title: str, target: str, meta: list[tuple[st
             "<dc:subject>Automated web security assessment</dc:subject></cp:coreProperties>"),
         "xl/workbook.xml": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
-            'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
-            + "".join(f'<sheet name="{name}" sheetId="{i}" r:id="rId{i}"/>' for i, (name, _) in enumerate(sheets, 1))
+            f'<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="{_R_NS}"><sheets>'
+            + "".join(f'<sheet name="{s.name}" sheetId="{i}" r:id="rId{i}"/>' for i, s in enumerate(sheets, 1))
             + "</sheets></workbook>"),
         "xl/_rels/workbook.xml.rels": (
             '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -227,12 +357,22 @@ def build_xlsx(path: str | Path, *, title: str, target: str, meta: list[tuple[st
             + f'<Relationship Id="rId{len(sheets) + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
             "</Relationships>"),
         "xl/styles.xml": _STYLES,
-        **{f"xl/worksheets/sheet{i}.xml": xml for i, (_, xml) in enumerate(sheets, 1)},
     }
-    path = Path(path)
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
-        for name, text in files.items():
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            info.compress_type = zipfile.ZIP_DEFLATED
-            z.writestr(info, text.encode("utf-8"))
-    return path
+    for i, sheet in enumerate(sheets, 1):
+        files[f"xl/worksheets/sheet{i}.xml"] = sheet.xml(i in drawings)
+        if sheet.links or i in drawings:
+            files[f"xl/worksheets/_rels/sheet{i}.xml.rels"] = sheet.rels(drawings.get(i))
+        if i in drawings and sheet.photo is not None:
+            d = drawings[i]
+            files[f"xl/drawings/drawing{d}.xml"] = _drawing(*sheet.photo)
+            files[f"xl/drawings/_rels/drawing{d}.xml.rels"] = (
+                '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                f'<Relationship Id="rIdI1" Type="{_REL_IMAGE}" Target="../media/author.jpeg"/></Relationships>')
+    return files
+
+
+def _write(z: zipfile.ZipFile, name: str, data: bytes) -> None:
+    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))  # fixed time: the same input, the same bytes
+    info.compress_type = zipfile.ZIP_DEFLATED
+    z.writestr(info, data)
