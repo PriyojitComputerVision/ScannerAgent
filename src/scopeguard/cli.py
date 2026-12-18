@@ -18,7 +18,13 @@ import urllib.parse as up
 from pathlib import Path
 
 from scopeguard import audit, netpolicy
-from scopeguard.report import DOWNLOADABLE, download_name, render_index, write_reports
+from scopeguard.report import (
+    DOWNLOADABLE,
+    REPORT_CSP,
+    download_name,
+    render_index,
+    write_reports,
+)
 from scopeguard.sandbox import SandboxError, run_sandboxed_scan
 from scopeguard.simulated_target import SimulatedTarget
 
@@ -59,8 +65,7 @@ def make_report_server(reports_dir: str, port: int):
                 name = download_name(parts[0], parts[1]).replace("\r", "").replace("\n", "").replace('"', "")
                 self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy",
-                             "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", REPORT_CSP)  # inline (data:) logo only
             super().end_headers()
 
         def do_GET(self):

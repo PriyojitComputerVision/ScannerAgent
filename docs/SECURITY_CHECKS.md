@@ -662,6 +662,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_report_access.py` | Who may read a saved report (pentest_agent/report_access.py). |
 | `tests/test_report_downloads.py` | Report downloads are named after the session id / report folder, not report.*. |
 | `tests/test_report_retention.py` | Old and checkpoint-less report folders are deleted with the checkpoint cleanup, and audited. |
+| `tests/test_report_tables.py` | Excel + CSV reports, the report logo and the "About the author" section (every format). |
 | `tests/test_report_tool.py` | Report rendering: Markdown, HTML, JSON and DOCX from the same structured data. |
 | `tests/test_sandbox_check.py` | Code check of backend code + website content (Kubernetes Job sandbox or process sandbox), egress flagging, and the per-node iteration cap. No Docker is used. |
 | `tests/test_sandbox_limits.py` | Memory sizing (x5 / x10 of the content), hard memory caps, OOM detection, checkpoints. |

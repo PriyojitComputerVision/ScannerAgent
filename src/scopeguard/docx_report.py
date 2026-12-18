@@ -21,7 +21,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
-from scopeguard import citations
+from scopeguard import branding, citations
 from scopeguard.report import (
     ASVS_LEVEL_HEADER,
     ASVS_REQ_HEADER,
@@ -376,6 +376,10 @@ class _Builder:
     def header_footer(self, header_text: str):
         sec = self.doc.sections[0]
         hp = sec.header.paragraphs[0]
+        logo = branding.logo_path()
+        if logo is not None:  # a small logo before the header text on every page
+            hp.add_run().add_picture(str(logo), width=self.Cm(0.6))
+            hp.add_run("  ")
         hr = hp.add_run(_clean(header_text)[:120])
         hr.font.size = self.Pt(8)
         hr.font.color.rgb = self.RGB.from_string(MUTED)
@@ -395,6 +399,10 @@ class _Builder:
 def _docx_cover(b: _Builder, title: str, target: str, meta: list[tuple[str, str]], counts: dict[str, int]) -> None:
     doc = b.doc
     # ---- cover block
+    logo = branding.logo_path()
+    if logo is not None:  # the ScopeGuard logo (the console's About photo), like the PDF cover
+        lp = b.para(space_after=4)
+        lp.add_run().add_picture(str(logo), width=b.Cm(2.2))
     b.para("CONFIDENTIAL · AUTHORIZED SECURITY ASSESSMENT", bold=True, color=MUTED, size=8.5, space_after=2)
     doc.add_paragraph(_clean(title), style="Title")
     tp = b.para(space_after=8)
@@ -661,6 +669,21 @@ def _docx_blocked(b: _Builder, blocked: list[str]) -> None:
 
 
 
+def _docx_about(b: _Builder) -> None:
+    """The "About the author" section: photo, name, text and links (fixed: branding)."""
+    b.doc.add_heading(branding.ABOUT_HEADING, level=2)
+    logo = branding.logo_path()
+    if logo is not None:
+        b.para(space_after=4).add_run().add_picture(str(logo), width=b.Cm(1.8))
+    b.para(branding.AUTHOR, bold=True, size=10.5, space_after=2)
+    b.para(branding.ABOUT_TEXT, size=9.5, space_after=4)
+    lp = b.para(space_after=8)
+    for i, (label, url) in enumerate(branding.ABOUT_LINKS):
+        if i:
+            lp.add_run("  ·  ")
+        b.link_or_text(lp, url, label, size=9.5)
+
+
 def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[str, str]],
                summary: str | None, findings: list, sources: dict[str, dict], red_flags: list[str],
                blocked: list[str], summary_heading: str = "Executive Summary",
@@ -713,6 +736,7 @@ def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[st
            "can include false positives and must be triaged by a qualified reviewer before remediation or "
            "disclosure. Absence of findings does not prove the application is secure.",
            color=MUTED, size=9)
+    _docx_about(b)
     note = b.para(REPORT_NOTE, bold=True, color=ACCENT, size=9.5, space_after=0)
     _para_shade_border(note, "F3F5F9", border="2FD6A3")
 

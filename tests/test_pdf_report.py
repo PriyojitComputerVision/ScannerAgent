@@ -105,9 +105,9 @@ def test_every_place_that_lists_report_files_knows_the_pdf():
     root = Path(__file__).resolve().parents[1]
     console = (root / "src/pentest_agent/webui/app.js").read_text(encoding="utf-8")
     assert "pdf: 'report.pdf'" in console and "'report_pdf_url'" in console
-    assert console.count(r"report\.(html|md|json|docx|pdf)$") == 2
+    assert console.count(r"report\.(html|md|json|docx|pdf|xlsx|csv)$") == 2
     for chat in ("chatbots/ui/serve_ui.py", "chatbots/mcp_chatbot/scopeguard_common.py", "chatbots/ui/static/app.js"):
-        assert "docx|pdf)" in (root / chat).read_text(encoding="utf-8"), chat
+        assert "docx|pdf|xlsx|csv)" in (root / chat).read_text(encoding="utf-8"), chat
 
 
 def test_web_ui_lists_the_pdf_of_a_report(tmp_path, monkeypatch):

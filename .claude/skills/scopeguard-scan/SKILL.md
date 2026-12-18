@@ -98,7 +98,8 @@ else's site is an attack on it, whatever the intent.
      browser and the operator stores the session as a profile, then
      `submit_sign_in(scan_id, action="session", credentials=<profile>)`. Or `skip_sign_in(scan_id)` to
      continue unauthenticated. `sign_in.views.default` says which hand-over fits this site (`browser`:
-     a sign-in window opened on the agent's computer, tell the user to sign in there; `token`: a session
+     a sign-in window opened on the agent's computer, tell the user to sign in there (its "Still there?"
+     popup can also skip signing in: the scan then continues, status `running`); `token`: a session
      or jwt profile, e.g. when the site's API wants a bearer token; `mfa`) and `views.why` says why.
      No answer within `sign_in.timeout_seconds` = the scan goes on unauthenticated with the warning
      "Sign-in timed out" (tell the user; a skip they chose is only a note). Never ask for
@@ -110,7 +111,7 @@ else's site is an attack on it, whatever the intent.
      waiting for its provider's per-minute token budget); pass it on instead of retrying. A
      standard scan of a real site can take several minutes.
 
-7. **Report the result** (format below), and offer the HTML, PDF or DOCX report from `report_files`.
+7. **Report the result** (format below), and offer the HTML, PDF, DOCX, XLSX (Excel) or CSV report from `report_files`.
 
 `status` values:
 
