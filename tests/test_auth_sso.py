@@ -212,9 +212,18 @@ def test_a_403_every_visitor_gets_names_the_page_and_says_the_session_made_no_di
     anon = {home: _status_resp(200, "<p>public</p>"), dash: _status_resp(403)}
     monkeypatch.setattr(auth_flow, "rate_limited_client", _site_client(signed, anon))
     result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED, landing_url=dash)
-    assert not result["ok"] and result["reason"] == "same_as_visitor"
+    # the home page accepted the session: a page that refuses everybody proves nothing either way, so the
+    # session is accepted (a note naming that page), not "could not reuse"
+    assert result["ok"] and result["verified"] is False and "reason" not in result
     assert result["detail"].count("https://app.example.com/dashboard (HTTP 403)") == 1
+    note = auth_flow.unproven_note(result, dash, bearer=False)
+    assert flag_levels.level(note) == flag_levels.NOTE and note.count("/dashboard (HTTP 403)") == 1
+    # every page checked turns everybody away: nothing accepted the session
+    signed[home] = anon[home] = _status_resp(403)
+    result = auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED, landing_url=dash)
+    assert not result["ok"] and result["reason"] == "same_as_visitor"
     assert flag_levels.level(result["detail"]) != "error"
+    signed[home] = anon[home] = _status_resp(200, "<p>public</p>")
     # proof on another page still wins
     signed[home] = _status_resp(200, "<a href='/logout'>Log out</a>")
     assert auth_flow.verify_session(home, {"sid": "x"}, {}, ALLOWED, landing_url=dash)["verified"]

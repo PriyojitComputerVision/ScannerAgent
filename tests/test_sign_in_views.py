@@ -166,3 +166,46 @@ def test_any_browser_playwright_drives_is_tried(monkeypatch, tmp_path):
     assert plan[0] == ("brave", "chromium", {"executable_path": "/opt/brave"})
     assert [n for n, _, _ in browser_signin.launch_plan("no-such-browser")] == [n for n, _, _ in
                                                                                  browser_signin.launch_plan("auto")]
+
+
+# ----------------------------------------------------------------------------- a page that turns you away
+class _Page:
+    def __init__(self, url, html="<p>hi</p>"):
+        self.url, self.html = url, html
+
+    def is_closed(self):
+        return False
+
+    def wait_for_timeout(self, ms):
+        return None
+
+    def content(self):
+        return self.html
+
+    def evaluate(self, script):
+        return []
+
+
+class _Context:
+    def __init__(self, page, cookies):
+        self.pages, self._cookies = [page], cookies
+
+    def cookies(self):
+        return [{"name": k, "value": v, "domain": "app.example.com"} for k, v in self._cookies.items()]
+
+
+def test_a_page_that_answers_403_in_the_window_is_not_signed_in(monkeypatch):
+    import time
+
+    monkeypatch.setattr(browser_signin, "POLL_SECONDS", 0)
+    members = "https://app.example.com/members"  # any page the account may not open
+    context = _Context(_Page(members), {"sid": "new"})
+    hosts = browser_signin._site_hosts(TARGET)
+    deadline = time.monotonic() + 0.2
+    result = browser_signin._wait_signed_in(context, hosts, "/login", deadline, None, "msedge",
+                                            ({}, set()), {members: 403})
+    assert not result.ok and result.timed_out and result.detail.count("/members answered HTTP 403 in the window")
+    # the same page answering 200: signed in
+    result = browser_signin._wait_signed_in(context, hosts, "/login", time.monotonic() + 5, None, "msedge",
+                                            ({}, set()), {members: 200})
+    assert result.ok and result.cookies == {"sid": "new"}
