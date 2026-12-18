@@ -80,6 +80,7 @@ ERROR_PAGES = {404: ERROR_DIR / "404.html", 403: ERROR_DIR / "403.html", 401: ER
 FILES = {  # whitelist: URL path -> (file, content type)
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/app.js": (STATIC / "app.js", "text/javascript; charset=utf-8"),
+    "/theme.js": (STATIC / "theme.js", "text/javascript; charset=utf-8"),
     "/app.css": (STATIC / "app.css", "text/css; charset=utf-8"),
     "/favicon.png": (FAVICON, "image/png"),
     "/favicon.ico": (FAVICON, "image/png"),
@@ -555,6 +556,7 @@ def make_handler(state: State):
     allowed_origins = {f"http://{h}" for h in allowed_hosts}
 
     class Handler(BaseHTTPRequestHandler):
+        sess: dict  # the signed-in session, set by _session_ok before any handler reads it
         def log_message(self, *a):
             pass
 
@@ -591,10 +593,11 @@ def make_handler(state: State):
             return True
 
         def _session_ok(self) -> bool:
-            self.session_id, self.sess = self._session()
-            if self.sess is None:
+            self.session_id, sess = self._session()
+            if sess is None:
                 self._json(401, {"error": "sign in first", "signed_out": True})
                 return False
+            self.sess = sess
             return True
 
         def _session(self) -> tuple[str, dict | None]:
@@ -603,7 +606,7 @@ def make_handler(state: State):
             return sid, state.sessions.get(sid) if sid else None
 
         def _is_admin(self) -> bool:
-            return "admin" in (self.sess or {}).get("roles", [])
+            return "admin" in (getattr(self, "sess", None) or {}).get("roles", [])
 
         def _read_json(self, limit: int = 4096) -> dict:
             if not self.headers.get("Content-Type", "").startswith("application/json"):
@@ -1097,8 +1100,11 @@ def make_handler(state: State):
     return Handler
 
 
-def main(argv: list[str] | None = None) -> int:
-    env = {**read_env_file(REPO / ".env"), **read_env_file(BACKEND_DIR / ".env")}
+class _LaunchStopped(Exception):
+    """The launcher gives up before serving (the message is printed, exit code 2)."""
+
+
+def _arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="ScopeGuard MCP chatbot: scanner + chatbot + UI in one command")
     ap.add_argument("--host", default=os.environ.get("CHATBOT_UI_HOST") or "127.0.0.1",
                     help="bind address (default 127.0.0.1; the Docker image uses 0.0.0.0 inside the container)")
@@ -1119,41 +1125,56 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--disable-tool", action="append", default=None, metavar="TOOL",
                     help="switch a chat tool off (repeatable; default: CHATBOT_DISABLED_TOOLS in .env)")
     ap.add_argument("--no-browser", action="store_true", help="print the link instead of opening a browser")
-    a = ap.parse_args(argv)
+    return ap
 
+
+def _own_scanner_url(url: str) -> str:
+    scanner_url = url.rstrip("/")
+    if urlsplit(scanner_url).scheme not in ("http", "https"):
+        raise _LaunchStopped(f"--url must be an http(s) URL: {scanner_url}")
+    print(f"[ui] using the scanner at {scanner_url}"
+          + ("" if healthy(scanner_url) else " (not answering yet: MCP shows red until it does)"), file=sys.stderr)
+    return scanner_url
+
+
+def _new_scanner(a: argparse.Namespace, env: dict) -> Scanner:
+    """The scanner this launcher starts, with the allowlist from --allow or CHATBOT_ALLOW (not started yet)."""
+    initial = a.allow if a.allow is not None else (env.get("CHATBOT_ALLOW") or "").split(",")
+    hosts = []
+    for h in initial:
+        if h.strip():
+            try:
+                hosts.append(normalize_host(h))
+            except ValueError as exc:
+                raise _LaunchStopped(str(exc)) from None
+    scanner_llm = not (a.no_scanner_llm or env.get("CHATBOT_NO_SCANNER_LLM", "").lower() == "true")
+    scanner = Scanner(a.scanner_port or free_port(), hosts, scanner_llm, a.scanner_host)
+    print(f"[ui] starting the scanner on {scanner.base} in the background (allowed: "
+          f"{', '.join(hosts) or 'demo app only'}{'' if scanner_llm else '; without its own LLM steps'}) - "
+          f"log: {LOGS / 'chatbot-scanner.log'}; MCP shows red until it is up", file=sys.stderr, flush=True)
+    return scanner
+
+
+def _ports_free(*ports: int) -> None:
+    for port in ports:
+        with socket.socket() as sock:
+            if sock.connect_ex(("127.0.0.1", port)) == 0:
+                raise _LaunchStopped(f"port {port} is already in use (another chatbot running?). Stop it, or "
+                                     "pass --port / --backend-port.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    env = {**read_env_file(REPO / ".env"), **read_env_file(BACKEND_DIR / ".env")}
+    a = _arg_parser().parse_args(argv)
     scanner = None
     procs: list[subprocess.Popen] = []
     try:
         if a.url:
-            scanner_url = a.url.rstrip("/")
-            if urlsplit(scanner_url).scheme not in ("http", "https"):
-                print(f"[ui] --url must be an http(s) URL: {scanner_url}", file=sys.stderr)
-                return 2
-            print(f"[ui] using the scanner at {scanner_url}"
-                  + ("" if healthy(scanner_url) else " (not answering yet: MCP shows red until it does)"),
-                  file=sys.stderr)
+            scanner_url = _own_scanner_url(a.url)
         else:
-            initial = a.allow if a.allow is not None else (env.get("CHATBOT_ALLOW") or "").split(",")
-            hosts = []
-            for h in initial:
-                if h.strip():
-                    try:
-                        hosts.append(normalize_host(h))
-                    except ValueError as exc:
-                        print(f"[ui] {exc}", file=sys.stderr)
-                        return 2
-            scanner_llm = not (a.no_scanner_llm or env.get("CHATBOT_NO_SCANNER_LLM", "").lower() == "true")
-            scanner = Scanner(a.scanner_port or free_port(), hosts, scanner_llm, a.scanner_host)
-            print(f"[ui] starting the scanner on {scanner.base} in the background (allowed: "
-                  f"{', '.join(hosts) or 'demo app only'}{'' if scanner_llm else '; without its own LLM steps'}) - "
-                  f"log: {LOGS / 'chatbot-scanner.log'}; MCP shows red until it is up", file=sys.stderr, flush=True)
+            scanner = _new_scanner(a, env)
             scanner_url = scanner.base
-        for port in (a.port, a.backend_port):
-            with socket.socket() as sock:
-                if sock.connect_ex(("127.0.0.1", port)) == 0:
-                    print(f"[ui] port {port} is already in use (another chatbot running?). Stop it, or pass "
-                          f"--port / --backend-port.", file=sys.stderr)
-                    return 2
+        _ports_free(a.port, a.backend_port)
         state = State(a.port, a.backend_port, scanner, a.url)
         print(f"[ui] starting the chatbot backend on 127.0.0.1:{a.backend_port} - log: "
               f"{LOGS / 'chatbot-mcp-api.log'}", file=sys.stderr, flush=True)
@@ -1173,6 +1194,9 @@ def main(argv: list[str] | None = None) -> int:
         if not a.no_browser:
             webbrowser.open(link)
         server.serve_forever()
+    except _LaunchStopped as exc:
+        print(f"[ui] {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         pass
     finally:

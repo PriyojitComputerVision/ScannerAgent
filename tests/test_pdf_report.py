@@ -128,3 +128,15 @@ def test_audit_record_hashes_the_pdf(tmp_path):
     pdf.write_bytes(b"%PDF-1.4 test")
     rec = audit_log.record_from_state({"session_id": "s1", "report_pdf_path": str(pdf)})
     assert "report.pdf" in str(rec)
+
+
+def test_the_about_section_and_the_closing_note_stay_on_one_page():
+    """The note once landed alone on the last page: About + note are one KeepTogether block."""
+    from reportlab.platypus import KeepTogether
+
+    d = pdf_report._Pdf()
+    flow = pdf_report._closing(d, pdf_report.default_logo())
+    last = flow[-1]
+    assert isinstance(last, KeepTogether)
+    inner = last._content
+    assert inner[-1] is not None and len(inner) >= 3  # heading, about row, gap, note

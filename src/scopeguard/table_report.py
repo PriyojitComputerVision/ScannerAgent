@@ -14,14 +14,20 @@ CSV holds the Findings table, then the About rows after an empty line.
 from __future__ import annotations
 
 import csv
+import html
 import io
 import re
 import zipfile
 from collections.abc import Sequence
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 from scopeguard import asvs, branding, flag_levels, frameworks
+
+
+def escape(text: str) -> str:
+    """XML text escaping (& < >), the same as xml.sax.saxutils.escape without importing an XML module."""
+    return html.escape(text, quote=False)
+
 
 ORDER = ["critical", "high", "medium", "low", "info"]
 MAX_CELL = 32_000  # Excel holds 32,767 characters in a cell

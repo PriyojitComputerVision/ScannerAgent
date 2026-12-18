@@ -255,6 +255,56 @@ def set_provider_override(provider: str | None) -> None:
 
 
 def load_settings() -> Settings:
+    env = _settings_env()
+    llm_quota.configure(llm_quota.backend_from(env), llm_quota.postgres_url_from(env))
+
+    def path(key: str, default: str) -> Path:
+        p = Path(env.get(key) or default)
+        return p if p.is_absolute() else (REPO / p).resolve()
+
+    return Settings(
+        **_groq_fields(env),
+        jwt_private_key=path("JWT_PRIVATE_KEY_PATH", "./keys/jwt_private.pem"),
+        jwt_public_key=path("JWT_PUBLIC_KEY_PATH", "./keys/jwt_public.pem"),
+        jwt_issuer=env.get("JWT_ISSUER") or "pentest-agent",
+        jwt_audience=env.get("JWT_AUDIENCE") or "pentest-agent-api",
+        jwt_ttl_minutes=min(int(env.get("JWT_ACCESS_TTL_MINUTES") or 60), 60),
+        env=env,
+        llm_provider=_PROVIDER_OVERRIDE or (
+            "openrouter" if (env.get("LLM_PROVIDER") or "").strip().lower() == "openrouter" else "groq"),
+        **_openrouter_fields(env),
+        groq_daily_max_calls=llm_quota.limit_from(env, "groq"),
+        openrouter_daily_max_calls=llm_quota.limit_from(env, "openrouter"),
+        llm_calls_db=llm_quota.path_from(env, REPO),
+    )
+
+
+def _groq_fields(env: dict[str, str]) -> dict[str, Any]:
+    return {
+        "groq_api_key": env.get("GROQ_API_KEY", ""),
+        "groq_model": env.get("GROQ_MODEL") or "openai/gpt-oss-20b",
+        # reply budget for the chat model; Groq counts it against the per-request limit
+        "groq_max_tokens": int(env.get("CHATBOT_MAX_TOKENS") or 3000),
+        "groq_reasoning_effort": (env.get("GROQ_REASONING_EFFORT") or "low").strip().lower(),
+        # Groq 429s (the minute's tokens used up) are retried after the wait Groq asks for
+        # (retry-after); the same GROQ_MAX_RETRIES as the scanner, from the repo's main .env.
+        "groq_max_retries": max(0, int(env.get("GROQ_MAX_RETRIES") or 5)),
+    }
+
+
+def _openrouter_fields(env: dict[str, str]) -> dict[str, Any]:
+    return {
+        "openrouter_api_key": env.get("OPENROUTER_API_KEY", ""),
+        "openrouter_model": env.get("OPENROUTER_MODEL") or "nvidia/nemotron-3-ultra-550b-a55b:free",
+        "openrouter_provider_only": env.get("OPENROUTER_PROVIDER_ONLY", "nvidia"),
+        "openrouter_allow_fallbacks": (env.get("OPENROUTER_ALLOW_FALLBACKS") or "false").strip().lower()
+        in ("1", "true", "yes", "on"),
+        "openrouter_reasoning_effort": (env.get("OPENROUTER_REASONING_EFFORT") or "low").strip().lower(),
+        "openrouter_max_retries": max(0, int(env.get("OPENROUTER_MAX_RETRIES") or 1)),
+    }
+
+
+def _settings_env() -> dict[str, str]:
     from dotenv import dotenv_values
 
     # Precedence: process environment > this folder's .env > the repo's main .env. An empty
@@ -275,40 +325,7 @@ def load_settings() -> Settings:
                         if v and k.startswith(prefixes)
                         and not (env_file.parent == HERE and k.startswith((*llm_keys, *db_keys)))})
     env.update({k: v for k, v in os.environ.items() if k.startswith(prefixes) and not k.startswith(llm_keys)})
-    llm_quota.configure(llm_quota.backend_from(env), llm_quota.postgres_url_from(env))
-
-    def path(key: str, default: str) -> Path:
-        p = Path(env.get(key) or default)
-        return p if p.is_absolute() else (REPO / p).resolve()
-
-    return Settings(
-        groq_api_key=env.get("GROQ_API_KEY", ""),
-        groq_model=env.get("GROQ_MODEL") or "openai/gpt-oss-20b",
-        # reply budget for the chat model; Groq counts it against the per-request limit
-        groq_max_tokens=int(env.get("CHATBOT_MAX_TOKENS") or 3000),
-        groq_reasoning_effort=(env.get("GROQ_REASONING_EFFORT") or "low").strip().lower(),
-        # Groq 429s (the minute's tokens used up) are retried after the wait Groq asks for
-        # (retry-after); the same GROQ_MAX_RETRIES as the scanner, from the repo's main .env.
-        groq_max_retries=max(0, int(env.get("GROQ_MAX_RETRIES") or 5)),
-        jwt_private_key=path("JWT_PRIVATE_KEY_PATH", "./keys/jwt_private.pem"),
-        jwt_public_key=path("JWT_PUBLIC_KEY_PATH", "./keys/jwt_public.pem"),
-        jwt_issuer=env.get("JWT_ISSUER") or "pentest-agent",
-        jwt_audience=env.get("JWT_AUDIENCE") or "pentest-agent-api",
-        jwt_ttl_minutes=min(int(env.get("JWT_ACCESS_TTL_MINUTES") or 60), 60),
-        env=env,
-        llm_provider=_PROVIDER_OVERRIDE or (
-            "openrouter" if (env.get("LLM_PROVIDER") or "").strip().lower() == "openrouter" else "groq"),
-        openrouter_api_key=env.get("OPENROUTER_API_KEY", ""),
-        openrouter_model=env.get("OPENROUTER_MODEL") or "nvidia/nemotron-3-ultra-550b-a55b:free",
-        openrouter_provider_only=env.get("OPENROUTER_PROVIDER_ONLY", "nvidia"),
-        openrouter_allow_fallbacks=(env.get("OPENROUTER_ALLOW_FALLBACKS") or "false").strip().lower()
-        in ("1", "true", "yes", "on"),
-        openrouter_reasoning_effort=(env.get("OPENROUTER_REASONING_EFFORT") or "low").strip().lower(),
-        openrouter_max_retries=max(0, int(env.get("OPENROUTER_MAX_RETRIES") or 1)),
-        groq_daily_max_calls=llm_quota.limit_from(env, "groq"),
-        openrouter_daily_max_calls=llm_quota.limit_from(env, "openrouter"),
-        llm_calls_db=llm_quota.path_from(env, REPO),
-    )
+    return env
 
 
 # =============================================================================
@@ -1233,18 +1250,8 @@ def _tool_label(name: str, info: dict) -> str:
 
 def _compact_findings(r: dict, root) -> list[str]:
     """Findings with the same severity and title as one line, a heading per severity."""
-    from urllib.parse import urlsplit
-
+    groups = _group_findings(r.get("findings") or [], root)
     lines: list[str] = []
-    groups: dict[tuple, dict] = {}
-    for f in r.get("findings") or []:
-        g = groups.setdefault((f.get("severity"), f.get("title")), {"n": 0, "urls": [], "f": f})
-        g["n"] += 1
-        u = urlsplit(str(f.get("affected_url") or ""))
-        short = (u.path or "/") + (f"?{u.query}" if u.query else "") if u.netloc == root.netloc else str(
-            f.get("affected_url") or "")
-        if short and short not in g["urls"]:
-            g["urls"].append(short)
     lines.append(f"findings ({len(groups)} distinct issues), grouped by severity:")
     current = None
     for (sev, title), g in sorted(groups.items(), key=lambda kv: (
@@ -1253,13 +1260,33 @@ def _compact_findings(r: dict, root) -> list[str]:
             current = sev
             n = sum(x["n"] for (s2, _), x in groups.items() if s2 == sev)
             lines.append(f"{str(sev).upper()} severity ({n} finding(s); report these only as {sev}):")
-        f = g["f"]
-        urls = ", ".join(g["urls"][:3]) + (f" (+{len(g['urls']) - 3} more)" if len(g["urls"]) > 3 else "")
-        fix = " ".join(str(f.get("recommendation") or "").split())[:160]
-        lines.append(f"- [{str(sev).upper()}] {title}" + (f" x{g['n']}" if g["n"] > 1 else "")
-                     + f" | {f.get('cwe') or 'no CWE'} | confidence {f.get('confidence')} | at {urls or '-'}"
-                     + (f" | fix: {fix}" if fix else ""))
+        lines.append(_finding_group_line(sev, title, g))
     return lines
+
+
+def _group_findings(findings: list, root) -> dict[tuple, dict]:
+    """{(severity, title): {"n", "urls" (short, in-scope paths), "f" (the first finding)}}."""
+    from urllib.parse import urlsplit
+
+    groups: dict[tuple, dict] = {}
+    for f in findings:
+        g = groups.setdefault((f.get("severity"), f.get("title")), {"n": 0, "urls": [], "f": f})
+        g["n"] += 1
+        u = urlsplit(str(f.get("affected_url") or ""))
+        short = (u.path or "/") + (f"?{u.query}" if u.query else "") if u.netloc == root.netloc else str(
+            f.get("affected_url") or "")
+        if short and short not in g["urls"]:
+            g["urls"].append(short)
+    return groups
+
+
+def _finding_group_line(sev, title, g: dict) -> str:
+    f = g["f"]
+    urls = ", ".join(g["urls"][:3]) + (f" (+{len(g['urls']) - 3} more)" if len(g["urls"]) > 3 else "")
+    fix = " ".join(str(f.get("recommendation") or "").split())[:160]
+    return (f"- [{str(sev).upper()}] {title}" + (f" x{g['n']}" if g["n"] > 1 else "")
+            + f" | {f.get('cwe') or 'no CWE'} | confidence {f.get('confidence')} | at {urls or '-'}"
+            + (f" | fix: {fix}" if fix else ""))
 
 
 def _compact_code(code: dict) -> list[str]:
@@ -1471,6 +1498,46 @@ def _caused_by(exc: BaseException, kind: type) -> bool:
     return False
 
 
+def _daily_cap_error(who: str) -> dict:
+    setting = "OPENROUTER_DAILY_MAX_CALLS" if who == "OpenRouter" else "GROQ_DAILY_MAX_CALLS"
+    now = datetime.now(UTC)
+    midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    return {"kind": "rate_limit", "limit": "daily_cap", "provider": who,
+            "retry_after_seconds": round((midnight - now).total_seconds()),
+            "text": f"Today's {who} call cap ({setting} in the repo's .env) is used up, shared with the "
+                    "scanner. The chat model cannot answer until 00:00 UTC."}
+
+
+def _retry_after(exc: BaseException, raw: str) -> float | None:
+    """Seconds to wait: the error text's "try again in ..." wins over the retry-after header."""
+    retry = None
+    # Groq/OpenAI SDK errors: exc.response.headers; OpenRouter SDK errors: exc.headers
+    headers = getattr(getattr(exc, "response", None), "headers", None) or getattr(exc, "headers", None) or {}
+    with contextlib.suppress(TypeError, ValueError):
+        after = headers.get("retry-after")
+        retry = float(after) if after else None
+    m = _WAIT_RE.search(raw)
+    if m and any(m.groups()):
+        retry = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
+    return retry
+
+
+def _rate_limit_error(exc: BaseException, raw: str, who: str) -> dict:
+    retry = _retry_after(exc, raw)
+    lim = _LIMIT_RE.search(raw)
+    code = lim.group(3).upper() if lim else ("RPD" if "per-day" in raw.lower() else None)  # OpenRouter free-models-per-day
+    name = _LIMIT_NAMES.get(code or "", "rate limit")
+    usage = f" ({int(lim.group(5)):,} of {int(lim.group(4)):,} used)" if lim else ""
+    if code in ("TPD", "RPD"):
+        text = f"{who}'s {name} for this API key is used up{usage}. The chat model cannot answer until it resets."
+    else:
+        text = f"{who}'s {name} was reached{usage}. Wait a moment, then send your message again."
+    if retry:
+        text += f" Try again in about {_wait_text(retry)}."
+    return {"kind": "rate_limit", "limit": code, "provider": who,
+            "retry_after_seconds": round(retry) if retry else None, "text": text}
+
+
 def describe_error(exc: BaseException) -> dict:
     """A turn's error as a short, safe message for the user.
 
@@ -1485,35 +1552,9 @@ def describe_error(exc: BaseException) -> dict:
         who = "The LLM provider"
     key_name = "OPENROUTER_API_KEY" if who == "OpenRouter" else "GROQ_API_KEY"
     if "daily cap reached" in raw or _caused_by(exc, llm_quota.QuotaExhausted):
-        setting = "OPENROUTER_DAILY_MAX_CALLS" if who == "OpenRouter" else "GROQ_DAILY_MAX_CALLS"
-        now = datetime.now(UTC)
-        midnight = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-        return {"kind": "rate_limit", "limit": "daily_cap", "provider": who,
-                "retry_after_seconds": round((midnight - now).total_seconds()),
-                "text": f"Today's {who} call cap ({setting} in the repo's .env) is used up, shared with the "
-                        "scanner. The chat model cannot answer until 00:00 UTC."}
+        return _daily_cap_error(who)
     if status == 429 or "rate_limit_exceeded" in raw or type(exc).__name__ == "RateLimitError":
-        retry = None
-        # Groq/OpenAI SDK errors: exc.response.headers; OpenRouter SDK errors: exc.headers
-        headers = getattr(getattr(exc, "response", None), "headers", None) or getattr(exc, "headers", None) or {}
-        with contextlib.suppress(TypeError, ValueError):
-            after = headers.get("retry-after")
-            retry = float(after) if after else None
-        m = _WAIT_RE.search(raw)
-        if m and any(m.groups()):
-            retry = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
-        lim = _LIMIT_RE.search(raw)
-        code = lim.group(3).upper() if lim else ("RPD" if "per-day" in raw.lower() else None)  # OpenRouter free-models-per-day
-        name = _LIMIT_NAMES.get(code or "", "rate limit")
-        usage = f" ({int(lim.group(5)):,} of {int(lim.group(4)):,} used)" if lim else ""
-        if code in ("TPD", "RPD"):
-            text = f"{who}'s {name} for this API key is used up{usage}. The chat model cannot answer until it resets."
-        else:
-            text = f"{who}'s {name} was reached{usage}. Wait a moment, then send your message again."
-        if retry:
-            text += f" Try again in about {_wait_text(retry)}."
-        return {"kind": "rate_limit", "limit": code, "provider": who,
-                "retry_after_seconds": round(retry) if retry else None, "text": text}
+        return _rate_limit_error(exc, raw, who)
     if status == 413 or "Request too large" in raw:
         return {"kind": "too_large", "text": "That request was still too large for the model's token limit "
                                              "after summarizing the tool results three times. Start a new chat "
@@ -1695,8 +1736,6 @@ class Engine:
         await self._stream(Command(resume={"decisions": decisions}), thread_id, emit)
 
     async def _stream(self, payload, thread_id: str, emit: Emit, agent=None) -> None:
-        from langchain_core.messages import AIMessage, ToolMessage
-
         try:
             async for mode, chunk in (agent or self.agent).astream(payload, self._config(thread_id),
                                                         stream_mode=["updates", "custom", "messages"]):
@@ -1704,44 +1743,59 @@ class Engine:
                     msg, meta = chunk
                     if meta.get("langgraph_node") == "model" and isinstance(msg.content, str) and msg.content:
                         emit({"type": "token", "text": msg.content})
-                    continue
-                if mode == "custom":
-                    if isinstance(chunk, dict) and "scan_result" in chunk:  # verified block, not model text
-                        emit({"type": "scan_result", "markdown": chunk["scan_result"]})
-                    elif isinstance(chunk, dict) and "sign_in" in chunk:  # a scan waits for SSO / MFA
-                        emit({"type": "sign_in", "request": chunk["sign_in"]})
-                    else:
-                        emit({"type": "progress", "text": str(chunk.get("text") if isinstance(chunk, dict)
-                                                              else chunk)})
-                    continue
-                for node, update in (chunk or {}).items():
-                    if node == "__interrupt__":
-                        value = update[0].value
-                        self.pending[thread_id] = value["action_requests"]
-                        emit({"type": "approval", "requests": value["action_requests"]})
-                        return
-                    for msg in (update or {}).get("messages", []) if isinstance(update, dict) else []:
-                        if isinstance(msg, AIMessage):
-                            for call in msg.tool_calls:
-                                emit({"type": "tool_call", "name": call["name"], "args": call["args"]})
-                            text = _content_text(msg.content).strip()
-                            if text and not msg.tool_calls:
-                                # Post-guardrail: no prompt leakage, no secrets in the answer.
-                                safe, reason = guardrails.check_output(text, self.prompts)
-                                if reason:
-                                    log.warning("Guardrail changed an answer in %s: %s", thread_id[:12], reason)
-                                    emit({"type": "guardrail", "stage": "output", "category": reason,
-                                          "text": "The reply was changed by the output guardrail ("
-                                                  + reason.replace("_", " ") + ")."})
-                                emit({"type": "answer", "text": safe, "replaced": bool(reason)})
-                        elif isinstance(msg, ToolMessage):
-                            emit({"type": "tool_result", "name": msg.name,
-                                  "status": getattr(msg, "status", "success"),
-                                  "preview": _content_text(msg.content)[:400]})
+                elif mode == "custom":
+                    emit(_custom_event(chunk))
+                elif self._emit_updates(chunk, thread_id, emit):
+                    return  # paused for the operator's approval
         except Exception as exc:  # noqa: BLE001 - shown to the user; the thread stays usable
             emit({"type": "error", **describe_error(exc)})
         finally:
             emit({"type": "done", "waiting_for_approval": bool(self.pending.get(thread_id))})
+
+
+    def _emit_updates(self, chunk, thread_id: str, emit: Emit) -> bool:
+        """One "updates" chunk as events; True when the run paused for approval."""
+        for node, update in (chunk or {}).items():
+            if node == "__interrupt__":
+                value = update[0].value
+                self.pending[thread_id] = value["action_requests"]
+                emit({"type": "approval", "requests": value["action_requests"]})
+                return True
+            for msg in (update or {}).get("messages", []) if isinstance(update, dict) else []:
+                self._emit_message(msg, thread_id, emit)
+        return False
+
+    def _emit_message(self, msg, thread_id: str, emit: Emit) -> None:
+        """A model message (tool calls, the checked answer) or a tool result."""
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        if isinstance(msg, ToolMessage):
+            emit({"type": "tool_result", "name": msg.name, "status": getattr(msg, "status", "success"),
+                  "preview": _content_text(msg.content)[:400]})
+            return
+        if not isinstance(msg, AIMessage):
+            return
+        for call in msg.tool_calls:
+            emit({"type": "tool_call", "name": call["name"], "args": call["args"]})
+        text = _content_text(msg.content).strip()
+        if not text or msg.tool_calls:
+            return
+        # Post-guardrail: no prompt leakage, no secrets in the answer.
+        safe, reason = guardrails.check_output(text, self.prompts)
+        if reason:
+            log.warning("Guardrail changed an answer in %s: %s", thread_id[:12], reason)
+            emit({"type": "guardrail", "stage": "output", "category": reason,
+                  "text": "The reply was changed by the output guardrail (" + reason.replace("_", " ") + ")."})
+        emit({"type": "answer", "text": safe, "replaced": bool(reason)})
+
+
+def _custom_event(chunk) -> dict:
+    """A tool's custom stream event: the verified scan result, a sign-in pause, or progress text."""
+    if isinstance(chunk, dict) and "scan_result" in chunk:  # verified block, not model text
+        return {"type": "scan_result", "markdown": chunk["scan_result"]}
+    if isinstance(chunk, dict) and "sign_in" in chunk:  # a scan waits for SSO / MFA
+        return {"type": "sign_in", "request": chunk["sign_in"]}
+    return {"type": "progress", "text": str(chunk.get("text") if isinstance(chunk, dict) else chunk)}
 
 
 # =============================================================================

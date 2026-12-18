@@ -6,7 +6,9 @@
   <meta name="referrer" content="no-referrer">
   <title>ScopeGuard MCP chatbot</title>
   <link rel="icon" type="image/png" href="/favicon.png">
+  <meta name="color-scheme" content="dark light">
   <link rel="stylesheet" href="/app.css">
+  <script src="/theme.js"></script>
 </head>
 <body>
   <header class="top">
@@ -28,6 +30,7 @@
       </span>
       <small class="llm-quota" id="llm-quota"></small>
     </div>
+    <button type="button" class="ghost theme-btn" data-theme-toggle aria-pressed="false" title="Switch between the dark and the light theme" aria-label="Switch the theme"><span class="theme-ico" aria-hidden="true"></span><b class="theme-label">Dark</b></button>
     <div class="mcp-box">
       <button type="button" class="link-pill down" id="mcp-pill" aria-expanded="false" aria-controls="mcp-panel" title="MCP: checking&hellip;"><span class="dot" aria-hidden="true"></span>MCP</button>
       <div class="mcp-panel" id="mcp-panel" role="dialog" aria-label="MCP and its tools" hidden>
@@ -99,6 +102,7 @@
     <div class="signin-card">
       <h2 id="si-title">Sign in to the MCP chat</h2>
       <button type="button" class="ghost about-btn" id="si-about" aria-controls="about">About ScopeGuard and its author</button>
+      <button type="button" class="ghost theme-btn" data-theme-toggle aria-pressed="false" title="Switch between the dark and the light theme" aria-label="Switch the theme"><span class="theme-ico" aria-hidden="true"></span><b class="theme-label">Dark</b></button>
       <div class="auth-tabs" id="auth-tabs" role="tablist" aria-label="Sign in or create an account">
         <button type="button" role="tab" id="tab-signin" aria-selected="true" aria-controls="signin-form">Sign in</button>
         <button type="button" role="tab" id="tab-signup" aria-selected="false" aria-controls="signup-form" hidden>Create account</button>

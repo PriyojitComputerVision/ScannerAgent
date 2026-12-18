@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.23-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.24-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -116,7 +116,7 @@ Every command has `--help` with its options and examples (`<command> --help`).
 | `scopeguard-a2a-client` | Runs one scan as an A2A task against `pentest-agent` and prints every event. |
 | `scopeguard-files` | Lists the bundled files (prompts, manifests, dataset), copies them out to edit. |
 | `pentest-auth` | API keys and tokens: `keys`, `token`, client secrets, ABAC attributes (`attrs`), user accounts (`users create-admin`, `users add`, `users approve`, ...), bot bypass headers (`bypass`). |
-| `pentest-audit` | Verifies and reads the hash-chained audit log (`verify`, `list`, `show`). |
+| `pentest-audit` | Verifies and reads the hash-chained audit log (`verify`, `list`, `show`; `acknowledge-missing` records report folders you deleted by hand, so `verify --reports-dir` passes). |
 | `golden-check` | Golden-dataset drift check of the LLM summaries (needs an LLM key; `--allow-no-llm` offline; `--no-llm` data checks only with the judge off, even with a key). |
 
 ## First run

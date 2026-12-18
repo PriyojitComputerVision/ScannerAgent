@@ -211,15 +211,35 @@ def read(path: str | Path = DEFAULT_PATH) -> list[dict]:
 REPORT_DELETED_EVENT = "report.deleted"
 
 
-def _retention_deletions(records: list[dict]) -> dict[str, dict[str, str]]:
-    """{folder: {file: sha256}} of report files removed by retention, from the chain itself."""
-    out: dict[str, dict[str, str]] = {}
+def _retention_deletions(records: list[dict]) -> dict[str, dict[str, set[str]]]:
+    """{folder: {file: {sha256, ...}}} of report files recorded as removed (retention or
+    ``acknowledge_missing``), from the chain itself. A folder name reused by two scans can have
+    two recorded versions of a file."""
+    out: dict[str, dict[str, set[str]]] = {}
     for rec in records:
         info = rec.get(REPORT_DELETED_EVENT) if rec.get("event") == REPORT_DELETED_EVENT else None
         if isinstance(info, dict) and isinstance(info.get("files"), dict):
-            out.setdefault(str(info.get("folder", "")), {}).update(
-                {str(k): str(v) for k, v in info["files"].items()})
+            folder = out.setdefault(str(info.get("folder", "")), {})
+            for k, v in info["files"].items():
+                folder.setdefault(str(k), set()).add(str(v))
     return out
+
+
+def _check_report_files(report: dict, seq, reports_dir: Path, deleted: dict[str, dict[str, set[str]]],
+                        problems: list[str]) -> int:
+    """Compare one record's report file hashes with the files on disk; appends problems and returns
+    how many missing files a ``report.deleted`` record covers."""
+    folder = reports_dir / str(report.get("folder", ""))
+    retired = 0
+    for name, digest in (report.get("files") or {}).items():
+        actual = file_sha256(folder / name)
+        if actual is None and digest in deleted.get(folder.name, {}).get(name, ()):
+            retired += 1  # removed by report retention (or acknowledged), and audited
+        elif actual is None:
+            problems.append(f"record {seq}: report file {folder.name}/{name} is missing")
+        elif actual != digest:
+            problems.append(f"record {seq}: report file {folder.name}/{name} was modified")
+    return retired
 
 
 def verify(path: str | Path = DEFAULT_PATH, key: str | bytes | None = None,
@@ -249,21 +269,79 @@ def verify(path: str | Path = DEFAULT_PATH, key: str | bytes | None = None,
         elif rec.get("hash") != _digest(rec, key_bytes if rec.get("alg") == "hmac-sha256" else None):
             problems.append(f"record {seq}: content altered (hash mismatch)")
         if reports_dir and isinstance(rec.get("report"), dict):
-            folder = Path(reports_dir) / str(rec["report"].get("folder", ""))
-            for name, digest in (rec["report"].get("files") or {}).items():
-                actual = file_sha256(folder / name)
-                if actual is None and deleted.get(folder.name, {}).get(name) == digest:
-                    retired += 1  # removed by report retention, and audited
-                elif actual is None:
-                    problems.append(f"record {seq}: report file {folder.name}/{name} is missing")
-                elif actual != digest:
-                    problems.append(f"record {seq}: report file {folder.name}/{name} was modified")
+            retired += _check_report_files(rec["report"], seq, Path(reports_dir), deleted, problems)
         prev_hash = rec.get("hash", "")
         expected_seq = (seq if isinstance(seq, int) else expected_seq) + 1
     return {"ok": not problems and not unverifiable, "records": count, "problems": problems,
+            "missing_report_files": sum("is missing" in p for p in problems),
             "unverifiable_hmac_records": unverifiable,
             "report_files_removed_by_retention": retired,
             "last_hash": prev_hash or None}
+
+
+# Why a ``report.deleted`` record was written by ``acknowledge_missing`` (not by retention).
+REMOVED_OUTSIDE = "removed_outside"
+REMOVED_OUTSIDE_REASON = ("report removed outside ScopeGuard (deleted by hand); "
+                          "acknowledged with pentest-audit acknowledge-missing")
+
+
+def missing_reports(records: list[dict], reports_dir: str | Path) -> dict[str, list[dict[str, str]]]:
+    """{folder: [{file: sha256}, ...]} of report files the chain lists that are gone from
+    ``reports_dir`` and that no ``report.deleted`` record covers yet, one dict per scan record
+    naming the folder (a reused folder name gives two). Modified files are not included."""
+    deleted = _retention_deletions(records)
+    out: dict[str, list[dict[str, str]]] = {}
+    for rec in records:
+        report = rec.get("report")
+        if not isinstance(report, dict) or not isinstance(report.get("files"), dict):
+            continue
+        name = str(report.get("folder", ""))
+        if not name or Path(name).name != name or name.startswith("."):
+            continue
+        gone = {str(file): str(digest) for file, digest in report["files"].items()
+                if file_sha256(Path(reports_dir) / name / str(file)) is None
+                and str(digest) not in deleted.get(name, {}).get(str(file), ())}
+        if gone and gone not in out.get(name, []):
+            out.setdefault(name, []).append(gone)
+    return out
+
+
+def _acknowledgement(folder: str, files: dict[str, str], actor: str, trail: str) -> dict:
+    rec = {
+        "event": REPORT_DELETED_EVENT,
+        "outcome": "report_deleted",
+        "session_id": folder,
+        "reason": REMOVED_OUTSIDE_REASON,
+        "actor": {"sub": actor, "roles": []},
+        "client": {"via": "cli"},
+        REPORT_DELETED_EVENT: {"folder": folder, "files": files, "why": REMOVED_OUTSIDE},
+    }
+    if trail == "code":
+        rec["trail"] = "code"
+    return rec
+
+
+def acknowledge_missing(path: str | Path, key: str | bytes | None, reports_dir: str | Path, *,
+                        actor: str = "cli", trail: str = "scans", dry_run: bool = False) -> dict:
+    """Record report folders that were deleted by hand: one chained ``report.deleted`` record per
+    folder (why ``removed_outside``) with the hashes the chain already holds, so ``verify`` accepts
+    the missing files. A modified file stays a problem. Refused on an HMAC chain without its key
+    (the record could not be verified) and on a chain that does not verify on its own."""
+    records = read(path)
+    if any(r.get("alg") == "hmac-sha256" for r in records) and not key:
+        return {"ok": False, "error": "the chain is HMAC-signed: set AUDIT_HMAC_KEY to add records", "folders": {}}
+    chain = verify(path, key)
+    if not chain["ok"]:
+        return {"ok": False, "error": "the chain itself does not verify; fix that first", "folders": {},
+                "problems": chain["problems"]}
+    found = missing_reports(records, reports_dir)
+    written = 0
+    if not dry_run:
+        for folder, versions in found.items():
+            for files in versions:
+                append(_acknowledgement(folder, files, actor, trail), path, key)
+                written += 1
+    return {"ok": True, "folders": found, "written": written}
 
 
 # --------------------------------------------------------------------------- CLI
@@ -301,7 +379,9 @@ def main(argv: list[str] | None = None) -> int:
         epilog="examples:\n"
                "  pentest-audit verify --reports-dir data/reports   hash chain + report hashes (exit 1 = tampered)\n"
                "  pentest-audit list                                one line per audited scan\n"
-               "  pentest-audit --trail code verify                 the code-upload audit trail")
+               "  pentest-audit --trail code verify                 the code-upload audit trail\n"
+               "  pentest-audit acknowledge-missing --reports-dir data/reports\n"
+               "                                                    record report folders you deleted by hand")
     ap.add_argument("--path", default=None, help="audit log (default AUDIT_LOG_PATH or data/audit/audit.jsonl)")
     ap.add_argument("--trail", choices=("scans", "code"), default="scans",
                     help="scans: one record per scan; code: uploads, guardrails, sandbox attempts "
@@ -313,36 +393,73 @@ def main(argv: list[str] | None = None) -> int:
     ls.add_argument("--limit", type=int, default=20)
     sh = sub.add_parser("show", help="all records of one session as JSON")
     sh.add_argument("session_id")
+    ack = sub.add_parser("acknowledge-missing",
+                         help="record report folders deleted by hand (audited), so verify passes")
+    ack.add_argument("--reports-dir", required=True, help="the reports folder (e.g. data/reports)")
+    ack.add_argument("--dry-run", action="store_true", help="only list what would be recorded")
     a = ap.parse_args(argv)
     path = a.path or log_path(a.trail)
 
+    if a.cmd == "acknowledge-missing":
+        return _acknowledge_cli(path, a)
     if a.cmd == "verify":
-        res = verify(path, hmac_key() or None, a.reports_dir)
-        print(f"{path}: {res['records']} record(s)")
-        for p in res["problems"]:
-            print("  TAMPERED:", p)
-        if res["unverifiable_hmac_records"]:
-            print(f"  {res['unverifiable_hmac_records']} HMAC record(s) need AUDIT_HMAC_KEY to verify")
-        print("OK: chain intact" if res["ok"] else "FAILED")
-        return 0 if res["ok"] else 1
+        return _verify_cli(path, a)
     records = read(path)
     if a.cmd == "list":
         for r in reversed(records[-max(1, a.limit):]):
-            if r.get("trail") == "code":
-                d = r.get("detail") or {}
-                print(f"#{r.get('seq', '?'):<5} {r.get('logged_at', '')[:19]:19}  {r.get('event', '?'):<16} "
-                      f"{r.get('outcome', '?'):<9} {r.get('upload_id') or r.get('session_id') or '':<34} "
-                      f"{(r.get('actor') or {}).get('sub', ''):<12} {r.get('client', {}).get('via', ''):<6} "
-                      f"{d.get('job') or d.get('reason') or d.get('sha256') or ''}"[:200])
-                continue
-            res = r.get("results") or {}
-            print(f"#{r.get('seq', '?'):<5} {r.get('finished_at', '')[:19]:19}  {r.get('outcome', '?'):<12} "
-                  f"{r.get('session_id', ''):<34} {(r.get('actor') or {}).get('sub', ''):<16} "
-                  f"{res.get('findings', '-'):>4} findings  {(r.get('target') or {}).get('url', '')}")
+            print(_list_line(r))
         return 0
     matches = [r for r in records if a.session_id in (r.get("session_id"), r.get("upload_id"))]
     print(json.dumps(matches, indent=2, ensure_ascii=False))
     return 0 if matches else 1
+
+
+def _verify_cli(path: str, a: argparse.Namespace) -> int:
+    res = verify(path, hmac_key() or None, a.reports_dir)
+    print(f"{path}: {res['records']} record(s)")
+    for p in res["problems"]:
+        print("  TAMPERED:", p)
+    if res["unverifiable_hmac_records"]:
+        print(f"  {res['unverifiable_hmac_records']} HMAC record(s) need AUDIT_HMAC_KEY to verify")
+    print("OK: chain intact" if res["ok"] else "FAILED")
+    if res.get("missing_report_files"):
+        trail = " --trail code" if a.trail == "code" else ""
+        print(f"  Deleted those report folders yourself? Record it: "
+              f"pentest-audit{trail} acknowledge-missing --reports-dir {a.reports_dir}")
+    return 0 if res["ok"] else 1
+
+
+def _list_line(r: dict) -> str:
+    """One line of ``pentest-audit list`` (a code-trail event or a scan record)."""
+    if r.get("trail") == "code":
+        d = r.get("detail") or {}
+        return (f"#{r.get('seq', '?'):<5} {r.get('logged_at', '')[:19]:19}  {r.get('event', '?'):<16} "
+                f"{r.get('outcome', '?'):<9} {r.get('upload_id') or r.get('session_id') or '':<34} "
+                f"{(r.get('actor') or {}).get('sub', ''):<12} {r.get('client', {}).get('via', ''):<6} "
+                f"{d.get('job') or d.get('reason') or d.get('sha256') or ''}"[:200])
+    res = r.get("results") or {}
+    return (f"#{r.get('seq', '?'):<5} {r.get('finished_at', '')[:19]:19}  {r.get('outcome', '?'):<12} "
+            f"{r.get('session_id', ''):<34} {(r.get('actor') or {}).get('sub', ''):<16} "
+            f"{res.get('findings', '-'):>4} findings  {(r.get('target') or {}).get('url', '')}")
+
+
+def _acknowledge_cli(path: str, a: argparse.Namespace) -> int:
+    res = acknowledge_missing(path, hmac_key() or None, a.reports_dir, trail=a.trail, dry_run=a.dry_run)
+    if not res["ok"]:
+        print(f"{path}: not changed: {res['error']}")
+        for p in res.get("problems") or []:
+            print("  TAMPERED:", p)
+        return 1
+    for folder, versions in res["folders"].items():
+        print(f"  {folder}: {sum(len(v) for v in versions)} file(s) missing")
+    if not res["folders"]:
+        print(f"{path}: no missing report files to record")
+    elif a.dry_run:
+        print(f"{path}: would record {len(res['folders'])} folder(s) (dry run, nothing written)")
+    else:
+        print(f"{path}: recorded {len(res['folders'])} folder(s) as removed outside ScopeGuard "
+              f"({res['written']} record(s))")
+    return 0
 
 
 if __name__ == "__main__":

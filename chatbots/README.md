@@ -131,7 +131,9 @@ This one command starts three things, all on `127.0.0.1`:
 1. **the scanner** (pentest-agent) on a free port, allowing the hosts you passed (or
    `CHATBOT_ALLOW`), so it never clashes with a console you already run on 8765;
 2. **the chatbot backend**, which uses that scanner's MCP server as its tools;
-3. **the web page**, opened in your browser through a single-use launch link
+3. **the web page** (dark or light: the moon / sun button in its top bar and on the sign-in screen, kept in
+   this browser, the system setting by default; the same switch as the console), opened in your browser
+   through a single-use launch link
    (`http://127.0.0.1:8800/#code=<code>`, valid for 10 minutes); with user accounts the page then
    asks you to sign in with your account.
 

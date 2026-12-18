@@ -598,6 +598,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_archive_safety.py` | Uploaded archives: hostile entries are flagged and never extracted; only text files the analyzer reads are written, inside the extraction folder. |
 | `tests/test_asvs.py` | OWASP ASVS 5.0.0 mapping (scopeguard.asvs): the requirement table, rule / title / CWE mapping of every check, per-scan coverage, and the ASVS data in findings, reports, get_scan and the console. |
 | `tests/test_audit.py` | Audit log: hash chain, HMAC, report hashes, redaction, the graph's last node, server-side records for requests that never reach the graph, API and CLIs. |
+| `tests/test_audit_acknowledge.py` | Report folders deleted by hand: ``pentest-audit acknowledge-missing`` records them in the chain (audited, HMAC-chained), so ``verify --reports-dir`` passes; modified files stay flagged. |
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
 | `tests/test_bot_bypass.py` | Owner bypass headers for bot-protected sites: sent only to that host, only over https, never shown. |
