@@ -50,6 +50,7 @@ graph TD;
 	validate -.-> aggregate;
 	validate -.-> audit;
 	validate -.-> choose_scope;
+	auth_challenge -.-> auth_challenge;
 	subgraph sast
 	sast\3arun_sast(run_sast)
 	end

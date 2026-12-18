@@ -328,8 +328,18 @@ def test_websocket_timeout_continues_unauthenticated(monkeypatch):
     monkeypatch.setattr(settings, "auth_input_timeout_seconds", 0.3)
     fake = FakeGraph()
     msgs, _ = _scan(fake, monkeypatch, [])
-    assert fake.resumes == [{"action": "skip"}]
+    assert fake.resumes == [{"action": "skip", "skip_reason": "timeout", "waited_seconds": 0,
+                             "window_open": False}]
     assert any(m.get("event") == "input_timeout" for m in msgs)
+
+
+def test_websocket_offers_the_detected_view_and_takes_no_timeout_claim_from_a_client(monkeypatch):
+    fake = FakeGraph()
+    msgs, _ = _scan(fake, monkeypatch, [{"type": "auth_response", "action": "skip", "skip_reason": "timeout",
+                                         "waited_seconds": 300, "window_open": True}])
+    req = next(m for m in msgs if m["type"] == "input_required")["request"]
+    assert req["views"]["default"] == "mfa" and req["views"]["offered"] == ["mfa"]
+    assert fake.resumes == [{"action": "skip"}]  # a chosen skip: the timeout is only the server's to say
 
 
 # ----------------------------------------------------------------- the session reaches the scanner

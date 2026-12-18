@@ -6,7 +6,8 @@ This classifier gives every flag a level, so reports, the console and the chatbo
 
 * ``error``: something failed: a sign-in ("SSO login failed: ..."), a step, the sandbox, a guardrail.
 * ``warn``: coverage is reduced: no credentials for a login form, an unproven session, a sign-in
-  the window saw succeed whose session the scanner could not reuse, a
+  the window saw succeed whose session the scanner could not reuse, a sign-in pause nobody answered
+  in time, a
   role without a permission, rate limiting, a partial code scan.
 * ``note``: information about the scope: hosts outside it (not visited / not downloaded), an
   expected sandbox fallback, a sign-in the operator chose to skip, a code SAST tool that could not
@@ -31,6 +32,8 @@ RULES: tuple[tuple[str, str], ...] = (
     (NOTE, r"^signed in: you signed in to the website"),
     # the sign-in window saw you signed in; only the scanner could not reuse the session: reduced coverage
     (WARN, r"^sign-in window: you signed in, but the scanner could not reuse"),
+    # nobody answered the sign-in pause in time (a choice nobody made, unlike a skip): reduced coverage
+    (WARN, r"^sign-in timed out:"),
     (ERROR, (r"\b(failed|crashed|violation)\b|not accepted|raised an error|safety stop|could not be written"
             r"|prompt injection|unreachable|refused")),
     (WARN, r"^login url .* outside the scan scope"),

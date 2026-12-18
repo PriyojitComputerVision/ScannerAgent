@@ -97,7 +97,11 @@ else's site is an attack on it, whatever the intent.
      call `submit_sign_in(scan_id, action="mfa_code", code=...)`. SSO: the user signs in in their own
      browser and the operator stores the session as a profile, then
      `submit_sign_in(scan_id, action="session", credentials=<profile>)`. Or `skip_sign_in(scan_id)` to
-     continue unauthenticated. No answer within `sign_in.timeout_seconds` = skip. Never ask for
+     continue unauthenticated. `sign_in.views.default` says which hand-over fits this site (`browser`:
+     a sign-in window opened on the agent's computer, tell the user to sign in there; `token`: a session
+     or jwt profile, e.g. when the site's API wants a bearer token; `mfa`) and `views.why` says why.
+     No answer within `sign_in.timeout_seconds` = the scan goes on unauthenticated with the warning
+     "Sign-in timed out" (tell the user; a skip they chose is only a note). Never ask for
      passwords or MFA seeds in the chat. `start_scan(pause_for_sign_in=false)` never pauses.
    - Each call returns `steps_completed`, so you can tell the user which step it is on (recon,
      dast, report, ...) instead of going silent. The code check, the website check and DAST run
@@ -113,7 +117,7 @@ else's site is an attack on it, whatever the intent.
 | Status | Meaning |
 | --- | --- |
 | `input_required` | Waits for a sign-in (see step 6). |
-| `completed` | The scan finished. `sign_in_result.outcome` says how signing in went, e.g. "SSO login failed: ...": report it. With `window_signed_in: true` the user did sign in in the window and only the scanner could not reuse the session (a warning with the reason, e.g. hand over the bearer token next time); a skipped sign-in is only a note. |
+| `completed` | The scan finished. `sign_in_result.outcome` says how signing in went, e.g. "SSO login failed: ...": report it. With `window_signed_in: true` the user did sign in in the window and only the scanner could not reuse the session (a warning with the reason, e.g. hand over the bearer token next time); a skipped sign-in is only a note; `timed_out: true` = nobody signed in in time (a warning). |
 | `refused` | A guardrail stopped it before any request was sent. Explain the reason. |
 | `failed` | The scan crashed. `error` is a fixed text (internal details stay in the server log); tell the user and offer to start it again. |
 | `cancelled` | Stopped with `cancel_scan`. |

@@ -454,7 +454,10 @@ async def test_no_answer_in_time_means_skip(pausing, monkeypatch):
     svc = mcp_mod.service()
     run = await svc.start_scan("https://app.example.com/", authorization_confirmed=True, profile="quick")
     await asyncio.wait({run.task}, timeout=5)
-    assert pausing.resumed == {"action": "skip"} and run.status == "completed"
+    # a skip nobody chose: marked as a timeout (a warning in the report, not the "skipped" note)
+    assert pausing.resumed["action"] == "skip" and pausing.resumed["skip_reason"] == "timeout"
+    assert pausing.resumed["window_open"] is False and run.status == "completed"
+    assert any(n["event"] == "input_timeout" for n in run.notices)
 
 
 def test_answers_are_validated_like_the_websocket():
