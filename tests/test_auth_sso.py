@@ -466,8 +466,10 @@ def test_answers_are_validated_like_the_websocket():
     assert HumanAuthResponse.model_validate({"action": "skip"}).action == "skip"
 
 
-def _fake_window(monkeypatch, result, delay=0.3):
-    """The sign-in window (tools/browser_signin.py) without a browser: returns ``result`` after ``delay``."""
+def _fake_window(monkeypatch, result, delay=0.3, gate=None):
+    """The sign-in window (tools/browser_signin.py) without a browser: returns ``result`` after ``delay``,
+    or, with ``gate`` (a threading.Event), once the test has set it: a fixed delay races the test's own
+    get_scan under load (the window could answer before the test saw the pause)."""
     import time
 
     from pentest_agent.tools import browser_signin
@@ -476,7 +478,10 @@ def _fake_window(monkeypatch, result, delay=0.3):
 
     def capture(login_url, target_url, timeout, cancel):
         seen["url"], seen["cancel"] = login_url, cancel
-        time.sleep(delay)
+        if gate is not None:
+            gate.wait(30)
+        else:
+            time.sleep(delay)
         return result
     monkeypatch.setattr(browser_signin, "available", lambda: (True, ""))
     monkeypatch.setattr(browser_signin, "capture", capture)
@@ -495,12 +500,19 @@ async def _until_done(scan_id):
 async def test_mcp_scan_opens_a_sign_in_window_and_resumes_with_the_captured_session(pausing, monkeypatch):
     from pentest_agent.tools import browser_signin
 
-    seen = _fake_window(monkeypatch, browser_signin.Capture(True, {"sid": "abc12345"}, "captured", "msedge"))
+    import threading
+
+    signed_in = threading.Event()  # the user signs in only after the test has seen the pause
+    seen = _fake_window(monkeypatch, browser_signin.Capture(True, {"sid": "abc12345"}, "captured", "msedge"),
+                        gate=signed_in)
     started = await _call("start_scan", {"target_url": "https://app.example.com/", "authorization_confirmed": True,
                                          "profile": "quick"})
-    waiting = await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
-    assert waiting["status"] == "input_required" and waiting["sign_in"]["sign_in_window"] is True
-    assert "sign-in window opened" in waiting["next_step"]
+    try:
+        waiting = await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
+        assert waiting["status"] == "input_required" and waiting["sign_in"]["sign_in_window"] is True
+        assert "sign-in window opened" in waiting["next_step"]
+    finally:
+        signed_in.set()
     done = await _until_done(started["scan_id"])
     assert done["status"] == "completed" and seen["url"] == "https://app.example.com/login"
     assert pausing.resumed == {"action": "session", "vault": True}  # the captured cookie went through the vault
