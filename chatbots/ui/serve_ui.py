@@ -88,6 +88,36 @@ FILES = {  # whitelist: URL path -> (file, content type)
     "/ui/favicon.png": (FAVICON, "image/png"),  # the error pages use the console's paths
     "/ui/error.css": (ERROR_DIR.parent / "error.css", "text/css; charset=utf-8"),
 }
+# Cache busting, as on the console (web_ui.versioned_html): every asset link in a served page gets
+# ?v=<the file's SHA-256, 12 hex>, so a new favicon or app.js has a new URL and browsers load it at once
+# (browsers keep favicons in their own store, keyed by URL, whatever Cache-Control says).
+VERSIONED_ASSETS = tuple(p for p in FILES if p not in ("/", "/favicon.ico"))
+_VERSION_CACHE: dict[Path, tuple[tuple[int, int], str]] = {}
+
+
+def asset_version(path: Path) -> str:
+    """The first 12 hex digits of the file's SHA-256 (recomputed when its size or mtime changes)."""
+    try:
+        st = path.stat()
+    except OSError:
+        return "0"
+    stamp = (st.st_size, st.st_mtime_ns)
+    cached = _VERSION_CACHE.get(path)
+    if cached is None or cached[0] != stamp:
+        cached = (stamp, hashlib.sha256(path.read_bytes()).hexdigest()[:12])
+        _VERSION_CACHE[path] = cached
+    return cached[1]
+
+
+def versioned_html(body: bytes) -> bytes:
+    """``"/app.js"`` -> ``"/app.js?v=<hash>"`` for every asset of FILES named in the page."""
+    for url in VERSIONED_ASSETS:
+        quoted = f'"{url}"'.encode()
+        if quoted in body:
+            body = body.replace(quoted, f'"{url}?v={asset_version(FILES[url][0])}"'.encode())
+    return body
+
+
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 COOKIE = "sg_chatbot"
@@ -577,7 +607,8 @@ def make_handler(state: State):
 
         def _json(self, code: int, body: dict) -> None:
             if self._wants_page(code) and ERROR_PAGES[code].is_file():
-                page = ERROR_PAGES[code].read_bytes().replace(b"Back to the console", b"Back to the chat")
+                page = versioned_html(ERROR_PAGES[code].read_bytes().replace(b"Back to the console",
+                                                                             b"Back to the chat"))
                 self._headers(code, "text/html; charset=utf-8", len(page))
                 if self.command == "GET":
                     self.wfile.write(page)
@@ -895,6 +926,8 @@ def make_handler(state: State):
             if u.path in FILES:  # the page itself holds no data: every /api/ call needs the session cookie
                 path, ctype = FILES[u.path]
                 data = path.read_bytes()
+                if ctype.startswith("text/html"):  # the page: its asset links carry the files' versions
+                    data = versioned_html(data)
                 self._headers(200, ctype, len(data))
                 self.wfile.write(data)
                 return

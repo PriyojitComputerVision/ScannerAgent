@@ -191,7 +191,10 @@ and API authentication stays on:
 
 Reloading the page keeps the session. After a restart, open the new link the server prints.
 Replace `src/pentest_agent/webui/favicon/favicon.png` to change the tab icon and the top-left logo
-(served at `/ui/favicon.png` and `/favicon.ico`, read from disk on each request). In Docker the
+(served at `/ui/favicon.png` and `/favicon.ico`, read from disk on each request). Every asset link in the
+page carries the file's version (`/ui/favicon.png?v=<hash>`, the first 12 hex digits of its SHA-256), so a
+changed icon, script or style shows at once: browsers keep tab icons in their own cache, keyed by URL, and a
+new URL is the only thing that refreshes them. The MCP chat page does the same. In Docker the
 server runs with `--no-browser --no-target`.
 
 ### MCP and A2A: other agents and coding assistants
@@ -556,7 +559,13 @@ CLI writes them too): the workbook has the sheets Summary (key facts, severity c
 (one row per finding, most severe first, with severity, CWE, ASVS, framework ids, URL, evidence and fix; header
 frozen, filters on), Sources and About; the CSV holds the same findings table (UTF-8 with BOM, so Excel opens
 it as is). Cells hold text only, never formulas: a value from the scanned site that starts with `=`, `+`,
-`-`, `@` or a tab is prefixed with `'` (CSV/formula injection, CWE-1236).
+`-`, `@` or a tab is prefixed with `'` (CSV/formula injection, CWE-1236). Every cell has a border, headers
+and the title a bold navy one, severities are coloured badges (the Word and PDF colours) and rows are striped.
+The Summary sheet ends with the **About the author** box (bold green border, the author's photo, clickable
+links), and the About sheet repeats it.
+
+**Word report**: every table has a bold navy outer border and thin inner lines, data tables are striped, and the
+About the author section is a framed box with the photo beside the name, text and links.
 
 **Logo and About the author**: the HTML report shows the logo (the author's photo, the console favicon) at the
 top, embedded as a `data:` image (the report viewers allow inline images only, `img-src data:`); the Word
@@ -1827,7 +1836,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.24** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.25** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1997,7 +2006,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

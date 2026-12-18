@@ -52,6 +52,10 @@ ACCENT = "1F3A5F"
 MUTED = "5B6475"
 CODE_FILL = "F3F4F6"
 HEAD_FILL = "E8EDF3"
+ZEBRA = "F5F7FA"        # every second row of a data table
+LINE = "8A94A6"         # inner table lines
+ABOUT_LINE = "2FD6A3"   # the About box's border (the console's accent green)
+ABOUT_FILL = "EAF7F2"
 
 _INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
 
@@ -106,6 +110,36 @@ def _para_shade_border(paragraph, fill: str, border: str = "D1D5DB") -> None:
     p_pr.append(shd)
 
 
+def _table_borders(table, color: str = ACCENT, size: int = 12, inner: str = LINE, inner_size: int = 4) -> None:
+    """Bold outer border (``size`` eighths of a point; 12 = 1.5 pt) and thin inner lines."""
+    OxmlElement, qn = _ox()
+    tbl_pr = table._tbl.tblPr
+    for old in tbl_pr.findall(qn("w:tblBorders")):
+        tbl_pr.remove(old)
+    borders = OxmlElement("w:tblBorders")
+    for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
+        outer = side in ("top", "left", "bottom", "right")
+        el = OxmlElement(f"w:{side}")
+        el.set(qn("w:val"), "single")
+        el.set(qn("w:sz"), str(size if outer else inner_size))
+        el.set(qn("w:space"), "0")
+        el.set(qn("w:color"), color if outer else inner)
+        borders.append(el)
+    # schema order (CT_TblPr): tblBorders comes before shd / tblLayout / tblCellMar / tblLook
+    later = [tbl_pr.find(qn(f"w:{name}")) for name in ("shd", "tblLayout", "tblCellMar", "tblLook",
+                                                       "tblCaption", "tblDescription")]
+    first_later = next((el for el in later if el is not None), None)
+    if first_later is not None:
+        first_later.addprevious(borders)
+    else:
+        tbl_pr.append(borders)
+
+
+def _has_borders(table) -> bool:
+    _OxmlElement, qn = _ox()
+    return table._tbl.tblPr.find(qn("w:tblBorders")) is not None
+
+
 def _cell_margins(table, top=60, bottom=60, left=100, right=100) -> None:
     OxmlElement, qn = _ox()
     tbl_pr = table._tbl.tblPr
@@ -115,7 +149,11 @@ def _cell_margins(table, top=60, bottom=60, left=100, right=100) -> None:
         el.set(qn("w:w"), str(v))
         el.set(qn("w:type"), "dxa")
         mar.append(el)
-    tbl_pr.append(mar)
+    look = tbl_pr.find(qn("w:tblLook"))  # schema order: tblCellMar before tblLook
+    if look is not None:
+        look.addprevious(mar)
+    else:
+        tbl_pr.append(mar)
 
 
 def _repeat_header(row) -> None:
@@ -472,9 +510,11 @@ def _docx_table(b: _Builder, header: Sequence[str], rows: list[list[str]], width
         r.font.color.rgb = b.RGB.from_string("FFFFFF")
         r.font.size = b.Pt(9)
     _repeat_header(t.rows[0])
-    for row in rows:
+    for i, row in enumerate(rows):
         cells = t.add_row().cells
         for cell, text in zip(cells, row, strict=True):
+            if i % 2:
+                _shade(cell, ZEBRA)
             cell.paragraphs[0].add_run(_clean(text)).font.size = b.Pt(8.5)
     for row in t.rows:
         for cell, w in zip(row.cells, widths, strict=True):
@@ -670,18 +710,36 @@ def _docx_blocked(b: _Builder, blocked: list[str]) -> None:
 
 
 def _docx_about(b: _Builder) -> None:
-    """The "About the author" section: photo, name, text and links (fixed: branding)."""
+    """The "About the author" section: a box with a bold green border, the photo on the left and the
+    name, text and links on the right (fixed text: branding)."""
     b.doc.add_heading(branding.ABOUT_HEADING, level=2)
     logo = branding.logo_path()
+    box = b.doc.add_table(rows=1, cols=2 if logo is not None else 1)
+    _table_borders(box, ABOUT_LINE, size=18, inner=ABOUT_LINE, inner_size=0)
+    _cell_margins(box, 120, 120, 140, 140)
+    _keep_row_together(box.rows[0])
+    cells = box.rows[0].cells
+    for cell in cells:
+        _shade(cell, ABOUT_FILL)
     if logo is not None:
-        b.para(space_after=4).add_run().add_picture(str(logo), width=b.Cm(1.8))
-    b.para(branding.AUTHOR, bold=True, size=10.5, space_after=2)
-    b.para(branding.ABOUT_TEXT, size=9.5, space_after=4)
-    lp = b.para(space_after=8)
+        cells[0].width = b.Cm(3.2)
+        cells[1].width = b.Cm(13.8)
+        b._tight(cells[0].paragraphs[0]).add_run().add_picture(str(logo), width=b.Cm(2.6))
+    text = cells[-1]
+    name = b._tight(text.paragraphs[0]).add_run(branding.AUTHOR)
+    name.bold = True
+    name.font.size = b.Pt(12)
+    name.font.color.rgb = b.RGB.from_string(ACCENT)
+    about = text.add_paragraph()
+    about.paragraph_format.space_before = b.Pt(4)
+    about.add_run(branding.ABOUT_TEXT).font.size = b.Pt(9.5)
+    links = text.add_paragraph()
+    links.paragraph_format.space_before = b.Pt(4)
     for i, (label, url) in enumerate(branding.ABOUT_LINKS):
         if i:
-            lp.add_run("  ·  ")
-        b.link_or_text(lp, url, label, size=9.5)
+            links.add_run("  ·  ")
+        b.link_or_text(links, url, label, size=9.5)
+    b.para(space_after=6)
 
 
 def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[str, str]],
@@ -740,6 +798,9 @@ def build_docx(path: str | Path, *, title: str, target: str, meta: list[tuple[st
     note = b.para(REPORT_NOTE, bold=True, color=ACCENT, size=9.5, space_after=0)
     _para_shade_border(note, "F3F5F9", border="2FD6A3")
 
+    for table in doc.tables:  # bold navy outer border, thin inner lines (the About box has its own)
+        if not _has_borders(table):
+            _table_borders(table)
     b.header_footer(f"Security report · {target}")
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
