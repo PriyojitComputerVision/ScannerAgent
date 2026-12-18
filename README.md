@@ -1,11 +1,11 @@
 # pentest-agent (ScopeGuard)
 
-Autonomous, guard-railed **web security scanner agent**. Orchestrated by LangGraph, optional Groq LLM,
-exposed over a WebSocket. **No OWASP ZAP, no Java**: all scanning is pure Python and runs in a
-Docker-free sandbox; code checks and uploaded code run in Kubernetes Jobs (a Dockerfile is provided only
+Autonomous, guard-railed **web security scanner agent** (pure-Python DAST/SAST, Docker-free sandbox)
+orchestrated with LangGraph + Groq or OpenRouter, exposed over a WebSocket, MCP and A2A. **No OWASP ZAP,
+no Java**: all scanning is pure Python and runs in a Docker-free sandbox; code checks and uploaded code run in Kubernetes Jobs (a Dockerfile is provided only
 to package test -> drift check -> server).
 
-> Authorization is mandatory. Only scan systems you own or are explicitly authorized to test.
+> Authorization is mandatory. For use **ONLY** against targets you own or are explicitly authorized to test.
 
 Every finding is mapped to the **OWASP ASVS 5.0** requirements it fails, and every report shows the scan's ASVS
 coverage per level (see [OWASP ASVS 5.0 mapping](#owasp-asvs-50-mapping) and [docs/ASVS.md](docs/ASVS.md)), and is
