@@ -1373,8 +1373,9 @@ redirected https://app.example.com/account to its sign-in page" (every rejection
 came from). It is in the report (the **Sign-in** row of md/html/docx/pdf), `get_scan.sign_in_result`, the
 A2A task's last message and the console log; failures are red flags too. A 401/403 counts against the
 session only when a visitor without it is let in: the site's bot protection answering the scanner
-is reported as such. A page that turns everybody away (with the session or without it, such as an admin
-page your account has no rights to) proves nothing either way: when another page accepted the session you
+is reported as such. A page that turns everybody away, with the session or without it (any page your
+account may not open: an admin area, a members-only or paid page, another account's data), proves nothing
+either way: when another page accepted the session you
 are signed in, with a note naming that page; only when every page checked turns everybody away does it say
 "the session made no difference there". The sign-in window does not count a page that answers 401/403 in
 the window itself as signed in: it waits for a page of the site you can open.

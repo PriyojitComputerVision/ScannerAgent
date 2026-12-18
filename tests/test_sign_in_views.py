@@ -198,14 +198,14 @@ def test_a_page_that_answers_403_in_the_window_is_not_signed_in(monkeypatch):
     import time
 
     monkeypatch.setattr(browser_signin, "POLL_SECONDS", 0)
-    admin = "https://app.example.com/admin"
-    context = _Context(_Page(admin), {"sid": "new"})
+    members = "https://app.example.com/members"  # any page the account may not open
+    context = _Context(_Page(members), {"sid": "new"})
     hosts = browser_signin._site_hosts(TARGET)
     deadline = time.monotonic() + 0.2
     result = browser_signin._wait_signed_in(context, hosts, "/login", deadline, None, "msedge",
-                                            ({}, set()), {admin: 403})
-    assert not result.ok and result.timed_out and result.detail.count("/admin answered HTTP 403 in the window")
+                                            ({}, set()), {members: 403})
+    assert not result.ok and result.timed_out and result.detail.count("/members answered HTTP 403 in the window")
     # the same page answering 200: signed in
     result = browser_signin._wait_signed_in(context, hosts, "/login", time.monotonic() + 5, None, "msedge",
-                                            ({}, set()), {admin: 200})
+                                            ({}, set()), {members: 200})
     assert result.ok and result.cookies == {"sid": "new"}
