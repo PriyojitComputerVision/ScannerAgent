@@ -430,28 +430,45 @@ def _bundle_is_source(zf: zipfile.ZipFile, info: zipfile.ZipInfo,
         return False, "not a readable zip"
     if not entries:
         return False, "empty"
+    too_big = _bundle_too_big(entries)
+    if too_big:
+        return False, too_big
+    for e in entries:
+        why = _bundle_entry_problem(zf, inner, e, by_size)
+        if why:
+            return False, why
+    return True, ""
+
+
+def _bundle_too_big(entries: list[zipfile.ZipInfo]) -> str:
+    """Why the bundle is not compared at all ("" when it is)."""
     if len(entries) > MAX_BUNDLE_FILES:
-        return False, f"more than {MAX_BUNDLE_FILES} files; not compared"
+        return f"more than {MAX_BUNDLE_FILES} files; not compared"
     if sum(max(0, e.file_size) for e in entries) > MAX_BUNDLE_BYTES:
-        return False, f"unpacks to more than {MAX_BUNDLE_BYTES // 1048576} MB; not compared"
+        return f"unpacks to more than {MAX_BUNDLE_BYTES // 1048576} MB; not compared"
     from scopeguard.codecheck import is_model_weight
 
     if any(is_model_weight(e.filename) for e in entries):
-        return False, "contains model weight files; they are not read, so it was not compared"
-    for e in entries:
-        name = normalize_entry(e.filename)
-        if name is None or e.flag_bits & 0x1 or _BIDI.search(name) or _CTRL.search(name):
-            return False, "an entry is encrypted or has an unsafe name"
-        copies = [(r, i) for r, i in by_size.get(e.file_size, []) if r == name or r.endswith("/" + name)]
-        if not copies:
-            return False, f"{_display(name)[:120]} is not in the upload as source"
-        try:
-            digest = _sha256(inner, e)
-            if not any(_sha256(zf, i) == digest for _, i in copies):
-                return False, f"{_display(name)[:120]} differs from the source copy"
-        except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, EOFError):
-            return False, "an entry could not be read"
-    return True, ""
+        return "contains model weight files; they are not read, so it was not compared"
+    return ""
+
+
+def _bundle_entry_problem(zf: zipfile.ZipFile, inner: zipfile.ZipFile, e: zipfile.ZipInfo,
+                          by_size: dict[int, list[tuple[str, zipfile.ZipInfo]]]) -> str:
+    """Why one file of the bundle is not a copy of the upload's source ("" when it is)."""
+    name = normalize_entry(e.filename)
+    if name is None or e.flag_bits & 0x1 or _BIDI.search(name) or _CTRL.search(name):
+        return "an entry is encrypted or has an unsafe name"
+    copies = [(r, i) for r, i in by_size.get(e.file_size, []) if r == name or r.endswith("/" + name)]
+    if not copies:
+        return f"{_display(name)[:120]} is not in the upload as source"
+    try:
+        digest = _sha256(inner, e)
+        if not any(_sha256(zf, i) == digest for _, i in copies):
+            return f"{_display(name)[:120]} differs from the source copy"
+    except (zipfile.BadZipFile, OSError, ValueError, RuntimeError, EOFError):
+        return "an entry could not be read"
+    return ""
 
 
 class _SizeMismatch(Exception):

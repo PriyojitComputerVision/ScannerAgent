@@ -405,14 +405,7 @@ class ScopedClient:
         if self.delay:
             time.sleep(self.delay)
 
-        hdrs = {"User-Agent": USER_AGENT, "Accept": "text/html,application/json,*/*"}
-        hdrs.update(self._credentials(url))
-        hdrs.update(bypass.headers_for(url, self.bypass_headers))
-        for k, v in (headers or {}).items():
-            if k.lower() in ("authorization", "cookie") and self._plain_http_blocked(url):
-                continue  # never a credential over plain http while the target is https
-            hdrs[k] = v
-        req = urllib.request.Request(url, method=method, headers=hdrs)
+        req = urllib.request.Request(url, method=method, headers=self._request_headers(url, headers))
         resp_obj = None
         try:
             resp_obj = self._opener.open(req, timeout=self.timeout)
@@ -424,22 +417,9 @@ class ScopedClient:
             return Response(url=url, error=f"{type(e).__name__}: {e}"[:200], refused=refused)
         self.answered += 1  # an HTTP answer (any status): the target is up
 
-        dropped = ""
         try:
             h = resp_obj.headers
-            raw = b""
-            if method != "HEAD":
-                # Never download files: attachments and binary types are not read at
-                # all; unknown types are sniffed (small prefix) and dropped if binary.
-                mode, why = contentpolicy.body_policy(h.get("Content-Type"), h.get("Content-Disposition"),
-                                                      h.get("Content-Encoding"))
-                if mode == "drop":
-                    dropped = why
-                else:
-                    limit = min(self.max_bytes, contentpolicy.SNIFF_BYTES) if mode == "sniff" else self.max_bytes
-                    raw = resp_obj.read(limit + 1)[:limit]
-                    if contentpolicy.looks_binary(raw):
-                        raw, dropped = b"", f"binary body ({why or 'file signature'})"
+            raw, dropped = (b"", "") if method == "HEAD" else self._read_body(resp_obj)
             headers_lc = {k.lower(): v for k, v in h.items()}
             cookies = h.get_all("Set-Cookie") or []
             status = int(getattr(resp_obj, "status", None) or resp_obj.getcode() or 0)
@@ -460,6 +440,31 @@ class ScopedClient:
             self.dropped.append((url, dropped))
         return Response(url=url, status=status, headers=headers_lc, set_cookies=cookies, body=body,
                         dropped=dropped)
+
+    def _request_headers(self, url: str, headers: dict | None) -> dict:
+        """Our headers, the scan's credentials (https only), the owner's bypass header, then the caller's."""
+        hdrs = {"User-Agent": USER_AGENT, "Accept": "text/html,application/json,*/*"}
+        hdrs.update(self._credentials(url))
+        hdrs.update(bypass.headers_for(url, self.bypass_headers))
+        for k, v in (headers or {}).items():
+            if k.lower() in ("authorization", "cookie") and self._plain_http_blocked(url):
+                continue  # never a credential over plain http while the target is https
+            hdrs[k] = v
+        return hdrs
+
+    def _read_body(self, resp_obj) -> tuple[bytes, str]:
+        """(body, why it was dropped). Never download files: attachments and binary types are not read
+        at all; unknown types are sniffed (small prefix) and dropped if binary."""
+        h = resp_obj.headers
+        mode, why = contentpolicy.body_policy(h.get("Content-Type"), h.get("Content-Disposition"),
+                                              h.get("Content-Encoding"))
+        if mode == "drop":
+            return b"", why
+        limit = min(self.max_bytes, contentpolicy.SNIFF_BYTES) if mode == "sniff" else self.max_bytes
+        raw = resp_obj.read(limit + 1)[:limit]
+        if contentpolicy.looks_binary(raw):
+            return b"", f"binary body ({why or 'file signature'})"
+        return raw, ""
 
     def get(self, url, headers=None):
         return self.request("GET", url, headers)
@@ -671,14 +676,7 @@ class Scanner:
             if up.urlparse(url).path.lower().endswith(STATIC_EXT) or contentpolicy.is_file_link(url):
                 continue  # never request links to files (downloads, media, archives, ...)
             try:
-                resp = self.client.get(url)
-                # A page that did not answer (or answered 502/503/504) is retried up to PAGE_RETRIES
-                # times with a growing pause, still within the request budget.
-                for attempt in range(PAGE_RETRIES):
-                    if resp.refused or not (resp.error or resp.status in (502, 503, 504)):
-                        break  # answered, or refused (nothing listens: retrying cannot help)
-                    self._sleep(PAGE_RETRY_DELAY * (2 ** attempt))
-                    resp = self.client.get(url)
+                resp = self._get_page(url)
             except BudgetExceeded as e:
                 self.red_flags.append(str(e))
                 break
@@ -698,26 +696,45 @@ class Scanner:
                 else:
                     self.blocked.add(nxt)
             if resp.is_html:
-                p = _PageParser()
-                with contextlib.suppress(Exception):  # malformed html must never crash a scan
-                    p.feed(resp.body)
-                page.scripts = [_norm(up.urljoin(url, s)) for s in p.script_src]
-                page.inline_scripts = p.inline_scripts
-                for href in p.links:
-                    if href.startswith(("javascript:", "mailto:", "tel:", "#")):
-                        continue
-                    absu = _norm(up.urljoin(url, href))
-                    if self.client.in_scope(absu):
-                        queue.append(absu)
-                    else:
-                        self._record_external(absu)
-                page.links = p.links
-                for form in p.forms:
-                    form["action_abs"] = _norm(up.urljoin(url, form["action"] or url))
-                    if not self.client.in_scope(form["action_abs"]):
-                        self._record_external(form["action_abs"])
-                page.forms = p.forms
+                queue.extend(self._read_page(page))
             self.pages.append(page)
+
+    def _get_page(self, url: str) -> Response:
+        """GET one page; one that did not answer (or answered 502/503/504) is retried up to PAGE_RETRIES
+        times with a growing pause, still within the request budget."""
+        resp = self.client.get(url)
+        for attempt in range(PAGE_RETRIES):
+            if resp.refused or not (resp.error or resp.status in (502, 503, 504)):
+                break  # answered, or refused (nothing listens: retrying cannot help)
+            self._sleep(PAGE_RETRY_DELAY * (2 ** attempt))
+            resp = self.client.get(url)
+        return resp
+
+    def _read_page(self, page: Page) -> list[str]:
+        """Scripts, links and forms of an HTML page; returns the in-scope links to crawl next
+        (out-of-scope links and form actions are recorded, never fetched)."""
+        url = page.url
+        p = _PageParser()
+        with contextlib.suppress(Exception):  # malformed html must never crash a scan
+            p.feed(page.resp.body)
+        page.scripts = [_norm(up.urljoin(url, s)) for s in p.script_src]
+        page.inline_scripts = p.inline_scripts
+        nxt = []
+        for href in p.links:
+            if href.startswith(("javascript:", "mailto:", "tel:", "#")):
+                continue
+            absu = _norm(up.urljoin(url, href))
+            if self.client.in_scope(absu):
+                nxt.append(absu)
+            else:
+                self._record_external(absu)
+        page.links = p.links
+        for form in p.forms:
+            form["action_abs"] = _norm(up.urljoin(url, form["action"] or url))
+            if not self.client.in_scope(form["action_abs"]):
+                self._record_external(form["action_abs"])
+        page.forms = p.forms
+        return nxt
 
     # ---- passive ---------------------------------------------------------
     def passive(self):

@@ -134,21 +134,8 @@ def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
     """Append the scan's tamper-evident audit record (scopeguard.audit). No secrets:
     the bearer token is recorded only as 'provided'."""
     res = ctx.get("res") or {}
-    findings = [f for f in res.get("findings") or [] if isinstance(f, dict)]
-    by_sev = {s: 0 for s in ("critical", "high", "medium", "low", "info")}
-    for f in findings:
-        if f.get("severity") in by_sev:
-            by_sev[f["severity"]] += 1
-    coverage = res.get("attack_summary") or {}
-    report = None
-    if ctx.get("paths"):
-        files = {Path(p).name: audit.file_sha256(p) for p in ctx["paths"].values()}
-        report = {"folder": Path(next(iter(ctx["paths"].values()))).parent.name,
-                  "files": {k: v for k, v in files.items() if v}}
-    try:
-        user = getpass.getuser()
-    except Exception:  # noqa: BLE001 - no user name available
-        user = "unknown"
+    report = _report_record(ctx.get("paths"))
+    user = _cli_user()
     finished = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     record = {
         "event": "scan",
@@ -166,13 +153,7 @@ def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
         "duration_s": round((dt.datetime.fromisoformat(finished) - dt.datetime.fromisoformat(started))
                             .total_seconds(), 1),
         "steps": {},
-        "results": {
-            "findings": len(findings), "by_severity": by_sev,
-            "pages_crawled": len(res.get("crawled_pages") or []),
-            "external_links_blocked": len(res.get("external_links_blocked") or []),
-            "downloads_refused": int((coverage.get(_DOWNLOADS_REFUSED) or {}).get("tested", 0)),
-            "red_flags": [audit.scrub(r, 200) for r in res.get("red_flags") or []][:10],
-        },
+        "results": _results_record(res),
         "config": {"sandbox": "process", "block_private_targets": bool(ctx.get("block_private"))},
         "report": report,
     }
@@ -181,6 +162,38 @@ def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
         print(f"Audit record #{entry['seq']} written to {audit.log_path()}")
     except Exception as exc:  # noqa: BLE001 - never hide the scan result behind an audit error
         print(f"WARNING: could not write the audit record: {exc}", file=sys.stderr)
+
+
+def _report_record(paths: dict | None) -> dict | None:
+    """The report folder and each file's SHA-256 (None when no report was written)."""
+    if not paths:
+        return None
+    files = {Path(p).name: audit.file_sha256(p) for p in paths.values()}
+    return {"folder": Path(next(iter(paths.values()))).parent.name, "files": {k: v for k, v in files.items() if v}}
+
+
+def _cli_user() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001 - no user name available
+        return "unknown"
+
+
+def _results_record(res: dict) -> dict:
+    """Counts only: findings per severity, pages, blocked links, refused downloads, scrubbed red flags."""
+    findings = [f for f in res.get("findings") or [] if isinstance(f, dict)]
+    by_sev = {s: 0 for s in ("critical", "high", "medium", "low", "info")}
+    for f in findings:
+        if f.get("severity") in by_sev:
+            by_sev[f["severity"]] += 1
+    coverage = res.get("attack_summary") or {}
+    return {
+        "findings": len(findings), "by_severity": by_sev,
+        "pages_crawled": len(res.get("crawled_pages") or []),
+        "external_links_blocked": len(res.get("external_links_blocked") or []),
+        "downloads_refused": int((coverage.get(_DOWNLOADS_REFUSED) or {}).get("tested", 0)),
+        "red_flags": [audit.scrub(r, 200) for r in res.get("red_flags") or []][:10],
+    }
 
 
 def main(argv=None) -> int:
@@ -199,7 +212,7 @@ def main(argv=None) -> int:
             _audit_cli(ctx, rc, started)
 
 
-def _main(argv, ctx: dict) -> int:
+def _cli_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="scopeguard", formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Guard-railed web scanner (stdlib only): DAST + JavaScript SAST in a sandboxed worker. "
@@ -221,6 +234,11 @@ def _main(argv, ctx: dict) -> int:
     ap.add_argument("--serve", action="store_true",
                     help="after the scan (or alone) serve reports at http://127.0.0.1:PORT/")
     ap.add_argument("--port", type=int, default=8000, help="port for --serve (default 8000)")
+    return ap
+
+
+def _main(argv, ctx: dict) -> int:
+    ap = _cli_parser()
     a = ap.parse_args(argv)
 
     if a.serve and not a.simulate and not a.url:
@@ -229,58 +247,10 @@ def _main(argv, ctx: dict) -> int:
 
     ctx.update(target=a.url or "simulated target", profile=a.profile, allow=list(a.allow), bearer=bool(a.bearer),
                mode="simulated" if a.simulate else "live")
-    if a.simulate:
-        with SimulatedTarget() as t:
-            print(f"[sim] vulnerable target on {t.url} (loopback only)")
-            ctx["target"] = t.url
-            scan = {"target_url": t.url, "allowed_domains": [t.netloc], "profile": a.profile,
-                        "delay": 0.0, "bearer": None}
-            try:
-                res = run_sandboxed_scan(scan, wall_timeout=a.timeout)
-            except SandboxError as e:
-                print("SANDBOX ERROR:", e)
-                ctx["reason"] = f"sandbox error: {e}"
-                return 2
-            target, mode = t.url, "simulated"
-    else:
-        if not a.url:
-            ap.error("--url or --simulate required")
-        if not a.i_have_authorization:
-            print("Refusing: pass --i-have-authorization only for systems you own or may test.")
-            ctx["reason"] = "--i-have-authorization was not given"
-            return 3
-        p = up.urlparse(a.url)
-        if p.scheme not in ("http", "https") or not p.hostname:
-            ap.error("--url must be http(s)://host[:port]")
-        if git_reason := netpolicy.git_link_reason(a.url):
-            ap.error(f"--url: {git_reason.split(': ', 1)[0]}; scan the site's own address instead")
-        port = p.port or (443 if p.scheme == "https" else 80)
-        block_private = os.environ.get("BLOCK_PRIVATE_TARGETS", "").strip().lower() in ("1", "true", "yes")
-        ctx["block_private"] = block_private
-        for host in dict.fromkeys([p.hostname, *(up.urlparse("//" + d).hostname for d in a.allow)]):
-            if not host:
-                continue
-            try:
-                netpolicy.check_host(host, block_private=block_private)
-            except netpolicy.BlockedAddress as exc:
-                print(f"Refusing to scan {host}: {exc}. Scans never reach cloud metadata, "
-                      "link-local, multicast or reserved addresses.")
-                ctx["reason"] = f"network policy: {exc}"
-                return 5
-        if not _reachable(p.hostname, port):
-            print(f"Target not reachable: nothing is accepting connections on {p.hostname}:{port}.\n"
-                  "Start your application first (or check the URL/port), then re-run.")
-            ctx["reason"] = f"target not reachable on {p.hostname}:{port}"
-            return 4
-        scan = {"target_url": a.url, "allowed_domains": [p.netloc, *a.allow], "profile": a.profile,
-                    "bearer": a.bearer}
-        try:
-            res = run_sandboxed_scan(scan, wall_timeout=a.timeout, block_private=block_private)
-        except SandboxError as e:
-            print("SANDBOX ERROR:", e)
-            ctx["reason"] = f"sandbox error: {e}"
-            return 2
-        target, mode = a.url, "live"
+    done = _scan_simulated(a, ctx) if a.simulate else _scan_live(a, ap, ctx)
+    if isinstance(done, int):
+        return done
+    res, target, mode = done
 
     _print_summary(res)
     out = Path(a.out) / f"{mode}-{time.strftime('%Y%m%d%H%M%S')}"
@@ -295,6 +265,72 @@ def _main(argv, ctx: dict) -> int:
     if a.serve:
         serve_reports(a.out, a.port, f"{out.name}/")
     return rc
+
+
+def _scan_simulated(a, ctx: dict) -> tuple[dict, str, str] | int:
+    """--simulate: the built-in vulnerable app on loopback, scanned from the sandbox."""
+    with SimulatedTarget() as t:
+        print(f"[sim] vulnerable target on {t.url} (loopback only)")
+        ctx["target"] = t.url
+        scan = {"target_url": t.url, "allowed_domains": [t.netloc], "profile": a.profile,
+                "delay": 0.0, "bearer": None}
+        try:
+            res = run_sandboxed_scan(scan, wall_timeout=a.timeout)
+        except SandboxError as e:
+            print("SANDBOX ERROR:", e)
+            ctx["reason"] = f"sandbox error: {e}"
+            return 2
+        return res, t.url, "simulated"
+
+
+def _scan_live(a, ap: argparse.ArgumentParser, ctx: dict) -> tuple[dict, str, str] | int:
+    """--url: refused without --i-have-authorization, by the network policy or when nothing listens."""
+    if not a.url:
+        ap.error("--url or --simulate required")
+    if not a.i_have_authorization:
+        print("Refusing: pass --i-have-authorization only for systems you own or may test.")
+        ctx["reason"] = "--i-have-authorization was not given"
+        return 3
+    p = up.urlparse(a.url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        ap.error("--url must be http(s)://host[:port]")
+    if git_reason := netpolicy.git_link_reason(a.url):
+        ap.error(f"--url: {git_reason.split(': ', 1)[0]}; scan the site's own address instead")
+    port = p.port or (443 if p.scheme == "https" else 80)
+    block_private = os.environ.get("BLOCK_PRIVATE_TARGETS", "").strip().lower() in ("1", "true", "yes")
+    ctx["block_private"] = block_private
+    refused = _refused_host(p.hostname, a.allow, block_private, ctx)
+    if refused:
+        return refused
+    if not _reachable(p.hostname, port):
+        print(f"Target not reachable: nothing is accepting connections on {p.hostname}:{port}.\n"
+              "Start your application first (or check the URL/port), then re-run.")
+        ctx["reason"] = f"target not reachable on {p.hostname}:{port}"
+        return 4
+    scan = {"target_url": a.url, "allowed_domains": [p.netloc, *a.allow], "profile": a.profile,
+            "bearer": a.bearer}
+    try:
+        res = run_sandboxed_scan(scan, wall_timeout=a.timeout, block_private=block_private)
+    except SandboxError as e:
+        print("SANDBOX ERROR:", e)
+        ctx["reason"] = f"sandbox error: {e}"
+        return 2
+    return res, a.url, "live"
+
+
+def _refused_host(hostname: str | None, allow: list[str], block_private: bool, ctx: dict) -> int:
+    """5 when the target or an --allow host is a blocked address, else 0."""
+    for host in dict.fromkeys([hostname, *(up.urlparse("//" + d).hostname for d in allow)]):
+        if not host:
+            continue
+        try:
+            netpolicy.check_host(host, block_private=block_private)
+        except netpolicy.BlockedAddress as exc:
+            print(f"Refusing to scan {host}: {exc}. Scans never reach cloud metadata, "
+                  "link-local, multicast or reserved addresses.")
+            ctx["reason"] = f"network policy: {exc}"
+            return 5
+    return 0
 
 
 def _self_test(res: dict) -> int:

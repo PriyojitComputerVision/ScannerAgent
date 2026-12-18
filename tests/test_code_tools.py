@@ -155,6 +155,15 @@ def test_tools_find_issues_and_pip_audit_audits_only_pins(tools_on):
     assert {n: tools[n]["status"] for n in code_tools.TOOLS} == {
         "ruff": "ok", "mypy": "ok", "bandit": "ok", "radon": "ok", "semgrep": "not_installed",
         "codeql": "not_installed", "pip-audit": "ok", "pytest": "disabled"}
+    _assert_semgrep_is_a_note(out)
+    rules = {f["title"].split(":", 1)[0] for f in out["findings"]}
+    # the project's own [tool.ruff] select = [] is ignored (--isolated); pytest files are not analysed
+    assert {"RUFF_F401", "MYPY_ASSIGNMENT", "BANDIT_B602", "BANDIT_B506", "VULNERABLE_DEPENDENCY"} <= rules
+    assert not any("test_app" in (f["affected_url"] or "") for f in out["findings"])
+    _assert_pip_audit_got_only_pins(out, tools_on)
+
+
+def _assert_semgrep_is_a_note(out):
     # an enabled tool that is not installed (semgrep on Windows) is a note, never a red flag
     note = next(f for f in out["red_flags"] if "semgrep" in f)
     assert note.startswith("Code SAST tool semgrep could not run: semgrep is not installed")
@@ -162,10 +171,10 @@ def test_tools_find_issues_and_pip_audit_audits_only_pins(tools_on):
     assert "8 local rules" in note and "were not checked" in note
     from scopeguard import flag_levels
     assert flag_levels.level(note) == "note" and flag_levels.level("Code upload: " + note) == "note"
-    rules = {f["title"].split(":", 1)[0] for f in out["findings"]}
-    # the project's own [tool.ruff] select = [] is ignored (--isolated); pytest files are not analysed
-    assert {"RUFF_F401", "MYPY_ASSIGNMENT", "BANDIT_B602", "BANDIT_B506", "VULNERABLE_DEPENDENCY"} <= rules
-    assert not any("test_app" in (f["affected_url"] or "") for f in out["findings"])
+
+
+def _assert_pip_audit_got_only_pins(out, tools_on):
+    tools = out["tools"]
     # pip-audit got only our own name==version lines (unpinned flask is listed, not audited)
     req = next(text for tool, text, _ in tools_on if tool == "requirements")
     assert req == "jinja2==3.1.6\nrequests==2.19.0\n"

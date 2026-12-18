@@ -604,18 +604,7 @@ def run_job(stdin: bytes, *, cfg: K8sConfig, memory_mb: int, timeout: int, args:
         made = _run([*base, "create", "-f", "-"], input_=json.dumps(manifest).encode(), timeout=cfg.request_timeout + 10)
         if made.returncode != 0:
             raise K8sError(f"could not create the Job: {made.stderr.decode('utf-8', 'replace').strip()[-300:]}")
-        # Wait for the Job's pod to run (its container blocks on stdin until we attach).
-        while True:
-            pod = _job_pod(cfg, name)
-            problem = _waiting_problem(pod)
-            if problem:
-                raise K8sError(f"Job pod could not start ({problem}); check that the cluster can pull {cfg.image}")
-            phase = (pod.get("status") or {}).get("phase")
-            if phase in ("Running", "Succeeded", "Failed"):
-                break
-            if time.monotonic() > deadline:
-                raise K8sError("Job pod did not start before the deadline")
-            time.sleep(poll)
+        pod = _wait_for_pod(cfg, name, deadline, poll)
         pod_name = (pod.get("metadata") or {}).get("name", "")
         attach_timed_out = False
         try:
@@ -624,14 +613,7 @@ def run_job(stdin: bytes, *, cfg: K8sConfig, memory_mb: int, timeout: int, args:
                   timeout=max(5.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             attach_timed_out = True
-        term = None
-        while term is None and time.monotonic() < deadline:
-            pod = _job_pod(cfg, name)
-            term = _terminated(pod)
-            if term is None:
-                if not pod or (pod.get("status") or {}).get("reason") == "DeadlineExceeded":
-                    break
-                time.sleep(poll)
+        term = _wait_for_end(cfg, name, deadline, poll)
         logs = _run([*base, "logs", f"pod/{pod_name}", "-c", CONTAINER, f"--limit-bytes={MAX_LOG_BYTES}"],
                     timeout=cfg.request_timeout + 30)
         stdout = logs.stdout.decode("utf-8", "replace")
@@ -646,6 +628,33 @@ def run_job(stdin: bytes, *, cfg: K8sConfig, memory_mb: int, timeout: int, args:
         raise K8sError(f"kubectl failed: {exc.__class__.__name__}: {exc}") from exc
     finally:
         delete_job(cfg, name)
+
+
+def _wait_for_pod(cfg: K8sConfig, name: str, deadline: float, poll: float) -> dict:
+    """The Job's pod once it runs (its container blocks on stdin until we attach)."""
+    while True:
+        pod = _job_pod(cfg, name)
+        problem = _waiting_problem(pod)
+        if problem:
+            raise K8sError(f"Job pod could not start ({problem}); check that the cluster can pull {cfg.image}")
+        if (pod.get("status") or {}).get("phase") in ("Running", "Succeeded", "Failed"):
+            return pod
+        if time.monotonic() > deadline:
+            raise K8sError("Job pod did not start before the deadline")
+        time.sleep(poll)
+
+
+def _wait_for_end(cfg: K8sConfig, name: str, deadline: float, poll: float) -> dict | None:
+    """The pod's termination state, or None when it did not end before the deadline (or is gone)."""
+    while time.monotonic() < deadline:
+        pod = _job_pod(cfg, name)
+        term = _terminated(pod)
+        if term is not None:
+            return term
+        if not pod or (pod.get("status") or {}).get("reason") == "DeadlineExceeded":
+            return None
+        time.sleep(poll)
+    return None
 
 
 # --------------------------------------------------------------------------- bring-up
@@ -882,56 +891,75 @@ def bootstrap(cfg: K8sConfig, *, kind_cluster: str = "", manifests: str | None =
         return {"ready": False, "reason": "kubectl not found", "actions": actions}
     try:
         if not _api_ready(cfg):
-            if auto_start and kind_cluster:
-                outcome = _start_kind_node(kind_cluster, wait_seconds, cfg)
-                actions.append(f"kind node {kind_cluster}-control-plane: {outcome}")
-                if outcome.startswith(HALF_MADE_NODE) and auto_create and _kind():
-                    # left by an interrupted create: nothing in it, it can never serve; create it again
-                    _exec([_kind() or "kind", "delete", "cluster", "--name", kind_cluster], capture_output=True,
-                          timeout=120, check=False)
-                    actions.append(f"kind cluster {kind_cluster}: half-made node deleted")
-                    outcome = MISSING_NODE
-                if outcome.startswith(MISSING_NODE) and auto_create:
-                    outcome = _create_kind_cluster(kind_cluster, kind_config, cfg, wait_seconds)
-                    actions.append(f"kind cluster {kind_cluster}: {outcome}")
-                    if outcome == "created":
-                        outcome = "started"
-                if outcome != "started":
-                    return {"ready": False, "reason": f"Kubernetes API not reachable ({outcome})", "actions": actions}
-            else:
+            if not (auto_start and kind_cluster):
                 return {"ready": False, "reason": "Kubernetes API not reachable", "actions": actions}
+            outcome = _bring_kind_up(cfg, kind_cluster, auto_create, kind_config, wait_seconds, actions)
+            if outcome != "started":
+                return {"ready": False, "reason": f"Kubernetes API not reachable ({outcome})", "actions": actions}
         if auto_create and kind_cluster:
             calico = _ensure_calico(cfg, kind_cluster, cache_dir or DEFAULT_CACHE_DIR)
             if calico != "present":
                 actions.append(f"Calico: {calico}")
-        ns = _run([*base_cmd(cfg)[:-2], "get", "namespace", cfg.namespace, "-o", "name"],
-                  timeout=cfg.request_timeout + 5)
-        if ns.returncode != 0:
-            if auto_apply and manifests and os.path.isfile(manifests):
-                applied = _run([*base_cmd(cfg)[:-2], "apply", "-f", manifests], timeout=cfg.request_timeout + 60)
-                actions.append("applied " + os.path.basename(manifests) if applied.returncode == 0 else
-                               f"apply failed: {applied.stderr.decode('utf-8', 'replace').strip()[-200:]}")
-            else:
-                return {"ready": False, "reason": f"namespace {cfg.namespace} missing (apply k8s/sandbox.yaml)",
-                        "actions": actions}
+        missing = _ensure_namespace(cfg, auto_apply, manifests, actions)
+        if missing:
+            return {"ready": False, "reason": missing, "actions": actions}
         try:
             actions.append(f"analyzer ConfigMap {ensure_analyzer_configmap(cfg)} ready")
         except K8sError as exc:
             return {"ready": False, "reason": str(exc), "actions": actions}
-        invalidate_status()
-        ok, why = cluster_status(cfg)
-        if not ok and "NOT enforced" in why and any(a.startswith("applied ") for a in actions):
-            # A NetworkPolicy created seconds ago may not be programmed yet: probe once more.
-            time.sleep(POLICY_SETTLE_SECONDS)
-            invalidate_status()
-            ok, why = cluster_status(cfg)
-            actions.append("re-probed after the NetworkPolicy settled")
-        actions.append("isolation probe passed" if ok else "readiness check failed")
+        ok, why = _readiness(cfg, actions)
         return {"ready": ok, "reason": why, "actions": actions}
     except CommandInterrupted as exc:  # Ctrl+C: the server is stopping; not a reason to fall back
         return {"ready": False, "interrupted": True, "reason": f"{exc} while the server stops", "actions": actions}
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"ready": False, "reason": f"kubectl failed ({exc.__class__.__name__})", "actions": actions}
+
+
+def _bring_kind_up(cfg: K8sConfig, kind_cluster: str, auto_create: bool, kind_config: str | None,
+                   wait_seconds: int, actions: list[str]) -> str:
+    """Start the stopped kind node; with ``auto_create`` recreate a half-made one or create a missing
+    cluster. Returns "started" when the API answers, else what happened."""
+    outcome = _start_kind_node(kind_cluster, wait_seconds, cfg)
+    actions.append(f"kind node {kind_cluster}-control-plane: {outcome}")
+    if outcome.startswith(HALF_MADE_NODE) and auto_create and _kind():
+        # left by an interrupted create: nothing in it, it can never serve; create it again
+        _exec([_kind() or "kind", "delete", "cluster", "--name", kind_cluster], capture_output=True,
+              timeout=120, check=False)
+        actions.append(f"kind cluster {kind_cluster}: half-made node deleted")
+        outcome = MISSING_NODE
+    if outcome.startswith(MISSING_NODE) and auto_create:
+        outcome = _create_kind_cluster(kind_cluster, kind_config, cfg, wait_seconds)
+        actions.append(f"kind cluster {kind_cluster}: {outcome}")
+        if outcome == "created":
+            outcome = "started"
+    return outcome
+
+
+def _ensure_namespace(cfg: K8sConfig, auto_apply: bool, manifests: str | None, actions: list[str]) -> str:
+    """"" when the sandbox namespace exists or was applied from ``manifests``, else why not."""
+    ns = _run([*base_cmd(cfg)[:-2], "get", "namespace", cfg.namespace, "-o", "name"], timeout=cfg.request_timeout + 5)
+    if ns.returncode == 0:
+        return ""
+    if not (auto_apply and manifests and os.path.isfile(manifests)):
+        return f"namespace {cfg.namespace} missing (apply k8s/sandbox.yaml)"
+    applied = _run([*base_cmd(cfg)[:-2], "apply", "-f", manifests], timeout=cfg.request_timeout + 60)
+    actions.append("applied " + os.path.basename(manifests) if applied.returncode == 0 else
+                   f"apply failed: {applied.stderr.decode('utf-8', 'replace').strip()[-200:]}")
+    return ""
+
+
+def _readiness(cfg: K8sConfig, actions: list[str]) -> tuple[bool, str]:
+    """The full readiness check (RBAC, NetworkPolicy, isolation probe), the cache refreshed first."""
+    invalidate_status()
+    ok, why = cluster_status(cfg)
+    if not ok and "NOT enforced" in why and any(a.startswith("applied ") for a in actions):
+        # A NetworkPolicy created seconds ago may not be programmed yet: probe once more.
+        time.sleep(POLICY_SETTLE_SECONDS)
+        invalidate_status()
+        ok, why = cluster_status(cfg)
+        actions.append("re-probed after the NetworkPolicy settled")
+    actions.append("isolation probe passed" if ok else "readiness check failed")
+    return ok, why
 
 
 # --------------------------------------------------------------------------- shutdown

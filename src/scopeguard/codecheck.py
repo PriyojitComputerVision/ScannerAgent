@@ -778,20 +778,31 @@ def _false_positive(f: dict, lines: list[str], view: list[str] | None, fenced: s
     patterns = _LINE_RULE_PATTERNS.get(rid)
     if not patterns:
         return None
-    if rid in _SECRET_RULE_IDS and any(rx.search(raw) for rx in patterns) and not any(
-            _real_secret(rid, m) for rx in patterns for m in rx.finditer(raw)):
+    if _only_placeholders(rid, patterns, raw):
         return "placeholder"
-    target = raw
-    if view is not None and rid in _PY_CODE_ONLY_RULES:
-        target = view[no - 1][:5000]
-    elif rid in _VALUE_RULES:
-        target = _without_quoted(raw)
+    target = _rule_target(rid, raw, view, no)
     if literal is not None and rid not in _STRING_CONTENT_RULES and rid not in _PY_CODE_ONLY_RULES:
         if any(_code_match(rx, target, literal[no - 1]) for rx in patterns):
             return None
     elif any(rx.search(target) for rx in patterns):
         return None
     return "string" if any(rx.search(raw) for rx in patterns) else "pattern"
+
+
+def _only_placeholders(rid: str, patterns: list, raw: str) -> bool:
+    """A secret rule matched the line, but only on placeholder values (``your_key``, ``changeme``, ...)."""
+    return rid in _SECRET_RULE_IDS and any(rx.search(raw) for rx in patterns) and not any(
+        _real_secret(rid, m) for rx in patterns for m in rx.finditer(raw))
+
+
+def _rule_target(rid: str, line: str, code_view: list[str] | None, no: int) -> str:
+    """The text a rule is matched on: Python call rules on the code view (strings / comments
+    blanked), value rules without quoted text, every other rule on the line itself."""
+    if code_view is not None and rid in _PY_CODE_ONLY_RULES:
+        return code_view[no - 1][:5000]
+    if rid in _VALUE_RULES:
+        return _without_quoted(line)
+    return line
 
 
 _LINE_RULE_PATTERNS = _line_rule_patterns()
@@ -828,11 +839,7 @@ def _backend_match(rid: str, rx: re.Pattern | None, line: str, no: int, code_vie
     blanked), value rules without quoted text, other rules only outside string literals."""
     if rx is None:  # route- / file-level rules have no line regex (filtered out by the caller)
         return None
-    target = line
-    if code_view is not None and rid in _PY_CODE_ONLY_RULES:
-        target = code_view[no - 1][:5000]
-    elif rid in _VALUE_RULES:
-        target = _without_quoted(line)
+    target = _rule_target(rid, line, code_view, no)
     if literal is not None and rid not in _STRING_CONTENT_RULES and rid not in _PY_CODE_ONLY_RULES:
         m = _code_match(rx, target, literal[no - 1])  # text in a string / comment is not code
     else:
@@ -842,18 +849,10 @@ def _backend_match(rid: str, rx: re.Pattern | None, line: str, no: int, code_vie
 
 def _scan_lines(res: Results, text: str, *, source: str, where: str, ext: str, js: bool,
                 backend: bool, name: str = "") -> None:
-    base = name.lower()
     code_view = python_code_view(text) if backend and ext in PY_EXT else None
-    # A script that defines its own `$` (e.g. a getElementById helper) and never uses jQuery: the
-    # jQuery rules do not apply (DOM append() inserts strings as text, not HTML).
-    own_dollar = bool(backend and ext in JS_EXT | {".html", ".htm"} and _OWN_DOLLAR.search(text[:2_000_000])
-                      and not _JQUERY_REF.search(text[:2_000_000]))
     literal = python_literal_spans(text) if code_view is not None else None
     doc_code = _fenced_lines(text) if ext in DOC_EXT else None
-    # The rules that apply to this file, chosen once (not per line).
-    backend_rules = [r for r in BACKEND_RULES
-                     if r[1] is not None and (r[7] is None or ext in r[7] or base in r[7])
-                     and not (own_dollar and r[0] == "XSS_JQUERY_HTML")] if backend else []
+    backend_rules = _file_backend_rules(text, ext, name.lower()) if backend else []
     # JavaScript files get every JS rule; any other text only the secret rules.
     js_rules = [r for r in JS_RULES if js or r[0] in _SECRET_RULE_IDS]
     for no, line in enumerate(text.splitlines(), 1):
@@ -866,12 +865,27 @@ def _scan_lines(res: Results, text: str, *, source: str, where: str, ext: str, j
                 res.add(source=source, rid=rid, line_rule=True, severity=sev, category=cat, title=f"{rid}: {desc}",
                         description=desc, where=where, line_no=no, evidence=_excerpt(line, rid, m),
                         cwe=cwe, recommendation=rec)
-        for rid, rx, sev, cat, desc, cwe in js_rules:
-            m = _real_secret(rid, rx.search(line))
-            if m:
-                res.add(source=source, rid=rid, line_rule=True, severity=sev, category=cat, title=f"{rid}: {desc}",
-                        description=desc, where=where, line_no=no, evidence=_excerpt(line, rid, m),
-                        cwe=cwe, recommendation=JS_RECOMMENDATIONS.get(rid, ""))
+        _js_line(res, js_rules, line, no, source, where)
+
+
+def _file_backend_rules(text: str, ext: str, base: str) -> list:
+    """The backend rules that apply to this file, chosen once (not per line). A script that defines
+    its own `$` (e.g. a getElementById helper) and never uses jQuery: the jQuery rules do not apply
+    (DOM append() inserts strings as text, not HTML)."""
+    own_dollar = bool(ext in JS_EXT | {".html", ".htm"} and _OWN_DOLLAR.search(text[:2_000_000])
+                      and not _JQUERY_REF.search(text[:2_000_000]))
+    return [r for r in BACKEND_RULES
+            if r[1] is not None and (r[7] is None or ext in r[7] or base in r[7])
+            and not (own_dollar and r[0] == "XSS_JQUERY_HTML")]
+
+
+def _js_line(res: Results, js_rules: list, line: str, no: int, source: str, where: str) -> None:
+    for rid, rx, sev, cat, desc, cwe in js_rules:
+        m = _real_secret(rid, rx.search(line))
+        if m:
+            res.add(source=source, rid=rid, line_rule=True, severity=sev, category=cat, title=f"{rid}: {desc}",
+                    description=desc, where=where, line_no=no, evidence=_excerpt(line, rid, m),
+                    cwe=cwe, recommendation=JS_RECOMMENDATIONS.get(rid, ""))
 
 
 # --------------------------------------------------------------------------- checkpoints

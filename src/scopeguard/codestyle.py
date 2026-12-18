@@ -224,24 +224,38 @@ def _annotation_names(tree: ast.AST) -> set[str]:
 
 def _unused_imports(tree: ast.Module, hits: dict[str, list[int]]) -> None:
     """F401: module-level imports no code refers to (re-exports via __all__ or 'import x as x' are kept)."""
-    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | _annotation_names(tree)
-    for node in ast.walk(tree):  # __all__ = ["name", ...]
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | _annotation_names(tree) | _exported(tree)
+    for node in _module_imports(tree):
+        for alias in node.names:
+            bound = _bound_name(node, alias)
+            if bound is not None and bound not in used:
+                _add(hits, "STYLE_UNUSED_IMPORT", node.lineno)
+
+
+def _exported(tree: ast.Module) -> set[str]:
+    """The names listed in ``__all__ = ["name", ...]`` (re-exports, so used)."""
+    names: set[str] = set()
+    for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
-            used |= {e.value for e in ast.walk(node.value) if isinstance(e, ast.Constant) and isinstance(e.value, str)}
-    body = [n for n in tree.body]
-    for node in tree.body:  # imports inside top-level try/if blocks count too
+            names |= {e.value for e in ast.walk(node.value) if isinstance(e, ast.Constant) and isinstance(e.value, str)}
+    return names
+
+
+def _module_imports(tree: ast.Module) -> list[ast.Import | ast.ImportFrom]:
+    """Module-level imports, also inside top-level try/if blocks; never ``from __future__``."""
+    body: list[ast.AST] = list(tree.body)
+    for node in tree.body:
         if isinstance(node, ast.Try | ast.If):
             body += [n for n in ast.walk(node) if isinstance(n, ast.Import | ast.ImportFrom)]
-    for node in body:
-        if isinstance(node, ast.ImportFrom) and node.module == "__future__":
-            continue
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            for alias in node.names:
-                if alias.name == "*" or (alias.asname and alias.asname == alias.name.split(".")[-1]):
-                    continue
-                bound = alias.asname or (alias.name.split(".")[0] if isinstance(node, ast.Import) else alias.name)
-                if bound not in used:
-                    _add(hits, "STYLE_UNUSED_IMPORT", node.lineno)
+    return [n for n in body if isinstance(n, ast.Import | ast.ImportFrom)
+            and not (isinstance(n, ast.ImportFrom) and n.module == "__future__")]
+
+
+def _bound_name(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str | None:
+    """The name an import binds, or None for ``*`` and explicit re-exports (``import x as x``)."""
+    if alias.name == "*" or (alias.asname and alias.asname == alias.name.split(".")[-1]):
+        return None
+    return alias.asname or (alias.name.split(".")[0] if isinstance(node, ast.Import) else alias.name)
 
 
 def _unused_variables(fn: ast.FunctionDef | ast.AsyncFunctionDef, hits: dict[str, list[int]]) -> None:
@@ -285,16 +299,26 @@ def _lint_checks(tree: ast.Module, hits: dict[str, list[int]]) -> None:
                 and not any(isinstance(v, ast.FormattedValue) for v in node.values):
             _add(hits, "STYLE_FSTRING_NO_PLACEHOLDER", node.lineno)
         elif isinstance(node, ast.Compare):
-            operands = [node.left, *node.comparators]
-            for i, op in enumerate(node.ops):
-                if isinstance(op, ast.Is | ast.IsNot) and any(
-                        isinstance(s, ast.Constant) and isinstance(s.value, str | bytes | int | float)
-                        and not isinstance(s.value, bool) for s in (operands[i], operands[i + 1])):
-                    _add(hits, "STYLE_IS_LITERAL", node.lineno)
-        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in ("l", "O", "I") or isinstance(node, ast.arg) and node.arg in ("l", "O", "I"):
-            _add(hits, "STYLE_AMBIGUOUS_NAME", node.lineno)
+            for _ in range(_is_literal_count(node)):
+                _add(hits, "STYLE_IS_LITERAL", node.lineno)
+        elif _ambiguous(node):
+            _add(hits, "STYLE_AMBIGUOUS_NAME", getattr(node, "lineno", 0))
         elif isinstance(node, _FUNCS):
             _unused_variables(node, hits)
+
+
+def _is_literal_count(node: ast.Compare) -> int:
+    """F632: how many ``is`` / ``is not`` comparisons of this chain have a str/bytes/number literal side."""
+    operands = [node.left, *node.comparators]
+    return sum(1 for i, op in enumerate(node.ops) if isinstance(op, ast.Is | ast.IsNot) and any(
+        isinstance(s, ast.Constant) and isinstance(s.value, str | bytes | int | float)
+        and not isinstance(s.value, bool) for s in (operands[i], operands[i + 1])))
+
+
+def _ambiguous(node: ast.AST) -> bool:
+    """E741: a variable or argument named l, O or I."""
+    return (isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id in ("l", "O", "I")) or (
+        isinstance(node, ast.arg) and node.arg in ("l", "O", "I"))
 
 
 # No nested quantifier (ReDoS rule): the codes are one run of letters, digits, commas and spaces, split below;
