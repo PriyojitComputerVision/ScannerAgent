@@ -624,6 +624,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dedupe.py` | Findings from recon, DAST and probes that describe the same issue are merged. |
 | `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
+| `tests/test_finding_accuracy.py` | Findings state only what was observed: upload forms (accept), HTTP methods (WSTG-CONF-06), endpoints. |
 | `tests/test_flag_levels.py` | Red-flag levels (scopeguard/flag_levels.py): errors, warnings and scope notes, the same in the reports, get_scan and the browser console (its FLAG_RULES mirror). |
 | `tests/test_frameworks.py` | Security framework crosswalk (scopeguard.frameworks): OWASP Top 10:2025, WSTG 4.2, Proactive Controls 2024, Cheat Sheets, NIST SP 800-53 / CSF 2.0, CIS v8.1, LLM Top 10 / AISVS per finding, SAMM / MASVS context per scan, and the crosswalk in findings, reports, get_scan and the console. |
 | `tests/test_git_link_target.py` | A git clone link is source code, not a website: it is refused as a website scan target everywhere. |

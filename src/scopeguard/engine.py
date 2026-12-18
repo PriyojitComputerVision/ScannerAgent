@@ -24,7 +24,7 @@ import uuid
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from scopeguard import bypass, challenge, contentpolicy, ratelimit
+from scopeguard import bypass, challenge, contentpolicy, httpmethods, ratelimit
 from scopeguard.textsafe import strip_hyperlinks
 
 # --------------------------------------------------------------------------
@@ -58,6 +58,26 @@ API_DOC_SIGNATURE = re.compile(
 ENDPOINT_RX = re.compile(
     r"""["'`]((?:https?://[^"'`\s<>]+?)?/(?:api|v\d+|graphql|rest|ajax|auth|oauth|internal|admin|backend|"""
     r"""services?|rpc|json|ws)(?:[/?][^"'`\s<>]*)?)["'`]""", re.IGNORECASE)
+# A template placeholder in a JavaScript string (`/api/x?${query}`, "{{id}}", "<%= x %>", "{id}"):
+# the literal is not a URL the site ever requests as written.
+_TEMPLATE_PLACEHOLDER = re.compile(r"\$\{|\{\{|<%|\{[A-Za-z_][\w.]*\}")
+
+
+def endpoint_literal(raw: str) -> str | None:
+    """The real endpoint a referenced string names, or None.
+
+    A placeholder in the query or fragment (``/api/clicks?${query}``) leaves the path, which is real
+    (``/api/clicks``); a placeholder in the path (``/api/users/${id}``) means no real URL is known."""
+    m = _TEMPLATE_PLACEHOLDER.search(raw)
+    if m is None:
+        return raw.rstrip("?&") or None
+    head = raw[:m.start()]
+    cuts = [i for i in (head.find("?"), head.find("#")) if i >= 0]
+    if not cuts:
+        return None
+    return head[:min(cuts)] or None
+
+
 SSTI_PAYLOAD = "sg{{7*7}}sg${7*7}sg<%= 7*7 %>sg#{7*7}sg"
 SSTI_HIT = re.compile(r"sg49sg")
 CRLF_HEADER = "x-sg-injected"
@@ -520,7 +540,9 @@ class _PageParser(HTMLParser):
         elif tag in ("input", "textarea", "select") and self._form is not None:
             self._form["inputs"].append({"name": a.get("name", ""),
                                          "type": a.get("type", "text").lower(),
-                                         "value": a.get("value", "")})
+                                         "value": a.get("value", ""),
+                                         # None = no accept attribute (never guessed as "*")
+                                         "accept": a.get("accept")})
 
     def handle_endtag(self, tag):
         if tag == "script" and self._in_script:
@@ -898,7 +920,7 @@ class Scanner:
     def _check_methods(self, root):
         r = self._safe(self.client.request, "OPTIONS", root)
         if r and r.headers.get("allow"):
-            risky = [m for m in ("PUT", "DELETE", "TRACE", "PATCH") if m in r.headers["allow"].upper()]
+            risky = httpmethods.risky_methods(r.headers["allow"])  # GET/HEAD/OPTIONS/POST only = fine
             if risky:
                 self.f.add(source="dast_native", category=A05, severity="low",
                            title="Risky HTTP methods advertised",
@@ -1280,7 +1302,10 @@ class Scanner:
                     blobs.append((src, r.body))
             for url, code in blobs + [(pg.url, pg.resp.body)]:
                 for m in ENDPOINT_RX.finditer(code):
-                    absu = _norm(up.urljoin(pg.url, m.group(1)))
+                    literal = endpoint_literal(m.group(1))
+                    if literal is None:  # an unfilled template, not a URL
+                        continue
+                    absu = _norm(up.urljoin(pg.url, literal))
                     if absu.startswith(("http://", "https://")):
                         self.endpoints.setdefault(absu, url.split(" ")[0])
             for url, code in blobs:
@@ -1310,7 +1335,10 @@ class Scanner:
                                            rid, "Review this pattern and remediate if it handles untrusted data."))
 
     def _upload_forms(self):
-        """Forms with a file input: (action_url, file_field, other_fields, accept, max_declared)."""
+        """Forms with a file input: (action_url, file_field, other_fields, accept, max_declared, status).
+
+        ``accept`` is the first file input's accept attribute, None when no input has one; ``status``
+        is the HTTP status of the page the form was read from."""
         out = []
         for pg in self.pages:
             for form in pg.forms:
@@ -1323,12 +1351,13 @@ class Scanner:
                     continue
                 fields = {i["name"]: (i["value"] or "1") for i in form["inputs"]
                           if i.get("name") and i["type"] not in ("file", "submit", "button", "image")}
-                accept = next((i.get("accept", "") for i in file_inputs if i.get("accept")), "")
+                accept = next((i["accept"] for i in file_inputs if i.get("accept") is not None), None)
                 max_declared = None
                 for i in form["inputs"]:
                     if i.get("name", "").upper() == "MAX_FILE_SIZE" and (i.get("value") or "").isdigit():
                         max_declared = int(i["value"])
-                out.append((action, file_inputs[0].get("name") or "file", fields, accept, max_declared))
+                out.append((action, file_inputs[0].get("name") or "file", fields, accept, max_declared,
+                            pg.resp.status))
         return out
 
     def _served_and_executed(self, action, name, m, r) -> bool:
@@ -1412,6 +1441,32 @@ class Scanner:
                        cwe="CWE-400", confidence="medium",
                        recommendation="Enforce a server-side maximum upload size.")
 
+    def _report_upload_form(self, action, file_field, accept, max_declared, status):
+        """Only what was observed: a form read from an error page (e.g. a 403) is "form not observed",
+        a missing accept attribute is reported as missing, never as ``accept=*``."""
+        if not 200 <= status < 300:
+            self.f.add(source="dast_native", category=A05, severity="info",
+                       title="File upload detected",
+                       description=f"A file-upload input was referenced, but the page answered HTTP {status}, "
+                                   "so the upload form itself was not observed: its accepted types and size "
+                                   "limit are unknown. Upload tests were not run against it.",
+                       url=action, evidence=f"field={file_field}; form not observed (HTTP {status})",
+                       cwe="CWE-434", confidence="low",
+                       recommendation="Scan again with access to that page (e.g. signed in) to check the form; "
+                                      "validate type and size on the server either way.")
+            return
+        if accept is None:
+            types, accept_ev = "not restricted client-side (no accept attribute)", "accept attribute not set"
+        else:
+            types, accept_ev = (accept or "empty accept attribute"), f"accept={accept}"
+        self.f.add(source="dast_native", category=A05, severity="info",
+                   title="File upload detected",
+                   description="A file-upload input was found. Accepted types: " + types + "; declared max size: "
+                               + (f"{max_declared} bytes" if max_declared else "not declared client-side") + ".",
+                   url=action, evidence=f"field={file_field}; {accept_ev}", cwe="CWE-434",
+                   confidence="high", recommendation="Validate type and size on the server; store uploads "
+                                                     "outside the web root and never execute them.")
+
     def upload_tests(self, enable_active: bool):
         """Report upload controls (accepted types, declared max size) and, when
         active uploads are enabled, try benign disguised files and note the result."""
@@ -1419,17 +1474,11 @@ class Scanner:
         if not forms:
             return
         marker_root = uuid.uuid4().hex[:8]
-        for action, file_field, fields, accept, max_declared in forms:
+        for action, file_field, fields, accept, max_declared, status in forms:
             self._cov("File upload controls", tested=1)
-            self.f.add(source="dast_native", category=A05, severity="info",
-                       title="File upload detected",
-                       description="A file-upload input was found. Accepted types: "
-                                   + (accept or "not restricted client-side") + "; declared max size: "
-                                   + (f"{max_declared} bytes" if max_declared else "not declared client-side") + ".",
-                       url=action, evidence=f"field={file_field}; accept={accept or '*'}", cwe="CWE-434",
-                       confidence="high", recommendation="Validate type and size on the server; store uploads "
-                                                         "outside the web root and never execute them.")
-            if not enable_active:
+            observed = 200 <= status < 300
+            self._report_upload_form(action, file_field, accept, max_declared, status)
+            if not enable_active or not observed:  # never probe a form the site did not really serve
                 continue
             accepted, executed = self._upload_probes(action, fields, file_field, marker_root)
             big, size_note = self._upload_size_probe(action, fields, file_field, marker_root, max_declared)

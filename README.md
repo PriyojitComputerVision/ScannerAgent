@@ -949,6 +949,16 @@ The payloads contain no shells and no real executables — only a unique marker 
 executing server would echo back — so the control is tested without planting a webshell.
 Confirmed execution is reported CRITICAL (CWE-434).
 
+**Findings state only what was observed.** An upload form shows its real `accept` attribute, or
+"accept attribute not set" when it has none (never a guessed `accept=*`). A form read from a page that
+answered with an error (401, 403, 404, 5xx) is reported as **"form not observed (HTTP 403)"** with low
+confidence, and no upload test is sent to it. The HTTP methods check (WSTG-CONF-06) flags only risky or
+unexpected methods (PUT, DELETE, PATCH, TRACE, CONNECT, WebDAV methods such as PROPFIND), matched as whole
+names: an `Allow` header listing only GET, HEAD, OPTIONS or POST, such as a correct single-method
+`Allow: GET`, is not a finding. The list of backend endpoints referenced by the frontend never contains an
+unfilled JavaScript template: `/api/clicks?${query}` is listed as `/api/clicks`, and a placeholder in the
+path (`/api/users/${id}`, `{{id}}`, `{id}`) means no real URL is known, so it is left out.
+
 ## What to test: website + code, website only, code only (human in the loop)
 
 Right after `validate`, before a single request goes to the target, the `choose_scope` node decides
@@ -1553,7 +1563,7 @@ files (`.env*`, `.git`, `.svn`, `.npmrc`, SSH keys, AWS credentials, Spring actu
 tools, cross-domain policies; soft-404 aware, content never copied) • API docs and GraphQL introspection •
 third-party scripts without Subresource Integrity • HTTPS forms posting to HTTP • reverse tabnabbing •
 reflected / script-context / javascript: URL XSS • SSTI • CRLF • SQLi (error, boolean, time) • command
-injection (time) • open redirect (never followed) • path traversal • risky HTTP methods (TRACE) •
+injection (time) • open redirect (never followed) • path traversal • risky HTTP methods (PUT, DELETE, PATCH, TRACE, WebDAV; GET/HEAD/OPTIONS/POST are fine) •
 password-over-HTTP • POST form without CSRF token • JS static rules (eval, DOM XSS, innerHTML, string timers,
 source maps, secrets and API tokens...).
 
@@ -1807,7 +1817,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.22** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.23** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1977,7 +1987,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 
