@@ -138,8 +138,66 @@ def test_playwright_is_an_extra_by_its_own_name_and_in_all():
     assert extras["all"] == ["pentest-agent[postgres,browser]"]
 
 
-def test_missing_playwright_is_named_with_its_extra(folder, monkeypatch):
+
+
+# ------------------------------------------------------------- the sign-in window's browsers
+class _Done:
+    def __init__(self, code):
+        self.returncode = code
+
+
+def _browsers(monkeypatch, found, *answers, install=None, interactive=True, code=0):
+    from pentest_agent.config import settings
+    from pentest_agent.tools import browser_signin
+
+    monkeypatch.setattr(setup_guide.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(settings, "browser_sign_in", True)
+    monkeypatch.setattr(browser_signin, "installed_browsers", lambda: list(found))
+    ran, out = [], []
+    setup_guide.browsers(install=install, interactive=interactive, ask=_script(*answers), out=out.append,
+                         run_cmd=lambda cmd, **kw: ran.append(cmd) or _Done(code))
+    return ran, "\n".join(out)
+
+
+def test_no_browser_offers_the_chromium_download(monkeypatch):
+    ran, text = _browsers(monkeypatch, [], "")              # Enter = yes
+    assert [c[1:] for c in ran] == [["-m", "playwright", "install", "chromium"]]
+    assert "ready" in text
+
+
+def test_the_download_can_be_declined_or_fail_without_stopping_the_start(monkeypatch):
+    ran, text = _browsers(monkeypatch, [], "n")
+    assert ran == [] and "--install-browsers" in text
+    ran, text = _browsers(monkeypatch, [], "y", code=1)
+    assert ran and "failed (exit 1)" in text
+
+
+def test_an_installed_browser_needs_nothing_and_no_terminal_only_prints(monkeypatch):
+    assert _browsers(monkeypatch, ["msedge"]) == ([], "")
+    ran, text = _browsers(monkeypatch, [], interactive=False)
+    assert ran == [] and "playwright install chromium" in text
+
+
+def test_install_browsers_flag_downloads_at_once(monkeypatch):
+    ran, _ = _browsers(monkeypatch, ["msedge"], install="all")
+    assert ran[0][-3:] == ["chromium", "firefox", "webkit"]
+    ran, _ = _browsers(monkeypatch, ["msedge"], install="firefox")
+    assert ran[0][-1] == "firefox"
+
+
+def test_missing_playwright_says_how_to_add_it(monkeypatch):
     monkeypatch.setattr(setup_guide.importlib.util, "find_spec", lambda name: None)
-    (folder / ".env").write_text("LLM_ENABLED=false\n", encoding="utf-8")
-    _code, text = _guide()
-    assert 'pentest-agent[playwright]' in text
+    out: list[str] = []
+    setup_guide.browsers(interactive=True, out=out.append, run_cmd=lambda *a, **k: pytest.fail("ran"))
+    assert 'pentest-agent[playwright]' in out[0]
+
+
+def test_installed_browsers_reads_playwrights_download_folder(monkeypatch, tmp_path):
+    from pentest_agent.tools import browser_signin
+
+    (tmp_path / "chromium-1200").mkdir()
+    (tmp_path / "ffmpeg-1011").mkdir()
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))
+    assert browser_signin.downloaded_browsers() == ["chromium"]
+    monkeypatch.setattr(browser_signin, "_find", lambda name, table: None)
+    assert browser_signin.installed_browsers() == ["chromium"]

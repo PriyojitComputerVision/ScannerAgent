@@ -23,6 +23,19 @@ prints the client config for that install. `scopeguard-mcp --check`, `scopeguard
 ...`, `scopeguard-mcp-client` and `scopeguard-a2a-client` work the same. Full guide: `docs/PIP.md`
 in the repository.
 
+**First start of the server** (`pentest-agent`, also after `pip install`): with no settings file in
+the folder, a terminal guide offers to create `.env` (or use / rename another file:
+`pentest-agent --env-file prod.env`, or `SCOPEGUARD_ENV_FILE`) and asks the LLM provider, its key
+(hidden) and the hosts agents may scan (`MCP_ALLOWED_TARGETS` / `A2A_ALLOWED_TARGETS`).
+`pentest-agent --setup` asks again; `--no-setup` never asks. The user runs these in their own terminal:
+never type an API key into the chat for them.
+
+**Sign-in window** (SSO pauses, `sign_in.views.default` = `browser`): needs Playwright on the agent's
+machine, no Docker: `pip install "pentest-agent[playwright]"` (same as `[browser]`; `[all]` adds
+PostgreSQL). An installed Edge or Chrome is used as is; with no usable browser the next start offers to
+download Playwright's Chromium, or `pentest-agent --install-browsers [chromium|firefox|webkit|all]`
+downloads it. Without a browser the scan still offers the session / token hand-over.
+
 ## Operator settings (`.env`, restart after a change)
 
 | Setting | Meaning |
@@ -66,6 +79,7 @@ list the host, they start a private agent for the run.
 | Message | What to tell the user |
 | --- | --- |
 | "No targets are allowlisted" / "Not on the operator allowlist" | Add the host to `*_ALLOWED_TARGETS` in `.env` and restart the server. |
+| `sign_in.sign_in_window: false` and a notice "No sign-in window: Playwright is not installed" or "Sign-in window: ... no browser could be started" (`get_scan.notices`) | Tell the user to run `pip install "pentest-agent[playwright]"` and `pentest-agent --install-browsers`, then restart; meanwhile hand over a session with a credential profile. |
 | "authorization_confirmed must be true" | Ask the user to confirm ownership or permission, then retry once with `true`. |
 | "lack permission 'scan:aggressive'" or "'scan:authenticated'" | Use quick or standard, or have the operator set `MCP_ROLE=admin`. Over HTTP, use a token with the admin role. |
 | "no credential profile 'X'" | Have the operator run `credentials add` (above). |
