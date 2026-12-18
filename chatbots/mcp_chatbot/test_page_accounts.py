@@ -37,6 +37,14 @@ class FakeScanner:
 
     def __call__(self, state, method, path, body=None, token=None, timeout=30):
         self.calls.append(path)
+        user = (token or "").split("|")[-1]
+        for route in (self._auth, self._signup, self._account, self._llm_key, self._usage):
+            answer = route(method, path, body, user)
+            if answer is not None:
+                return answer
+        return 404, {}
+
+    def _auth(self, method, path, body, user):
         if path == "/auth/login":
             user = body["username"]
             if user not in self.accounts or body["password"] != "right-password":
@@ -50,6 +58,9 @@ class FakeScanner:
             return 200, self._tokens("mfa")
         if path == "/auth/logout":
             return 200, {}
+        return None
+
+    def _signup(self, method, path, body, user):
         if path == "/ui/meta":
             return 200, {"auth_enabled": True, "accounts": {"enabled": True, "signup": getattr(self, "signup_on", True),
                                                             "password_min_length": 14, "users": 3}}
@@ -58,7 +69,9 @@ class FakeScanner:
             if body["username"] in self.accounts:
                 return 409, {"detail": "that user name is taken"}
             return 201, {"status": "pending", "username": body["username"]}
-        user = (token or "").split("|")[-1]
+        return None
+
+    def _account(self, method, path, body, user):
         if path == "/api/account/llm-delegation":
             if getattr(self, "source", "system") != "own":
                 return 200, {"tokens": [], "llm_source": "system"}
@@ -70,6 +83,13 @@ class FakeScanner:
                          "llm_access": {"own_key": True, "server": False},
                          "llm_key": {"provider": "groq", "model": "m", "key_hint": "gsk_...abcd",
                                      "enabled": getattr(self, "source", "system") == "own", "secret": "never"}}
+        if path == "/api/account/llm/source":
+            self.source = body["source"]
+            self.source_via = body.get("set_via")
+            return 200, {"llm_source": self.source, "quota": {"llm_source": self.source}}
+        return None
+
+    def _llm_key(self, method, path, body, user):
         if path == "/api/account/llm" and method == "DELETE":
             return 204, {}
         if path in ("/api/account/llm/test", "/api/account/llm"):
@@ -81,17 +101,16 @@ class FakeScanner:
                 return 200, {**check, "models": ["m1", "m2"]}
             return (200, {"llm_key": {"provider": "groq"}, "check": check}) if good else (
                 422, {"detail": "not saved: the check did not pass", "check": check})
-        if path == "/api/account/llm/source":
-            self.source = body["source"]
-            self.source_via = body.get("set_via")
-            return 200, {"llm_source": self.source, "quota": {"llm_source": self.source}}
+        return None
+
+    def _usage(self, method, path, body, user):
         kind = {"/api/account/usage/mcp-message": "mcp_message", "/api/account/usage/chat-scan": "mcp_scan"}.get(path)
         if kind:
             if self.left[kind] <= 0:
                 return 429, {"detail": f"your daily allowance of 1 {kind} is used up"}
             self.left[kind] -= 1
             return 200, {"left": self.left[kind]}
-        return 404, {}
+        return None
 
     @staticmethod
     def _tokens(user):

@@ -121,11 +121,8 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
         started = time.monotonic()
         stdin = _payload(state, data, header)
         try:
-            if backend == "kubernetes":
-                run = k8s.run_job(stdin, cfg=cfg, memory_mb=memory_mb, timeout=timeout, args=args,
-                                  session_id=session_id)
-            else:
-                run = _run_process(stdin, memory_mb=memory_mb, timeout=timeout, args=args)
+            run = _run_attempt(backend, stdin, cfg=cfg, memory_mb=memory_mb, timeout=timeout, args=args,
+                               session_id=session_id)
         except k8s.K8sError as exc:
             _record({"memory_mb": memory_mb, "multiplier": mult, "outcome": "error",
                                    "error": str(exc)[:300]})
@@ -153,6 +150,20 @@ def scan_archive(data: bytes, *, backend: str = "kubernetes", k8s_config: k8s.K8
         raise CodescanError(f"sandbox {limits.oom_message(last)} even at {retry_multiplier}x the content size; "
                             f"{len(state.done)} file(s) are checkpointed and a new run resumes from there")
 
+    return _finished(state, final, sandbox, content=content, resumed_from=resumed_from, fingerprint=fingerprint,
+                     checkpoint_path=checkpoint_path)
+
+
+def _run_attempt(backend: str, stdin: bytes, *, cfg: k8s.K8sConfig, memory_mb: int, timeout: int, args: list[str],
+                 session_id: str | None):
+    if backend == "kubernetes":
+        return k8s.run_job(stdin, cfg=cfg, memory_mb=memory_mb, timeout=timeout, args=args, session_id=session_id)
+    return _run_process(stdin, memory_mb=memory_mb, timeout=timeout, args=args)
+
+
+def _finished(state: CheckpointState, final: dict, sandbox: dict, *, content: int, resumed_from: int,
+              fingerprint: str, checkpoint_path: str | None) -> dict:
+    """The merged result of every attempt, with its ``sandbox`` block; the checkpoint is no longer needed."""
     out = state.merged(final)
     out["archive"] = state.archive or final.get("archive")
     sandbox.update({"attempts": state.attempts, "content_bytes": content, "resumed_files": resumed_from,
@@ -212,7 +223,10 @@ _FIXED_DATE = (1980, 1, 1, 0, 0, 0)  # same files -> same zip -> same checkpoint
 
 def pack_dirs(source_dir: str | None, site_dir: str | None) -> bytes:
     """Zip the text files the analyzer reads (``source/...``, ``site/...``) for the Job's stdin.
-    Vendored/build folders, binaries, oversized files and symlinks are left out."""
+    Vendored/build folders, binaries, oversized files and symlinks are left out. Dependency files
+    (``uv.lock``, ``Pipfile.lock``, ``requirements*.txt``, ...; ``deps.is_requirements_file``) are kept
+    even when the analyzer does not read them: the code tools' pip-audit needs their pins."""
+    from scopeguard import deps
     from scopeguard.codecheck import MAX_FILE_BYTES, SKIP_DIRS, _is_text
 
     buf = io.BytesIO()
@@ -225,7 +239,9 @@ def pack_dirs(source_dir: str | None, site_dir: str | None) -> bytes:
                 dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
                 for name in sorted(filenames):
                     path = os.path.join(dirpath, name)
-                    if os.path.islink(path) or not _is_text(path, name):
+                    if os.path.islink(path):
+                        continue
+                    if not (_is_text(path, name) or deps.is_requirements_file(os.path.relpath(path, root))):
                         continue
                     try:
                         if os.path.getsize(path) > MAX_FILE_BYTES:

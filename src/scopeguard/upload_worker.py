@@ -62,6 +62,41 @@ def _emit(obj: dict) -> None:
     sys.stdout.flush()
 
 
+def _read_input(stdin, max_bytes: int) -> tuple[dict, bytes, str]:
+    """(header, archive bytes, error): one JSON header line, then the zip (at most ``max_bytes``)."""
+    header = stdin.readline(MAX_HEADER_BYTES + 1)
+    if not header.endswith(b"\n"):
+        return {}, b"", "missing or oversized header line"
+    try:
+        hdr = json.loads(header)
+    except ValueError:
+        return {}, b"", "header is not JSON"
+    if not isinstance(hdr, dict):
+        return {}, b"", "header is not a JSON object"
+    data = stdin.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        return {}, b"", f"archive larger than {max_bytes} bytes"
+    return hdr, data, ""
+
+
+def _already_done(done: set[str], codecheck_mode: bool) -> set[str]:
+    """Archive paths a resumed run does not extract again."""
+    if codecheck_mode:  # "source:a.py" -> source/a.py, "site:pages/1.html" -> site/pages/1.html
+        return {k.replace(":", "/", 1) for k in done if k.startswith(("source:", "site:"))}
+    return {k.split(":", 1)[1] for k in done if k.startswith("source:")}
+
+
+def _analyse(codecheck, res, root: str, progress, codecheck_mode: bool, allowed: set[str]) -> None:
+    """Run the analyzers on the extracted tree (``codecheck`` is passed in: it was imported before the hook)."""
+    if not codecheck_mode:
+        codecheck.scan_source(res, root, progress)
+        return
+    if os.path.isdir(os.path.join(root, "source")):
+        codecheck.scan_source(res, os.path.join(root, "source"), progress)
+    if os.path.isfile(os.path.join(root, "site", "manifest.json")):
+        codecheck.scan_site(res, os.path.join(root, "site"), allowed, progress)
+
+
 def main(argv: list[str] | None = None) -> int:
     reserve = [bytearray(4 * 1024 * 1024)]  # freed on MemoryError so the handler can still write
     ap = argparse.ArgumentParser(prog="scopeguard-upload-worker")
@@ -79,19 +114,9 @@ def main(argv: list[str] | None = None) -> int:
 
     from scopeguard import archive, codecheck, limits, textsafe  # noqa: F401
 
-    stdin = sys.stdin.buffer
-    header = stdin.readline(MAX_HEADER_BYTES + 1)
-    if not header.endswith(b"\n"):
-        _emit({"type": "result", "ok": False, "error": "missing or oversized header line"})
-        return 2
-    try:
-        hdr = json.loads(header)
-    except ValueError:
-        _emit({"type": "result", "ok": False, "error": "header is not JSON"})
-        return 2
-    data = stdin.read(archive.MAX_ARCHIVE_BYTES + 1)
-    if len(data) > archive.MAX_ARCHIVE_BYTES:
-        _emit({"type": "result", "ok": False, "error": f"archive larger than {archive.MAX_ARCHIVE_BYTES} bytes"})
+    hdr, data, error = _read_input(sys.stdin.buffer, archive.MAX_ARCHIVE_BYTES)
+    if error:
+        _emit({"type": "result", "ok": False, "error": error})
         return 2
     done = {str(k) for k in hdr.get("done") or [] if isinstance(k, str)}
     codecheck_mode = hdr.get("mode") == "codecheck"
@@ -107,12 +132,8 @@ def main(argv: list[str] | None = None) -> int:
     progress = codecheck.Progress(stream=True, every=a.checkpoint_every, done=done,
                                   oom_after=a.simulate_oom_after)
     try:
-        if codecheck_mode:  # "source:a.py" -> source/a.py, "site:pages/1.html" -> site/pages/1.html
-            skip = {k.replace(":", "/", 1) for k in done if k.startswith(("source:", "site:"))}
-        else:
-            skip = {k.split(":", 1)[1] for k in done if k.startswith("source:")}
         try:
-            rep = archive.inspect_and_extract(data, root, skip=skip)
+            rep = archive.inspect_and_extract(data, root, skip=_already_done(done, codecheck_mode))
         except archive.ArchiveError as exc:
             _emit({"type": "result", "ok": False, "error": f"archive refused: {exc}"})
             return 2
@@ -128,13 +149,7 @@ def main(argv: list[str] | None = None) -> int:
 
         runtime = [sys.prefix, sys.base_prefix, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))]
         codecheck.install_guard([root, *runtime])
-        if codecheck_mode:
-            if os.path.isdir(os.path.join(root, "source")):
-                codecheck.scan_source(res, os.path.join(root, "source"), progress)
-            if os.path.isfile(os.path.join(root, "site", "manifest.json")):
-                codecheck.scan_site(res, os.path.join(root, "site"), allowed, progress)
-        else:
-            codecheck.scan_source(res, root, progress)
+        _analyse(codecheck, res, root, progress, codecheck_mode, allowed)
         out = codecheck.result_payload(res, a.sandbox_kind, stream=True)
         out["archive"] = archive_info
     except MemoryError:

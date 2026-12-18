@@ -623,6 +623,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dast_native.py` | Native DAST end to end against the built-in vulnerable target, unknown profiles, unreachable targets. |
 | `tests/test_dast_seeds.py` | DAST covers the pages recon found (up to MAX_CRAWL_PAGES), also when the site's links are built by JavaScript and the engine alone would find only the home page. Local server only. |
 | `tests/test_dedupe.py` | Findings from recon, DAST and probes that describe the same issue are merged. |
+| `tests/test_dependency_files_and_tool_cap.py` | Two gaps a self-scan showed: the per-tool cap kept the first findings instead of the most severe (a rank D radon function was dropped for rank C ones), and lock files never reached pip-audit when the code came as a git link or as single files (only a .zip kept them). |
 | `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
 | `tests/test_finding_accuracy.py` | Findings state only what was observed: upload forms (accept), HTTP methods (WSTG-CONF-06), endpoints. |

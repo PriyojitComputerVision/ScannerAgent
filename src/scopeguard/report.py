@@ -452,11 +452,7 @@ def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dic
          "", "## Summary", "", citations.to_markdown(summary, sources),
          "", "## Findings by severity", "", "| Severity | Count |", "|---|---|"]
     L += [f"| {s.upper()} | {counts[s]} |" for s in ORDER]
-    cov = citations.attack_coverage_markdown(result.get("attack_summary"))
-    if cov:
-        L += ["", *cov]
-    if result.get("endpoints"):
-        L += ["## Backend/API endpoints referenced", ""] + [f"- {e}" for e in result["endpoints"][:50]] + [""]
+    L += _coverage_markdown(result)
     cov_asvs = result.get("asvs") or asvs.coverage(f, ["website"], result.get("profile"), target)
     L += ["", *asvs.markdown_lines(cov_asvs)]
     L += frameworks.markdown_lines(result.get("frameworks") or frameworks.crosswalk(f, ["website"]))
@@ -465,23 +461,40 @@ def render_markdown(target: str, result: dict, mode: str, sources: dict[str, dic
                                                   for x in flag_levels.ordered(result["red_flags"])]
     L += ["", "## Detailed findings", ""]
     for x in f:
-        sid = citations.source_for_finding(sources, x)
-        ref = f" [{sid}](#src-{sid})" if sid else ""
-        L += [f"### [{x['severity'].upper()}] {x['title']}{ref}", "",
-              (f"- **Category:** {x['category']}  |  **CWE:** {x.get('cwe') or 'n/a'}  |  "
-              f"**ASVS:** {asvs_text(x)}  |  "
-              f"**Confidence:** {x['confidence']}  |  **Source:** {x['source']}"),
-              f"- **Frameworks:** {frameworks_text(x)}",
-              f"- **URL:** {x.get('affected_url') or 'n/a'}", "", x["description"], ""]
-        if x.get("evidence"):
-            L += ["```", x["evidence"], "```", ""]
-        if x.get("recommendation"):
-            L += [f"**Fix:** {x['recommendation']}", ""]
+        L += _finding_markdown(x, sources)
     if sources:
         L += ["## Sources", ""] + citations.sources_markdown(sources) + [""]
     L += branding.about_markdown()
     L += ["---", "", f"_{REPORT_NOTE}_", ""]
     return "\n".join(L)
+
+
+def _coverage_markdown(result: dict) -> list[str]:
+    """Attack coverage and the backend endpoints the pages reference."""
+    lines = []
+    cov = citations.attack_coverage_markdown(result.get("attack_summary"))
+    if cov:
+        lines += ["", *cov]
+    if result.get("endpoints"):
+        lines += ["## Backend/API endpoints referenced", ""] + [f"- {e}" for e in result["endpoints"][:50]] + [""]
+    return lines
+
+
+def _finding_markdown(x: dict, sources: dict[str, dict]) -> list[str]:
+    """One finding of the CLI report, with its [Sn] source link."""
+    sid = citations.source_for_finding(sources, x)
+    ref = f" [{sid}](#src-{sid})" if sid else ""
+    lines = [f"### [{x['severity'].upper()}] {x['title']}{ref}", "",
+             (f"- **Category:** {x['category']}  |  **CWE:** {x.get('cwe') or 'n/a'}  |  "
+              f"**ASVS:** {asvs_text(x)}  |  "
+              f"**Confidence:** {x['confidence']}  |  **Source:** {x['source']}"),
+             f"- **Frameworks:** {frameworks_text(x)}",
+             f"- **URL:** {x.get('affected_url') or 'n/a'}", "", x["description"], ""]
+    if x.get("evidence"):
+        lines += ["```", x["evidence"], "```", ""]
+    if x.get("recommendation"):
+        lines += [f"**Fix:** {x['recommendation']}", ""]
+    return lines
 
 
 def write_reports(out_dir: str, target: str, result: dict, mode: str) -> dict:
