@@ -21,7 +21,7 @@ from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 
-from scopeguard import citations, flag_levels
+from scopeguard import branding, citations, flag_levels
 from scopeguard.docx_report import ORDER, SEV_COLORS, _sev, _val
 from scopeguard.report import (
     ASVS_LEVEL_HEADER,
@@ -364,7 +364,7 @@ def _blocked(d: _Pdf, blocked: list[str]) -> list:
     return flow
 
 
-def _closing(d: _Pdf) -> list:
+def _closing(d: _Pdf, logo: Path | None = None) -> list:
     c = d.colors.HexColor
     note = d.Table([[d.p(f'<font color="{ACCENT}"><b>{_x(REPORT_NOTE)}</b></font>', d.cell)]],
                    colWidths=[17 * d.cm])
@@ -377,7 +377,20 @@ def _closing(d: _Pdf) -> list:
                 "confirmed they are authorized to test. Findings, especially from pattern-based and active checks, "
                 "can include false positives and must be triaged by a qualified reviewer before remediation or "
                 "disclosure. Absence of findings does not prove the application is secure.", d.small),
-            d.gap(10), note]
+            *_about(d, logo), d.gap(10), note]
+
+
+def _about(d: _Pdf, logo: Path | None) -> list:
+    """The "About the author" section: the report's logo (the author's photo), name, text and links."""
+    links = " &nbsp;·&nbsp; ".join(d.link(url, label) for label, url in branding.ABOUT_LINKS)
+    text = [d.p(f"<b>{_x(branding.AUTHOR)}</b>"), d.p(_x(branding.ABOUT_TEXT), d.small), d.p(links, d.small)]
+    if logo is None or not Path(logo).is_file():
+        return [d.p(_x(branding.ABOUT_HEADING), d.h2), *text]
+    from reportlab.platypus import Image
+
+    row = d.Table([[Image(str(logo), width=2 * d.cm, height=2 * d.cm), text]], colWidths=[2.6 * d.cm, 14.4 * d.cm])
+    row.setStyle(d.TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+    return [d.p(_x(branding.ABOUT_HEADING), d.h2), row]
 
 
 def _page_decor(title: str, target: str, logo_path: Path | None):
@@ -481,6 +494,7 @@ def build_pdf(path: str | Path, *, title: str, target: str, meta: list[tuple[str
 
     from scopeguard.report import AUTHOR
 
+    logo = logo or default_logo()
     d = _Pdf()
     counts = {s: sum(1 for f in findings if _sev(f) == s) for s in ORDER}
     flow = _cover(d, title, target, meta, counts)
@@ -495,7 +509,7 @@ def build_pdf(path: str | Path, *, title: str, target: str, meta: list[tuple[str
     flow += _findings(d, findings, sources)
     flow += _sources(d, sources)
     flow += _blocked(d, blocked)
-    flow += _closing(d)
+    flow += _closing(d, logo)
 
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -503,6 +517,6 @@ def build_pdf(path: str | Path, *, title: str, target: str, meta: list[tuple[str
                             topMargin=2.3 * cm, bottomMargin=2.1 * cm, title=_plain(f"{title}: {target}")[:250],
                             author=AUTHOR, subject="Automated web security assessment",
                             creator="ScopeGuard Scanner", keywords="security, DAST, SAST, OWASP, ASVS")
-    cover, later = _page_decor(title, target, logo or default_logo())
+    cover, later = _page_decor(title, target, logo)
     doc.build(flow, onFirstPage=cover, onLaterPages=later, canvasmaker=_numbered_canvas())
     return out

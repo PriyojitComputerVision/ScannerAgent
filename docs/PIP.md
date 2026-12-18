@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.20-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.22-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -68,8 +68,9 @@ failed download never stops the start. No Docker needed: the window opens on you
 It uses any browser Playwright can drive: `BROWSER_SIGN_IN_BROWSER=auto` (in `.env`) tries the installed
 Edge, Chrome, Brave, Vivaldi, Opera and Chromium, then Playwright's own Chromium, Firefox and WebKit; name
 one (`firefox`, `brave`, ...) or give the full path of a Chromium-based browser to pick it. The window shows
-a countdown; after a minute without a click or key press (and in the last minute) a "Still there?" popup
-says what happens when the time runs out. Nobody signed in in time = a **"Sign-in timed out"** warning in
+a countdown pill at the bottom; after a minute without a click or key press (and in the last minute) a
+"Still there?" popup docked in a corner (it never covers the sign-in form) offers Keep signing in, Hand
+over in the console or Skip signing in, and applies the selected one by itself after 20 seconds. Nobody signed in in time = a **"Sign-in timed out"** warning in
 the report (a skip you choose is only a note). The console's sign-in dialog opens on the way in it detected
 for the site (the window, your user name + password typed into the site's own login form, or a session
 cookie / JWT) and lets you switch.
@@ -89,6 +90,17 @@ mkdir ~/scopeguard && cd ~/scopeguard        # or: export SCOPEGUARD_HOME=~/scop
 ```
 
 Keep that folder private: `keys/` holds the API signing key and stored scan credentials.
+
+## Reports
+
+Every scan writes one report folder, `data/reports/<session>/`, in seven formats: `report.html` (the
+viewer), `report.pdf`, `report.docx` (Word), `report.xlsx` (Excel: Summary, Findings, Sources and About
+sheets), `report.csv` (the findings table), `report.md` and `report.json`. PDF and Word need the
+`reportlab` and `python-docx` packages, which `pip install pentest-agent` installs; Excel and CSV need
+nothing extra, so the standard-library `scopeguard` command writes them too. The reports show the
+ScopeGuard logo (the author's photo, shipped in the package) and end with an **About the author**
+section. Spreadsheet cells hold text only: a value from the scanned site that starts with `=`, `+`, `-`
+or `@` is prefixed with `'`, so opening the file never runs a formula.
 
 ## Commands
 

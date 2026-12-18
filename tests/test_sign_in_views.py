@@ -209,3 +209,53 @@ def test_a_page_that_answers_403_in_the_window_is_not_signed_in(monkeypatch):
     result = browser_signin._wait_signed_in(context, hosts, "/login", time.monotonic() + 5, None, "msedge",
                                             ({}, set()), {members: 200})
     assert result.ok and result.cookies == {"sid": "new"}
+
+
+# ----------------------------------------------------------------------------- the window's popup
+def test_the_timer_never_covers_the_page_and_offers_three_options():
+    """Countdown = a small bottom pill that fades near the pointer (clicks pass through); the popup is
+    docked in a bottom corner (movable), never centred; three options, one selected, applied by itself."""
+    script = browser_signin.timer_script(120, key="ab" * 16, binding="__sgdeadbeef", choice_seconds=20)
+    assert not script.count("translate(-50%") and not script.count("top: '50%") and script.count("bottom: '12px'")
+    assert script.count("'pointer-events': 'none'") >= 2 and script.count("opacity', close ? '0.12'")
+    assert script.count("'Move'") and script.count("role', 'radiogroup'")
+    assert all(script.count(f"{v}: '") for v in ("keep", "console", "skip"))
+    assert script.count("CHOICE_MS = 20000") and script.count("Continues with the selected option in ")
+    assert script.count("send(KEY, selected)") and script.count("delete window[BIND]")
+    with pytest.raises(ValueError):
+        browser_signin.timer_script(120, key="'); alert(1); ('")
+    with pytest.raises(ValueError):
+        browser_signin.timer_script(120, binding="x; alert(1)")
+
+
+class _BindingContext:
+    def __init__(self):
+        self.bound = {}
+
+    def expose_binding(self, name, fn):
+        self.bound[name] = fn
+
+
+def test_only_the_timer_can_pass_a_choice_back():
+    ctx, picked = _BindingContext(), {}
+    name = browser_signin._choice_binding(ctx, "k" * 32, picked)
+    on_choice = ctx.bound[name]
+    on_choice(None, "wrong-key", "skip")              # the site's own script, guessing
+    on_choice(None, "k" * 32, "drop_database")        # not one of the choices
+    assert picked == {}
+    on_choice(None, "k" * 32, "skip")
+    on_choice(None, "k" * 32, "console")              # the first answer stays
+    assert picked == {"choice": "skip"} and name.startswith("__sg")
+
+
+def test_a_choice_in_the_window_ends_the_wait(monkeypatch):
+    import time
+
+    monkeypatch.setattr(browser_signin, "POLL_SECONDS", 0)
+    context = _Context(_Page("https://app.example.com/login"), {})
+    hosts = browser_signin._site_hosts(TARGET)
+    for chosen in ("skip", "console"):
+        result = browser_signin._wait_signed_in(context, hosts, "/login", time.monotonic() + 5, None, "msedge",
+                                                ({}, set()), {}, {"choice": chosen})
+        assert not result.ok and not result.timed_out and result.choice == chosen
+        assert result.detail == browser_signin.CHOICE_DETAIL[chosen]

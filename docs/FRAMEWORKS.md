@@ -28,7 +28,7 @@ Two frameworks do not describe single findings, so they appear only once per sca
 ## Where you see it
 
 * **Each finding:** `frameworks` in `report.json`, in MCP/A2A `get_scan` and in the console's details pane
-  (searchable). In md/html/docx/pdf reports it appears as a "Frameworks:" line, and as "How to fix:" links to
+  (searchable). In md/html/docx/pdf reports (Excel/CSV: the Frameworks column) it appears as a "Frameworks:" line, and as "How to fix:" links to
   the cheat sheets.
 * **Each scan:** every report has a **Security framework crosswalk** section. It lists, per framework, the ids
   that have findings (with the count and the worst severity), followed by the scan-level statements for NIST,

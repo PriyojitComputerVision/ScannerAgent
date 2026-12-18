@@ -24,7 +24,7 @@ older documents will not match.
 | Place | What it shows |
 |---|---|
 | Every finding (report, `report.json`, console, MCP/A2A `get_scan`) | `asvs`: the requirement ids it fails, e.g. `["V3.4.3"]`, shown as `V3.4.3 (L2)` |
-| Report section **OWASP ASVS 5.0.0 coverage** (md, html, docx, pdf) | per level: requirements in ASVS, checked by this scan, with findings; then one row per checked requirement |
+| Report section **OWASP ASVS 5.0.0 coverage** (md, html, docx, pdf; Excel/CSV: the ASVS column of each finding) | per level: requirements in ASVS, checked by this scan, with findings; then one row per checked requirement |
 | `report.json` → `asvs` | the full coverage data (below) |
 | MCP / A2A `get_scan` → `asvs` | a summary: per-level counts, ids with findings, how many were checked and not checked |
 | Console finding card | an `ASVS V…` pill, and an **OWASP ASVS 5.0** row in the details; the search box finds ids |

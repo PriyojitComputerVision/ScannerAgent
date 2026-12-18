@@ -124,7 +124,7 @@ Installing with pip instead of cloning the repo: [docs/PIP.md](docs/PIP.md).
 # 1. Self-contained simulation. Needs NOTHING installed (stdlib only):
 cd src && python -m scopeguard.cli --simulate
 #    starts a vulnerable loopback target, scans it inside the sandbox, writes
-#    data/reports/simulated-*/report.{md,json,html,docx,pdf}, runs a self-test (exit 0 = pass)
+#    data/reports/simulated-*/report.{md,json,html,docx,pdf,xlsx,csv}, runs a self-test (exit 0 = pass)
 
 # 2. Scan your own app (sandboxed). The app must be running: an unreachable target exits 4.
 python -m scopeguard.cli --url http://localhost:3000 --profile standard --i-have-authorization
@@ -341,7 +341,7 @@ Input is checked strictly. Anything outside these rules is rejected with
 | `access_token` / `authorization` | the API token; removed before the request is processed |
 
 Any other key is rejected. `POST /auth/token` and `/auth/refresh` reject unknown keys too (HTTP `422`).
-The final `complete` message includes absolute report URLs: `report_url` (HTML view, e.g. `http://127.0.0.1:8765/reports/<session_id>/`) and `report_md_url`, `report_json_url`, `report_docx_url`, `report_pdf_url` (downloads). Server file paths are never sent. Warnings and errors are also written to `LOG_FILE` (default `data/logs/pentest-agent.log`).
+The final `complete` message includes absolute report URLs: `report_url` (HTML view, e.g. `http://127.0.0.1:8765/reports/<session_id>/`) and `report_md_url`, `report_json_url`, `report_docx_url`, `report_pdf_url`, `report_xlsx_url`, `report_csv_url` (downloads). Server file paths are never sent. Warnings and errors are also written to `LOG_FILE` (default `data/logs/pentest-agent.log`).
 
 While a scan runs, the server also sends `status` messages, for example when the LLM is
 rate limited (`"event": "llm_rate_limit_wait"`, `"wait_seconds"`). One LLM call waits at most
@@ -529,7 +529,7 @@ before auth and rate limits, and `401`/`429` replies stay readable. `/healthz` s
 
 | Where | URL |
 | --- | --- |
-| WebSocket server | `http://127.0.0.1:8765/reports/` (index), `/reports/<session_id>/` (HTML), `/reports/<id>/report.{pdf,md,json,docx}` |
+| WebSocket server | `http://127.0.0.1:8765/reports/` (index), `/reports/<session_id>/` (HTML), `/reports/<id>/report.{pdf,docx,xlsx,csv,md,json}` |
 | CLI `--serve` | `http://127.0.0.1:<port>/` (index), `/<report-folder>/` (HTML) |
 
 Every report (md, html, docx, pdf; agent and CLI) shows the scan's end-to-end time: **Started at (UTC)**,
@@ -544,7 +544,20 @@ console's CSP) with a link back to the console, and never echo the address. API 
 fetch requests keep their JSON errors. The MCP chat page uses the same pages.
 
 Downloads are named after the session id (CLI: the report folder), e.g. `money-dynocde-001.pdf`,
-`.docx`, `.md`, `.json`; on disk they stay `report.*`.
+`.docx`, `.xlsx`, `.csv`, `.md`, `.json`; on disk they stay `report.*`.
+
+**Excel and CSV** (`report.xlsx`, `report.csv`, `scopeguard/table_report.py`, standard library only, so the
+CLI writes them too): the workbook has the sheets Summary (key facts, severity counts, red flags), Findings
+(one row per finding, most severe first, with severity, CWE, ASVS, framework ids, URL, evidence and fix; header
+frozen, filters on), Sources and About; the CSV holds the same findings table (UTF-8 with BOM, so Excel opens
+it as is). Cells hold text only, never formulas: a value from the scanned site that starts with `=`, `+`,
+`-`, `@` or a tab is prefixed with `'` (CSV/formula injection, CWE-1236).
+
+**Logo and About the author**: the HTML report shows the logo (the author's photo, the console favicon) at the
+top, embedded as a `data:` image (the report viewers allow inline images only, `img-src data:`); the Word
+report has it on the cover and in every page header, the PDF on the cover and in every header. Every report
+(HTML, Markdown, Word, PDF, Excel, CSV) ends with an **About the author** section: photo, name, a short
+text and links to the website, GitHub, the project and PyPI.
 
 **PDF report** (`report.pdf`, `scopeguard/pdf_report.py`, reportlab): a cover with the ScopeGuard logo (the
 console favicon, `src/pentest_agent/webui/favicon/favicon.png`), the key facts and a severity strip, then the
@@ -1361,7 +1374,13 @@ tries the installed Edge, Chrome, Brave, Vivaldi, Opera, Chromium, then Playwrig
 WebKit; or a name, or the path of a Chromium-based browser). It shows a countdown banner on every page
 (the identity provider's too); after `IDLE_SECONDS` (60) without a click or key press, and once in the last
 minute, a **"Still there?"** popup says what happens when the time runs out; at zero it says the scan goes
-on without signing in and closes.
+on without signing in and closes. Nothing on the sign-in page is covered: the countdown is a small pill at the
+bottom that fades when the pointer comes near, and the popup is docked in the bottom corner (**Move** puts it
+on the other side). The popup offers three options: **Keep signing in** (selected), **Hand over in the
+console** (the window closes and the console's sign-in dialog stays open) and **Skip signing in** (the scan
+goes on unauthenticated, a note in the report). **Continue** applies the selection; with no click it applies
+the selected option by itself after 20 seconds (the popup counts down). Only the window's own popup can pass
+a choice back (a per-window random key, checked in constant time; a page script cannot).
 
 | Entry point | What you see | Answer | Skip (escape hatch) |
 | --- | --- | --- | --- |
@@ -1788,7 +1807,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.20** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.22** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1958,7 +1977,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

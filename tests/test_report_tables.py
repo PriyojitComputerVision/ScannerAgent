@@ -1,0 +1,170 @@
+"""Excel + CSV reports, the report logo and the "About the author" section (every format)."""
+
+from __future__ import annotations
+
+import csv
+import io
+import zipfile
+from pathlib import Path
+
+import pytest
+from test_report_tool import _sample_report
+
+from scopeguard import branding, report, table_report
+
+HEADERS = [name for name, _width in table_report.COLUMNS]
+
+FINDINGS = [
+    {"title": "Missing CSP", "severity": "low", "category": "A05", "cwe": "CWE-693",
+     "affected_url": "https://example.com/", "description": "No header.", "evidence": "none",
+     "recommendation": "Add one."},
+    {"title": "=HYPERLINK(\"http://evil\")", "severity": "critical", "category": "A03",
+     "affected_url": "https://example.com/x", "description": "+cmd|' /C calc'!A0",
+     "evidence": "@SUM(1)", "recommendation": "-1+1"},
+]
+META = [("Target", "https://example.com/"), ("Profile", "standard")]
+
+
+def _csv_rows(path: Path) -> list[list[str]]:
+    text = path.read_bytes().decode("utf-8-sig")
+    return list(csv.reader(io.StringIO(text)))
+
+
+def test_csv_lists_every_finding_most_severe_first_and_ends_with_about(tmp_path):
+    path = table_report.build_csv(tmp_path / "report.csv", findings=FINDINGS)
+    assert path.read_bytes().startswith(b"\xef\xbb\xbf")  # BOM: Excel opens it as UTF-8
+    rows = _csv_rows(path)
+    assert rows[0] == HEADERS
+    assert rows[1][1].lower() == "critical" and rows[2][1].lower() == "low"
+    flat = [c for r in rows for c in r]
+    assert flat.count(branding.AUTHOR) >= 1 and flat.count(branding.WEBSITE) == 1
+
+
+def test_csv_never_starts_a_cell_with_a_formula(tmp_path):
+    rows = _csv_rows(table_report.build_csv(tmp_path / "report.csv", findings=FINDINGS))
+    for cell in (c for r in rows for c in r):
+        assert not cell or cell[0] not in "=+-@\t\r", cell
+    critical = rows[1]
+    assert critical[2].startswith("'=") and critical[-3].startswith("'+") and critical[-2].startswith("'@")
+
+
+def test_xlsx_is_a_valid_workbook_with_four_sheets(tmp_path):
+    path = table_report.build_xlsx(tmp_path / "report.xlsx", title="T", target="https://example.com/",
+                                   meta=META, findings=FINDINGS,
+                                   sources={"S1": {"title": "Missing CSP", "url": "https://example.com/"}},
+                                   red_flags=["Recon slowed down"])
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        assert {"[Content_Types].xml", "xl/workbook.xml", "xl/styles.xml", "docProps/core.xml"} <= names
+        assert {f"xl/worksheets/sheet{i}.xml" for i in range(1, 5)} <= names
+        book = z.read("xl/workbook.xml").decode()
+        for sheet in ("Summary", "Findings", "Sources", "About"):
+            assert book.count(f'name="{sheet}"') == 1
+        findings = z.read("xl/worksheets/sheet2.xml").decode()
+        assert findings.count("autoFilter") == 1 and findings.count('t="inlineStr"') > 0
+        assert findings.count("<f>") == 0  # never a formula cell
+        about = z.read("xl/worksheets/sheet4.xml").decode()
+        assert about.count(branding.AUTHOR) >= 1
+        assert z.read("docProps/core.xml").decode().count(branding.AUTHOR) == 1
+
+
+def test_xlsx_is_deterministic(tmp_path):
+    kw = {"title": "T", "target": "https://example.com/", "meta": META, "findings": FINDINGS}
+    a = table_report.build_xlsx(tmp_path / "a.xlsx", **kw).read_bytes()
+    b = table_report.build_xlsx(tmp_path / "b.xlsx", **kw).read_bytes()
+    assert a == b
+
+
+def test_xlsx_drops_control_characters(tmp_path):
+    bad = [{**FINDINGS[0], "evidence": "a\x00b\x1bc"}]
+    path = table_report.build_xlsx(tmp_path / "r.xlsx", title="T", target="t", meta=[], findings=bad)
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("xl/worksheets/sheet2.xml").decode()
+    assert xml.count("\x00") == 0 and xml.count("\x1b") == 0 and xml.count("abc") == 1
+
+
+def test_report_tables_list_the_new_files():
+    for name in ("report.xlsx", "report.csv"):
+        assert name in report.REPORT_FILE_NAMES and name in report.DOWNLOADABLE and name in report.MEDIA_TYPES
+    assert ("Excel", "report.xlsx") in report.HTML_DOWNLOADS and ("CSV", "report.csv") in report.HTML_DOWNLOADS
+
+
+def test_report_viewers_allow_only_inline_images():
+    from pentest_agent import websocket_server
+
+    assert report.REPORT_CSP.count("img-src data:") == 1 and report.REPORT_CSP.count("script-src") == 0
+    assert websocket_server._VIEW_HEADERS["Content-Security-Policy"] == report.REPORT_CSP
+    assert websocket_server._REPORT_FILES["report.xlsx"] == report.MEDIA_TYPES["report.xlsx"]
+    assert {"report_xlsx_path", "report_csv_path"} <= websocket_server._REPORT_PATH_KEYS
+
+
+def test_html_report_shows_the_logo_and_ends_with_about():
+    html = report.render_html(title="T", meta=META, summary="s", findings=FINDINGS, sources={},
+                              red_flags=[], blocked=[])
+    uri = branding.logo_data_uri()
+    assert uri.startswith("data:image/") and html.count(uri) >= 1
+    about = html.index(branding.ABOUT_HEADING)
+    assert about < html.index(report.REPORT_NOTE)
+    for _label, url in branding.ABOUT_LINKS:
+        assert html.count(url) >= 1
+
+
+def test_markdown_report_ends_with_about():
+    md = "\n".join(branding.about_markdown())
+    assert md.count(branding.ABOUT_HEADING) == 1 and md.count(branding.WEBSITE) == 1
+
+
+def test_agent_report_writes_every_format_with_about(tmp_path, monkeypatch):
+    from pentest_agent.tools import report_tool
+
+    monkeypatch.setattr(report_tool.settings, "reports_dir", str(tmp_path))
+    rep = _sample_report()
+    xlsx, csv_path = report_tool.render_report_tables(rep, tmp_path)
+    assert zipfile.is_zipfile(xlsx) and _csv_rows(csv_path)[0] == HEADERS
+    assert report_tool._render_markdown(rep).count(branding.ABOUT_HEADING) == 1
+
+
+def test_word_report_has_logo_and_about(tmp_path):
+    pytest.importorskip("docx")
+    from scopeguard.docx_report import build_docx
+
+    path = build_docx(tmp_path / "r.docx", title="T", target="https://example.com/", meta=META, summary="s",
+                      findings=FINDINGS, sources={}, red_flags=[], blocked=[])
+    with zipfile.ZipFile(path) as z:
+        media = [n for n in z.namelist() if n.startswith("word/media/")]
+        body = z.read("word/document.xml").decode()
+        header = "".join(z.read(n).decode() for n in z.namelist() if n.startswith("word/header"))
+    assert media, "the logo is embedded"
+    assert body.count(branding.ABOUT_HEADING) == 1 and header.count("<pic:pic") == 1
+    assert body.index(branding.ABOUT_HEADING) < body.index("generated by ScopeGuard Scanner")
+
+
+def test_pdf_report_ends_with_about(tmp_path):
+    pytest.importorskip("reportlab")
+    from scopeguard.pdf_report import build_pdf
+
+    path = build_pdf(tmp_path / "r.pdf", title="T", target="https://example.com/", meta=META, summary="s",
+                     findings=FINDINGS, sources={}, red_flags=[], blocked=[])
+    data = path.read_bytes()
+    assert data.count(branding.WEBSITE.encode()) >= 1
+
+
+def test_cli_reports_include_excel_and_csv(tmp_path):
+    result = {"findings": [{**f, "id": f"f{i}", "source": "dast_native", "confidence": "high"}
+                           for i, f in enumerate(FINDINGS)],
+              "crawled_pages": ["https://example.com/"], "red_flags": [], "external_links_blocked": [],
+              "requests_made": 3, "profile": "standard", "duration_seconds": 1.0}
+    paths = report.write_reports(str(tmp_path / "live-1"), "https://example.com", result, "live")
+    assert Path(paths["xlsx"]).name == "report.xlsx" and Path(paths["csv"]).name == "report.csv"
+
+
+
+def test_pdf_about_shows_the_photo():
+    pytest.importorskip("reportlab")
+    from scopeguard import pdf_report
+
+    d = pdf_report._Pdf()
+    with_photo = pdf_report._about(d, pdf_report.default_logo())
+    without = pdf_report._about(d, None)
+    assert len(with_photo) == 2 and type(with_photo[1]).__name__ == "Table"  # photo beside the text
+    assert len(without) == 4  # heading, name, text, links
