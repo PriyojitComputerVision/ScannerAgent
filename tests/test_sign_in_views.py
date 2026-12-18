@@ -219,7 +219,8 @@ def test_the_timer_never_covers_the_page_and_offers_three_options():
     assert not script.count("translate(-50%") and not script.count("top: '50%") and script.count("bottom: '12px'")
     assert script.count("'pointer-events': 'none'") >= 2 and script.count("opacity', close ? '0.12'")
     assert script.count("'Move'") and script.count("role', 'radiogroup'")
-    assert all(script.count(f"{v}: '") for v in ("keep", "console", "skip"))
+    assert script.count("keep: '") == 1 and script.count("skip: '") == 1
+    assert script.count("in the ScopeGuard console instead") == 1  # the console option, worded per entry point
     assert script.count("CHOICE_MS = 20000") and script.count("Continues with the selected option in ")
     assert script.count("send(KEY, selected)") and script.count("delete window[BIND]")
     with pytest.raises(ValueError):
@@ -259,3 +260,23 @@ def test_a_choice_in_the_window_ends_the_wait(monkeypatch):
                                                 ({}, set()), {}, {"choice": chosen})
         assert not result.ok and not result.timed_out and result.choice == chosen
         assert result.detail == browser_signin.CHOICE_DETAIL[chosen]
+
+
+def test_the_popup_names_where_to_hand_over():
+    """Console scans point at the console; MCP / A2A scans (no console) point at the agent."""
+    console = browser_signin.timer_script(120, key="ab", binding="__sg1")
+    agent = browser_signin.timer_script(120, key="ab", binding="__sg1", handover="agent")
+    assert console.count("0 === 1") == 1 and agent.count("1 === 1") == 1
+    with pytest.raises(ValueError):
+        browser_signin.timer_script(120, handover="elsewhere")
+
+
+def test_a_hand_over_chosen_over_mcp_names_the_agent(monkeypatch):
+    import time
+    from types import SimpleNamespace
+
+    picked = {"choice": "console"}
+    for place, word in (("console", "console"), ("agent", "agent (MCP / A2A)")):
+        result = browser_signin._wait_signed_in(SimpleNamespace(pages=[]), {"app.example.com"}, "/login", time.monotonic() + 5,
+                                                None, "msedge", ({}, set()), None, picked, place)
+        assert result.choice == "console" and result.detail.count(word) == 1

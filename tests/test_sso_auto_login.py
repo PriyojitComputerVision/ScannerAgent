@@ -239,7 +239,7 @@ REQUEST = {"type": "sign_in", "kind": "sso", "login_url": f"https://{SITE}/login
 def _window(monkeypatch, result: browser_signin.Capture, opened=True):
     seen = {}
 
-    def capture(login_url, target_url, timeout, cancel: threading.Event):
+    def capture(login_url, target_url, timeout, cancel: threading.Event, handover: str = "console"):
         seen["args"], seen["cancel"] = (login_url, target_url), cancel
         if not result.ok and result.detail == "wait":
             cancel.wait(5)

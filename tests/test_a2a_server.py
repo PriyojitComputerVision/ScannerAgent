@@ -206,7 +206,10 @@ def test_a_sign_in_window_keeps_the_a2a_task_working_until_the_session_is_captur
     graph = _PausingGraph()
     monkeypatch.setattr(scan_service.graph_module, "build_graph", lambda checkpointer=None: graph)
 
-    def capture(login_url, target_url, timeout, cancel):
+    places = []
+
+    def capture(login_url, target_url, timeout, cancel, handover="console"):
+        places.append(handover)  # the popup's "hand over instead" option points at the agent, not a console
         time.sleep(0.5)  # the operator signs in in the window
         return browser_signin.Capture(True, {"sid": "abc12345"}, "captured", "msedge")
     monkeypatch.setattr(browser_signin, "available", lambda: (True, ""))
@@ -217,3 +220,4 @@ def test_a_sign_in_window_keeps_the_a2a_task_working_until_the_session_is_captur
     assert task["status"]["state"] == "TASK_STATE_COMPLETED"  # never input-required: no reply needed
     assert graph.resumed == {"action": "session", "vault": True}
     assert "abc12345" not in json.dumps(task)
+    assert places == ["agent"]

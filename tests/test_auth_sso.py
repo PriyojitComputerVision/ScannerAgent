@@ -485,7 +485,7 @@ def _fake_window(monkeypatch, result, delay=0.3, gate=None):
 
     seen = {}
 
-    def capture(login_url, target_url, timeout, cancel):
+    def capture(login_url, target_url, timeout, cancel, handover="console"):
         seen["url"], seen["cancel"] = login_url, cancel
         if gate is not None:
             gate.wait(30)

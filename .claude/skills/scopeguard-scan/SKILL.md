@@ -99,7 +99,9 @@ else's site is an attack on it, whatever the intent.
      `submit_sign_in(scan_id, action="session", credentials=<profile>)`. Or `skip_sign_in(scan_id)` to
      continue unauthenticated. `sign_in.views.default` says which hand-over fits this site (`browser`:
      a sign-in window opened on the agent's computer, tell the user to sign in there (its "Still there?"
-     popup can also skip signing in: the scan then continues, status `running`); `token`: a session
+     popup can also skip signing in: the scan then continues, status `running`; or "Hand over through
+     your agent": the window closes, `sign_in.sign_in_window` turns false and the scan waits for your
+     `submit_sign_in` with a credential profile, or `skip_sign_in`); `token`: a session
      or jwt profile, e.g. when the site's API wants a bearer token; `mfa`) and `views.why` says why.
      No answer within `sign_in.timeout_seconds` = the scan goes on unauthenticated with the warning
      "Sign-in timed out" (tell the user; a skip they chose is only a note). Never ask for

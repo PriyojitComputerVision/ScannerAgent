@@ -1387,7 +1387,9 @@ minute, a **"Still there?"** popup says what happens when the time runs out; at 
 on without signing in and closes. Nothing on the sign-in page is covered: the countdown is a small pill at the
 bottom that fades when the pointer comes near, and the popup is docked in the bottom corner (**Move** puts it
 on the other side). The popup offers three options: **Keep signing in** (selected), **Hand over in the
-console** (the window closes and the console's sign-in dialog stays open) and **Skip signing in** (the scan
+console** (the window closes and the console's sign-in dialog stays open; for an MCP or A2A scan it reads
+**Hand over through your agent**: the window closes and the scan waits for `submit_sign_in` / the A2A
+`sign_in` reply, or a skip) and **Skip signing in** (the scan
 goes on unauthenticated, a note in the report). **Continue** applies the selection; with no click it applies
 the selected option by itself after 20 seconds (the popup counts down). Only the window's own popup can pass
 a choice back (a per-window random key, checked in constant time; a page script cannot).
