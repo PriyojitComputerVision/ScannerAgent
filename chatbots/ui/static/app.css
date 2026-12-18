@@ -328,6 +328,15 @@ body.locked .approval button, body.locked .approval input, body.locked .approval
               radial-gradient(ellipse 6px 5px at 50% 100%, currentColor 0 96%, transparent 100%); }
 .signin { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(6, 10, 19, 0.92); }
 .signin[hidden] { display: none; }
+.signin.about { z-index: 60; }
+.about-card { width: min(560px, 94vw); max-height: 92vh; overflow-y: auto; }
+.about-card h3 { margin: 14px 0 4px; font-size: 14px; }
+.about-author { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; align-items: center; margin-top: 8px; }
+.about-photo { width: 96px; height: 96px; border-radius: 50%; object-fit: cover; border: 2px solid var(--line); }
+.about-name { margin: 0 0 4px; font-weight: 600; font-size: 16px; }
+.about-author p { margin: 0 0 4px; }
+.about-btn { display: inline-flex; align-items: center; gap: 6px; }
+.about-btn img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
 .signin-card { width: min(420px, 92vw); padding: 22px 24px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; }
 .signin-card h2 { margin: 0 0 6px; font-size: 18px; }
 .signin-card form { display: grid; gap: 10px; margin-top: 12px; }

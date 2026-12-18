@@ -73,12 +73,19 @@ STATIC = HERE / "static"
 LOGS = REPO / "data" / "logs"
 # The console's own icon, used directly (replace that file to change both).
 FAVICON = REPO / "src" / "pentest_agent" / "webui" / "favicon" / "favicon.png"
+ABOUT_PHOTO = REPO / "src" / "pentest_agent" / "webui" / "about" / "photo.jpg"  # the console's About photo
+# The console's 404 / 403 pages (a browser that opens a missing page or one it may not see; 401 = 403 page).
+ERROR_DIR = REPO / "src" / "pentest_agent" / "webui" / "errors"
+ERROR_PAGES = {404: ERROR_DIR / "404.html", 403: ERROR_DIR / "403.html", 401: ERROR_DIR / "403.html"}
 FILES = {  # whitelist: URL path -> (file, content type)
     "/": (STATIC / "index.html", "text/html; charset=utf-8"),
     "/app.js": (STATIC / "app.js", "text/javascript; charset=utf-8"),
     "/app.css": (STATIC / "app.css", "text/css; charset=utf-8"),
     "/favicon.png": (FAVICON, "image/png"),
     "/favicon.ico": (FAVICON, "image/png"),
+    "/about/photo.jpg": (ABOUT_PHOTO, "image/jpeg"),
+    "/ui/favicon.png": (FAVICON, "image/png"),  # the error pages use the console's paths
+    "/ui/error.css": (ERROR_DIR.parent / "error.css", "text/css; charset=utf-8"),
 }
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; "
        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
@@ -556,7 +563,20 @@ def make_handler(state: State):
                 self.send_header(k, str(v).replace("\r", "").replace("\n", ""))  # no header splitting
             self.end_headers()
 
+        def _wants_page(self, code: int) -> bool:
+            """A browser opening a page (not the page's fetch, not /api/) that ends in 401/403/404."""
+            if code not in ERROR_PAGES or self.command not in ("GET", "HEAD") or self.path.startswith("/api/"):
+                return False
+            mode = self.headers.get("Sec-Fetch-Mode")
+            return mode == "navigate" if mode is not None else "text/html" in self.headers.get("Accept", "")
+
         def _json(self, code: int, body: dict) -> None:
+            if self._wants_page(code) and ERROR_PAGES[code].is_file():
+                page = ERROR_PAGES[code].read_bytes().replace(b"Back to the console", b"Back to the chat")
+                self._headers(code, "text/html; charset=utf-8", len(page))
+                if self.command == "GET":
+                    self.wfile.write(page)
+                return
             data = json.dumps(body, ensure_ascii=False).encode()
             self._headers(code, "application/json; charset=utf-8", len(data))
             self.wfile.write(data)

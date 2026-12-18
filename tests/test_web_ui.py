@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -69,11 +70,23 @@ def test_hostile_host_header_is_not_reflected_into_csp():
     assert "evil" not in r.headers["content-security-policy"]
 
 
+ABOUT_LINK_HOSTS = {"github.com", "pypi.org", "priyojit-chakraborty-ai-engineer.onrender.com"}
+
+
 def test_ui_has_no_inline_code_and_no_html_sinks():
     html = (web_ui.UI_DIR / "index.html").read_text(encoding="utf-8")
     assert not re.search(r"<script(?![^>]*\bsrc=)", html), "inline <script> breaks the CSP"
     assert not re.search(r"\sstyle=|\son[a-z]+=", html), "inline style/handler attributes break the CSP"
-    assert not re.search(r"""(?:src|href)=["']?(?:https?:)?//""", html), "no third-party resources"
+    assert not re.search(r"""\ssrc=["']?(?:https?:)?//""", html), "no third-party resources"
+    assert not re.search(r"""<link\b[^>]*href=["']?(?:https?:)?//""", html), "no third-party resources"
+    # Plain links (About page) load nothing into the page: only to known hosts, in a new tab, no referrer.
+    for tag in re.findall(r"<a\b[^>]*>", html):
+        found = re.search(r"""href=["']?((?:https?:)?//[^"' >]+)""", tag)
+        if not found:
+            continue
+        assert found.group(1).startswith("https://"), tag
+        assert urlsplit(found.group(1)).hostname in ABOUT_LINK_HOSTS, tag
+        assert 'rel="noopener noreferrer"' in tag and 'target="_blank"' in tag, tag
     js = (web_ui.UI_DIR / "app.js").read_text(encoding="utf-8")
     for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
         assert sink not in js, f"{sink} must not be used: render untrusted text with textContent"
@@ -223,3 +236,39 @@ def test_launcher_opens_the_sign_in_screen_when_user_accounts_are_on(monkeypatch
     url = demo.console_url("https://127.0.0.1:8765")
     assert url.startswith("https://127.0.0.1:8765/#demo=") and web_ui._demo is not None
     web_ui.disarm_demo_login()
+
+
+def test_about_page_photo_and_favicon_are_served_without_a_token():
+    client = TestClient(app)
+    photo = client.get("/ui/about/photo.jpg")
+    assert photo.status_code == 200 and photo.headers["content-type"] == "image/jpeg"
+    assert photo.content[:3] == b"\xff\xd8\xff"  # a JPEG
+    assert client.get("/ui/favicon.png").content[:8] == b"\x89PNG\r\n\x1a\n"
+    html = (web_ui.UI_DIR / "index.html").read_text(encoding="utf-8")
+    assert html.count('id="about"') == 1 and html.count('id="btn-about"') == 1 and html.count('id="auth-about"') == 1
+    assert html.count("https://priyojit-chakraborty-ai-engineer.onrender.com") >= 1
+
+
+NAV = {"sec-fetch-mode": "navigate", "accept": "text/html"}
+
+
+def test_browser_gets_readable_404_and_403_pages_and_apis_keep_json(monkeypatch):
+    """A browser opening a missing page / a page it may not see gets the static 404 / 403 page (same
+    status, strict CSP, no request text in it); fetch calls and API paths keep the JSON answer."""
+    client = TestClient(app)
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    page = client.get("/reports/no-such-report/report.html", headers=NAV)
+    assert page.status_code == 404 and page.headers["content-type"].startswith("text/html")
+    assert "Page not found" in page.text and "no-such-report" not in page.text
+    assert "script-src 'self'" in page.headers["content-security-policy"] and "<script" not in page.text
+    api = client.get("/reports/no-such-report/report.html", headers={"sec-fetch-mode": "cors"})
+    assert api.status_code == 404 and api.headers["content-type"].startswith("application/json")
+    assert client.get("/api/nothing-here", headers=NAV).headers["content-type"].startswith("application/json")
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    denied = client.get("/reports/", headers={"accept": "text/html,application/xhtml+xml"})
+    assert denied.status_code == 401 and "No access" in denied.text and "www-authenticate" in denied.headers
+    assert client.get("/reports/").headers["content-type"].startswith("application/json")
+    assert client.get("/ui/error.css").status_code == 200
+    for status in (403, 404):
+        html = web_ui.ERROR_PAGES[status].read_text(encoding="utf-8")
+        assert "<script" not in html and "style=" not in html and html.count('href="/"') == 1

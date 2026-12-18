@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <3.15"
 resolution-markers = [
     "python_full_version >= '3.14'",
@@ -1681,7 +1681,15 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+all = [
+    { name = "langgraph-checkpoint-postgres" },
+    { name = "playwright" },
+    { name = "psycopg", extra = ["binary", "pool"] },
+]
 browser = [
+    { name = "playwright" },
+]
+playwright = [
     { name = "playwright" },
 ]
 postgres = [
@@ -1722,8 +1730,10 @@ requires-dist = [
     { name = "markdown", specifier = ">=3.7" },
     { name = "mcp", specifier = ">=2.3" },
     { name = "mypy", specifier = ">=1.13" },
+    { name = "pentest-agent", extras = ["postgres", "browser"], marker = "extra == 'all'" },
     { name = "pip-audit", specifier = ">=2.7" },
     { name = "playwright", marker = "extra == 'browser'", specifier = ">=1.50" },
+    { name = "playwright", marker = "extra == 'playwright'", specifier = ">=1.50" },
     { name = "psycopg", extras = ["binary", "pool"], marker = "extra == 'postgres'", specifier = ">=3.2" },
     { name = "pycryptodome", specifier = ">=3.20" },
     { name = "pydantic", specifier = ">=2.9.2" },
@@ -1741,7 +1751,7 @@ requires-dist = [
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.32.0" },
     { name = "websockets", specifier = ">=13.1" },
 ]
-provides-extras = ["postgres", "browser"]
+provides-extras = ["postgres", "browser", "playwright", "all"]
 
 [package.metadata.requires-dev]
 dev = [

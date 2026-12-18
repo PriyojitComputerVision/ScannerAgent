@@ -300,3 +300,22 @@ def test_sign_up_refuses_other_origins(page):
                        "Content-Type": "application/json"})
     assert c.getresponse().status == 403
     assert not getattr(fake, "signups", [])
+
+
+def test_browser_gets_the_404_and_403_pages_and_fetch_keeps_json(page):
+    """A browser opening a missing page or a report without a session gets the console's static
+    404 / 403 page (same status, page CSP); the page's own fetch calls keep their JSON errors."""
+    _mod, _state, port, _fake, _fwd = page
+
+    def get(path, mode):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        c.request("GET", path, headers={"Host": f"127.0.0.1:{port}", "Sec-Fetch-Mode": mode, "Accept": "text/html"})
+        r = c.getresponse()
+        return r.status, r.getheader("Content-Type"), r.getheader("Content-Security-Policy"), r.read().decode()
+
+    status, ctype, csp, body = get("/reports/abc/report.html", "navigate")
+    assert status == 401 and ctype.startswith("text/html") and "No access" in body and "script-src 'self'" in csp
+    assert "Back to the chat" in body and "abc" not in body
+    assert get("/api/me", "navigate")[1].startswith("application/json")
+    assert get("/reports/abc/report.html", "cors")[1].startswith("application/json")
+    assert get("/ui/error.css", "no-cors")[0] == 200
