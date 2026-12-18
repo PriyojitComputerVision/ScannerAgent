@@ -498,9 +498,9 @@ async def _until_done(scan_id):
 
 
 async def test_mcp_scan_opens_a_sign_in_window_and_resumes_with_the_captured_session(pausing, monkeypatch):
-    from pentest_agent.tools import browser_signin
-
     import threading
+
+    from pentest_agent.tools import browser_signin
 
     signed_in = threading.Event()  # the user signs in only after the test has seen the pause
     seen = _fake_window(monkeypatch, browser_signin.Capture(True, {"sid": "abc12345"}, "captured", "msedge"),
