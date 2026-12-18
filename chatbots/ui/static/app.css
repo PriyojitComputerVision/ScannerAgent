@@ -411,3 +411,25 @@ button.who:hover, button.who:focus-visible { border-color: var(--accent); color:
   .llm-key input:not([type="checkbox"]), .llm-key select { font-size: 16px; }
   .pk-actions button { flex: 1 1 auto; min-height: 42px; }
 }
+
+/* ----------------------------------------------------------------- light theme (theme.js: [data-theme]) */
+.theme-btn { display: inline-flex; align-items: center; gap: 6px; }
+.theme-ico::before { content: "\263E"; font-size: 13px; line-height: 1; }        /* moon: dark is on */
+:root[data-theme="light"] .theme-ico::before { content: "\2600"; }                /* sun: light is on */
+
+:root[data-theme="light"] {
+  --bg: #f3f6fb;
+  --panel: #ffffff;
+  --panel-2: #edf2f8;
+  --line: #d3ddea;
+  --text: #13203a;
+  --text-2: #33445f;
+  --muted: #5b6a83;
+  --accent: #0a9a70;
+  --accent-dim: rgba(10, 154, 112, 0.12);
+  --accent-2: #0a6fc2;
+  --amber: #b26a00;
+  --crit: #d1264a;
+  color-scheme: light;
+}
+:root[data-theme="light"] .signin { background: rgba(233, 239, 247, 0.94); }

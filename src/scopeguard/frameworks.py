@@ -133,8 +133,10 @@ CHEAT_SHEETS = {  # page name (…/<name>_Cheat_Sheet.html, each checked to exis
     "Unvalidated_Redirects_and_Forwards": "Unvalidated Redirects and Forwards", "File_Upload": "File Upload",
     "Authentication": "Authentication", "Authorization": "Authorization",
     "Insecure_Direct_Object_Reference_Prevention": "Insecure Direct Object Reference Prevention",
-    "JSON_Web_Token_for_Java": "JSON Web Token", "Cryptographic_Storage": "Cryptographic Storage",
-    "Password_Storage": "Password Storage", "Transport_Layer_Security": "Transport Layer Security",
+    "JSON_Web_Token_for_Java": "JSON Web Token",  # nosec B105 - cheat sheet title, not a credential
+    "Cryptographic_Storage": "Cryptographic Storage",
+    "Password_Storage": "Password Storage",  # nosec B105 - cheat sheet title, not a credential
+    "Transport_Layer_Security": "Transport Layer Security",
     "Secrets_Management": "Secrets Management", "Error_Handling": "Error Handling", "Logging": "Logging",
     "Vulnerable_Dependency_Management": "Vulnerable Dependency Management",
     "Software_Supply_Chain_Security": "Software Supply Chain Security", "Mass_Assignment": "Mass Assignment",

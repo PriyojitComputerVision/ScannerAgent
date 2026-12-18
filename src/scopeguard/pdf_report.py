@@ -365,6 +365,8 @@ def _blocked(d: _Pdf, blocked: list[str]) -> list:
 
 
 def _closing(d: _Pdf, logo: Path | None = None) -> list:
+    from reportlab.platypus import KeepTogether
+
     c = d.colors.HexColor
     note = d.Table([[d.p(f'<font color="{ACCENT}"><b>{_x(REPORT_NOTE)}</b></font>', d.cell)]],
                    colWidths=[17 * d.cm])
@@ -377,7 +379,8 @@ def _closing(d: _Pdf, logo: Path | None = None) -> list:
                 "confirmed they are authorized to test. Findings, especially from pattern-based and active checks, "
                 "can include false positives and must be triaged by a qualified reviewer before remediation or "
                 "disclosure. Absence of findings does not prove the application is secure.", d.small),
-            *_about(d, logo), d.gap(10), note]
+            # the About section and the closing note stay on one page (the note never ends up alone)
+            KeepTogether([*_about(d, logo), d.gap(10), note])]
 
 
 def _about(d: _Pdf, logo: Path | None) -> list:

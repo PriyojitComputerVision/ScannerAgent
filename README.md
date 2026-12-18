@@ -94,7 +94,9 @@ checkpoint and report), or when its scan has no checkpoint any more (pruned, or 
 report) and it is over an hour old. Running scans are never touched. Every deletion is first written to the
 audit chain (`report.deleted`, with the deleted files' SHA-256), so `pentest-audit verify --reports-dir`
 still passes; a report removed any other way is still reported as missing. If that record cannot be
-written, the report is kept.
+written, the report is kept. Deleted report folders yourself? `pentest-audit acknowledge-missing --reports-dir
+data/reports` (and `--trail code` for the code trail) records them as removed outside ScopeGuard, in the same
+signed chain, and `verify` passes again; a report file that was *changed* stays flagged.
 The diagrams are rendered from `docs/src/*.html` with `uv run python scripts/render_docs.py`. The same scan engine (`src/scopeguard/`) also runs
 standalone through `python -m scopeguard.cli`.
 
@@ -165,6 +167,9 @@ titled `RULE_ID: ...` is keyed by its rule, so the DAST engine's and the sandbox
 findings on the same script line, which word the rule differently, are one finding), so the live
 numbers match the final report; hover the gauge for the breakdown. The built-in target (`127.0.0.1` only) is offered as a
 one-click demo target. Flags: `--no-browser`, `--no-target`, `--host`, `--port`.
+**Dark / light**: the moon / sun button in the top bar (and on the sign-in screen) switches the console's
+theme; the choice is kept in this browser, and without one the system setting decides. The MCP chat page
+has the same switch.
 
 With user accounts (`ACCOUNTS_ENABLED=true`) the console opens on its **sign-in / create-account
 screen**: the launcher opens the plain address and arms no one-time code, so nobody is signed in without
@@ -1468,6 +1473,9 @@ the chain is an HMAC, so records cannot be forged or rewritten without the key.
 uv run pentest-audit verify --reports-dir data/reports   # exit 0 = intact, 1 = tampered (edits, gaps, reorders, changed reports)
 uv run pentest-audit list --limit 20
 uv run pentest-audit show <session_id>
+# report folders you deleted by hand: record them (audited, HMAC-chained), then verify passes again
+uv run pentest-audit acknowledge-missing --reports-dir data/reports [--dry-run]
+uv run pentest-audit --trail code acknowledge-missing --reports-dir data/reports
 ```
 
 `GET /api/audit` (permission `audit:read`, admins) returns the newest records plus a fresh
@@ -1819,7 +1827,7 @@ scopeguard-files list                      # the bundled prompts, k8s manifests 
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
 ```
 
-Latest release: **0.3.23** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.24** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -1989,7 +1997,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

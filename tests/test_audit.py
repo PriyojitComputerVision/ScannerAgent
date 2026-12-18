@@ -35,7 +35,8 @@ def test_chain_appends_and_verifies(log):
     records = audit.read(log)
     assert [r["seq"] for r in records] == [1, 2, 3]
     assert records[1]["prev"] == records[0]["hash"] and records[0]["prev"] == ""
-    assert audit.verify(log) == {"ok": True, "records": 3, "problems": [], "unverifiable_hmac_records": 0,
+    assert audit.verify(log) == {"ok": True, "records": 3, "problems": [], "missing_report_files": 0,
+                                 "unverifiable_hmac_records": 0,
                                  "report_files_removed_by_retention": 0, "last_hash": records[2]["hash"]}
 
 

@@ -225,7 +225,7 @@ After fixing, offer a re-scan with the same profile to confirm, and compare the 
 | `cancel_scan(scan_id)` | Stop a scan; the cancellation is audited. |
 | `list_reports` | Your saved reports from any source (console, MCP, A2A). Other users' reports are not listed, and `get_report` answers them as missing; admin sees all. |
 | `get_report(session_id, format="md" or "json")` | Full report text, wrapped as untrusted. |
-| `verify_audit_log` | Check the tamper-evident audit chain. Needs the admin role. |
+| `verify_audit_log` | Check the tamper-evident audit chain. Needs the admin role. A "report file ... is missing" problem after the operator deleted report folders by hand: the operator runs `pentest-audit acknowledge-missing --reports-dir data/reports` (`--trail code` for the code trail), which records the deletion in the chain; a "was modified" problem is never acknowledged. |
 
 ## Scanning the user's source code (website + code, or code only)
 

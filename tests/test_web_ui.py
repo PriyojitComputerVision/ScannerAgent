@@ -93,6 +93,33 @@ def test_ui_has_no_inline_code_and_no_html_sinks():
     assert "access_token=" not in js, "tokens must never be put in URLs"
 
 
+def test_dark_and_light_theme_switch_on_both_pages():
+    """theme.js: one script for the console and the chat page (identical copies), loaded in <head>
+    without defer (the theme applies before the first paint), served from the whitelists, a switch
+    button on each page and its sign-in screen, a light palette in each stylesheet, no HTML sinks."""
+    from pathlib import Path
+
+    chat = Path(web_ui.UI_DIR).parents[2] / "chatbots" / "ui"
+    console_js = (web_ui.UI_DIR / "theme.js").read_text(encoding="utf-8")
+    assert (chat / "static" / "theme.js").read_text(encoding="utf-8") == console_js
+    for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
+        assert sink not in console_js
+    assert "localStorage" in console_js and "prefers-color-scheme" in console_js
+    assert web_ui.UI_FILES["/ui/theme.js"][0] == web_ui.UI_DIR / "theme.js"
+    assert '"/theme.js": (STATIC / "theme.js"' in (chat / "serve_ui.py").read_text(encoding="utf-8")
+    for html, src in ((web_ui.UI_DIR / "index.html", "/ui/theme.js"), (chat / "static" / "index.html", "/theme.js")):
+        text = html.read_text(encoding="utf-8")
+        head = text.split("</head>", 1)[0]
+        assert re.search(rf'<script src="{re.escape(src)}"></script>', head), html
+        assert text.count("data-theme-toggle") == 2, html  # the top bar and the sign-in screen
+    for css in (web_ui.UI_DIR / "app.css", chat / "static" / "app.css"):
+        text = css.read_text(encoding="utf-8")
+        assert ':root[data-theme="light"] {' in text and "color-scheme: light;" in text, css
+    with TestClient(app) as client:
+        res = client.get("/ui/theme.js")
+        assert res.status_code == 200 and res.headers["content-type"].startswith("text/javascript")
+
+
 def test_favicon_is_a_png():
     assert web_ui.FAVICON_PATH.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
 

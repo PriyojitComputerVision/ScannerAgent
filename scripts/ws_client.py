@@ -181,7 +181,7 @@ def format_frame(direction: str, payload: dict, style: Style, *, max_str: int | 
 
 
 # --------------------------------------------------------------------------- arguments
-def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+def _build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Run a scan over the agent WebSocket (Postman replacement). "
                                             "Guide: docs/WEBSOCKET.md")
     p.add_argument("url", nargs="?", help="target URL (omit with --simulate, --resume, --payload or a code-only scan)")
@@ -240,6 +240,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                    help="confirm you own or may test the target (not needed with --simulate/--resume)")
     p.add_argument("-i", "--interactive", action="store_true",
                    help="ask for everything in the terminal as numbered menus (default with no arguments)")
+    return p
+
+
+def _parse_args(argv: list[str] | None) -> argparse.Namespace:
+    p = _build_parser()
     argv = sys.argv[1:] if argv is None else argv
     args = p.parse_args(argv)
     if args.interactive or (not argv and _interactive()):
@@ -248,6 +253,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         except (EOFError, KeyboardInterrupt):
             print("\n[cancel] nothing was sent")
             raise SystemExit(130) from None
+    _check_args(p, args)
+    return args
+
+
+def _check_args(p: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """Combinations argparse cannot express (p.error exits with status 2)."""
     code_only = args.scope == "code" and (args.upload_id or args.git_url or args.code_path)
     if not (args.url or args.simulate or args.resume or args.payload or code_only):
         p.error("give a target URL, --simulate, --resume, --payload, or --scope code with "
@@ -261,7 +272,6 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     if (args.url or code_only) and not (args.i_have_authorization or args.payload):
         p.error("scanning a real target or code needs --i-have-authorization (only scan what you own "
                 "or are authorized to test)")
-    return args
 
 
 # --------------------------------------------------------------------------- interactive wizard
