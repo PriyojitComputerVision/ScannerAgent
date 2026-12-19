@@ -12,6 +12,9 @@ import pytest
 
 REPO = Path(__file__).resolve().parent.parent
 
+# Reads Dockerfile, docker/ and .github/: not in the image, so the image build deselects this module.
+pytestmark = pytest.mark.repo_files
+
 
 def _code_hash():
     spec = importlib.util.spec_from_file_location("code_hash", REPO / "docker" / "code_hash.py")
@@ -76,7 +79,8 @@ def test_dockerfile_tests_at_build_and_keeps_the_final_image_small():
     assert "AS test" in text and "pytest" in stages[-2]
     # the final stage gets only the stamp from the test stage: no tests, no pytest
     assert "COPY --from=test" in final and "tests" not in final.replace(".tested.json", "")
-    assert "--no-dev" in stages[1] and "COPY tests" not in stages[1]
+    base = next(s for s in stages if s.startswith("python:3.12-slim AS base"))
+    assert "--no-dev" in base and "COPY tests" not in base
     # the uv download cache never lands in a layer
     runs = [r for r in re.findall(r"^RUN (?:.*\\\n)*.*$", text, flags=re.MULTILINE)
             if re.search(r"\buv (?:sync|tool install)\b", r)]
@@ -85,6 +89,45 @@ def test_dockerfile_tests_at_build_and_keeps_the_final_image_small():
     # quick health check while starting; every stage ends as the unprivileged user
     assert "--start-interval=5s" in final and "/healthz" in final
     assert all(re.findall(r"^USER (\S+)", s, flags=re.MULTILINE)[-1:] in ([], ["app"]) for s in stages[1:])
+
+
+def test_a_version_bump_keeps_the_dependency_and_chromium_layers_cached():
+    """The dependency install is keyed on pyproject.toml / uv.lock with the project's own version blanked
+    (stage lockfiles), so a release's version bump reuses the uv sync and Chromium layers."""
+    text = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    deps = text.index("COPY --from=lockfiles /out/pyproject.toml /out/uv.lock ./")
+    assert deps < text.index("uv sync --frozen --no-install-project") < text.index("playwright install")
+    # the real files come only with the code, after Chromium, before the project install
+    real = text.index("COPY pyproject.toml uv.lock README.md ./")
+    assert text.index("playwright install") < real < text.index("uv sync --frozen --no-dev --extra all \\")
+    # the blanking itself: two versions give the same files
+    script = re.search(r"python - <<'PY'\n(.*?)\nPY\n", text, flags=re.DOTALL).group(1)
+    project = (REPO / "pyproject.toml").read_text(encoding="utf-8")
+    lock = (REPO / "uv.lock").read_text(encoding="utf-8")
+    version = re.search(r'(?m)^version = "([^"]*)"', project).group(1)
+
+    def blanked(new):
+        files = {"/in/pyproject.toml": project.replace(f'version = "{version}"', f'version = "{new}"', 1),
+                 "/in/uv.lock": lock.replace(f'name = "pentest-agent"\nversion = "{version}"',
+                                             f'name = "pentest-agent"\nversion = "{new}"')}
+        out = {}
+
+        class _File:
+            def __init__(self, path, mode="r", **_):
+                self.path = path
+
+            def read(self):
+                return files[self.path]
+
+            def write(self, data):
+                out[self.path] = data
+
+        exec(script, {"open": _File})  # noqa: S102  # nosec B102 - the Dockerfile's own script, on copies
+        return out
+
+    first, second = blanked("9.9.8"), blanked("9.9.9")
+    assert first == second and 'version = "0.0.0"' in first["/out/pyproject.toml"]
+    assert 'name = "pentest-agent"\nversion = "0.0.0"' in first["/out/uv.lock"].replace("\r\n", "\n")
 
 
 def test_entrypoint_does_not_run_pytest_again():
@@ -118,11 +161,23 @@ def test_the_build_caps_pytest_workers_for_small_docker_vms():
     assert "--reinstall-package pentest-agent" in text
 
 
+def test_the_image_build_skips_only_tests_that_read_files_outside_the_image():
+    """The image holds src/ tests/ scripts/ prompts/ k8s/ golden/, not docs/ chatbots/ Dockerfile
+    .github/: tests reading those are marked repo_files and deselected in the build, nothing else."""
+    text = (REPO / "Dockerfile").read_text(encoding="utf-8")
+    assert '-m "not repo_files"' in text
+    assert '"repo_files: ' in (REPO / "tests" / "conftest.py").read_text(encoding="utf-8")
+    marked = sorted(p.name for p in (REPO / "tests").glob("test_*.py")
+                    if "mark.repo_files" in p.read_text(encoding="utf-8"))
+    assert marked == ["test_docker_stamp.py", "test_new_checks.py", "test_no_llm_and_call_counts.py",
+                      "test_pdf_report.py", "test_web_ui.py"]
+
+
 def test_a_docs_edit_keeps_the_dependency_and_chromium_layers_cached():
     """README.md (edited often) is copied after the dependency and Chromium layers, not before them."""
     text = (REPO / "Dockerfile").read_text(encoding="utf-8")
-    assert "COPY pyproject.toml uv.lock ./" in text
-    assert text.index("playwright install") < text.index("COPY README.md ./") < text.index("COPY src ./src")
+    readme = text.index("COPY pyproject.toml uv.lock README.md ./")
+    assert text.index("playwright install") < readme < text.index("COPY src ./src")
 
 
 def test_the_chromium_and_apt_downloads_are_cached_across_builds():
@@ -148,8 +203,13 @@ def test_the_docker_workflow_builds_and_starts_the_image_only_for_image_changes(
 
     wf = yaml.safe_load((REPO / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8"))
     on = wf.get("on", wf.get(True))
-    assert set(on) == {"pull_request", "workflow_dispatch"}   # never on releases or every push
+    assert set(on) == {"pull_request", "workflow_run", "workflow_dispatch"}   # never on releases
     assert {"Dockerfile", "docker/**", "pyproject.toml", "uv.lock"} <= set(on["pull_request"]["paths"])
+    # main: after Tests passed for a merge, on that commit
+    assert on["workflow_run"] == {"workflows": ["Tests"], "types": ["completed"], "branches": ["main"]}
+    job = wf["jobs"]["image"]
+    assert "conclusion == 'success'" in job["if"] and "event == 'push'" in job["if"]
+    assert job["steps"][0]["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
     steps = wf["jobs"]["image"]["steps"]
     build = next(s for s in steps if s.get("uses", "").startswith("docker/build-push-action"))
     assert build["with"]["cache-from"] == "type=gha" and build["with"]["load"] is True
@@ -158,3 +218,16 @@ def test_the_docker_workflow_builds_and_starts_the_image_only_for_image_changes(
     assert "pytest already passed for this code at build time" in start
     # the start message it looks for is the one the stamp check prints
     assert "pytest already passed for this code at build time" in (REPO / "docker" / "code_hash.py").read_text()
+
+
+def test_the_release_waits_for_the_docker_image_on_main():
+    """main runs Tests -> Docker image -> Publish to PyPI: the release starts only after the image passed."""
+    import yaml
+
+    wf = yaml.safe_load((REPO / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8"))
+    on = wf.get("on", wf.get(True))
+    assert on["workflow_run"]["workflows"] == ["Docker image"] and on["workflow_run"]["branches"] == ["main"]
+    plan = wf["jobs"]["plan"]
+    assert "conclusion == 'success'" in plan["if"] and "event == 'workflow_run'" in plan["if"]
+    check = next(s["run"] for s in plan["steps"] if "gh api" in s.get("run", ""))
+    assert "tests.yml docker.yml" in check

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import docx
+import pytest
 from test_report_tool import _sample_report
 
 from pentest_agent.tools import report_tool
@@ -88,6 +89,7 @@ def test_cli_reports_include_pdf_and_note(tmp_path):
     assert REPORT_NOTE in Path(paths["html"]).read_text(encoding="utf-8")
 
 
+@pytest.mark.repo_files  # chatbots/ is not in the Docker image
 def test_every_place_that_lists_report_files_knows_the_pdf():
     """The PDF is wired everywhere a report file is named: state, audit hashes, agent API, WS links,
     viewers, the console and the chatbot."""

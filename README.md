@@ -1878,9 +1878,15 @@ healthy as soon as the server answers.
 
 Building needs memory: on a PC with little free RAM, use `--build-arg PYTEST_WORKERS=2`. GitHub builds
 the image for you: the **Docker image** workflow (`.github/workflows/docker.yml`) runs on pull requests
-that change `Dockerfile`, `docker/`, `pyproject.toml` or `uv.lock` (or by hand from the Actions tab),
-builds the image with its in-image tests, starts it once with `GOLDEN_ARGS=--no-llm` and waits until it
-is healthy. Layers are kept in the GitHub Actions cache.
+that change `Dockerfile`, `docker/`, `pyproject.toml` or `uv.lock`, on every merge to `main` after the
+Tests workflow passed (the PyPI release waits for it: Tests -> Docker image -> Publish to PyPI), and by
+hand from the Actions tab. It builds the image with its in-image tests, starts it once with
+`GOLDEN_ARGS=--no-llm` and waits until it is healthy. Layers are kept in the GitHub Actions cache (made on
+`main`, read by every pull request). A release's version bump keeps the dependency and Chromium layers:
+they are keyed on `pyproject.toml` / `uv.lock` with the project's own version blanked (stage
+`lockfiles`), so only a real dependency change rebuilds them. The in-image tests skip the few marked
+`repo_files` (they read `docs/`, `chatbots/`, `Dockerfile` or `.github/`, which the image does not hold);
+the Tests workflow runs them.
 
 **SSO sign-in window from the container** (Linux desktop host, X11): the image includes Playwright's
 Chromium. Allow local clients on your X server, forward the display and declare it yours:

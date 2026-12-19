@@ -1,5 +1,6 @@
-# Lint and the full test suite on every supported Python, for pull requests and pushes to main. A release
-# (publish.yml) starts only after this workflow passed for the push to main, so it runs once per merge.
+# Lint and the full test suite on every supported Python, for pull requests and pushes to main. On main
+# the chain is Tests -> Docker image (docker.yml) -> Publish to PyPI (publish.yml): each starts only after
+# the previous one passed for the merge, so the suite runs once per merge.
 # Tests make no real network or LLM calls (tests/conftest.py): no secrets or variables are needed.
 # The golden dataset is checked without an LLM too (data baselines only, no generator, no judge).
 

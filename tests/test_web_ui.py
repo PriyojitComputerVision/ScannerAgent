@@ -93,6 +93,7 @@ def test_ui_has_no_inline_code_and_no_html_sinks():
     assert "access_token=" not in js, "tokens must never be put in URLs"
 
 
+@pytest.mark.repo_files  # chatbots/ is not in the Docker image
 def test_dark_and_light_theme_switch_on_both_pages():
     """theme.js: one script for the console and the chat page (identical copies), loaded in <head>
     without defer (the theme applies before the first paint), served from the whitelists, a switch

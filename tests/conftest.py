@@ -106,6 +106,12 @@ if not os.environ.get("GOLDEN_LIVE"):
 import pytest
 
 
+def pytest_configure(config) -> None:
+    # Tests that read repository files outside the Docker image (docs/, chatbots/, Dockerfile, docker/,
+    # .github/): the image build runs pytest -m "not repo_files"; the Tests workflow runs them all.
+    config.addinivalue_line("markers", "repo_files: reads repository files that the Docker image does not contain")
+
+
 @pytest.fixture
 def valid_target_dict() -> dict:
     """Minimal, authorized, schema-valid TargetInput payload."""

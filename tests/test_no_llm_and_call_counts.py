@@ -145,6 +145,7 @@ def test_old_days_are_pruned(counter, monkeypatch):
     assert llm_quota.usage(30)["total"] == 2
 
 
+@pytest.mark.repo_files  # chatbots/ is not in the Docker image
 def test_the_chatbots_copy_writes_the_same_tables(counter):
     import importlib.util
 
