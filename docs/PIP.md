@@ -401,21 +401,23 @@ cd "$(mktemp -d)" && /tmp/sg/bin/scopeguard --simulate && /tmp/sg/bin/scopeguard
 Releases are published by GitHub Actions (`.github/workflows/publish.yml`), not from a laptop, and
 the version is bumped automatically:
 
-1. Merge a pull request into `main`. Three workflows then run one after the other, each starting only
-   when the one before it passed for that merge:
+1. Merge a pull request into `main`. One workflow, **Publish to PyPI** (`publish.yml`), then runs three
+   steps one after the other, each starting only when the one before it passed for that merge:
 
-   | Order | Workflow | What it checks |
+   | Order | Step | What it checks |
    |---|---|---|
-   | 1 | **Tests** (`tests.yml`) | ruff, the full pytest suite and `scopeguard --simulate` on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL, the golden dataset |
-   | 2 | **Docker image** (`docker.yml`) | builds the image (pytest runs inside it; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
-   | 3 | **Publish to PyPI** (`publish.yml`) | the release jobs below |
+   | 1 | **Tests** (`tests.yml`, called) | ruff, the full pytest suite and `scopeguard --simulate` on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL, the golden dataset |
+   | 2 | **Docker image** (`docker.yml`, called) | builds the image (pytest runs inside it; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
+   | 3 | **Release** (the jobs of `publish.yml`) | the release jobs below |
 
    A failed step stops the chain: no PyPI upload without passed tests and a working image, and the tests
-   never run twice. Watch it on `main`: the tick or cross next to the merge commit lists all three (click
-   it), and the **Actions** tab shows each run. A merge that changes what ships in the package (`src/`,
+   never run twice. Watch it on `main`: the tick or cross next to the merge commit lists every job of the
+   chain from the start, PyPI's too (named "Publish to PyPI / ..."; the later ones wait for the earlier
+   ones), and **Actions → Publish to PyPI** shows the run as one graph. A merge that changes what ships in the package (`src/`,
    `pyproject.toml`, `prompts/`, the bundled k8s manifests and golden dataset) is released; docs-,
-   tests- or workflow-only merges run Tests and Docker image but publish nothing (the plan job says
-   "no release").
+   tests- or workflow-only merges run the tests and the image check but publish nothing (the plan job
+   says "no release"). Pull requests run the **Tests** workflow, and **Docker image** when they change
+   the image.
 2. The version: `pyproject.toml`'s version when it is higher than the last tag `v<X.Y.Z>` (raise it by
    hand for a minor or major release, e.g. `0.4.0`, together with the version lists in LEGAL, NOTICE,
    README and `THIRD_PARTY_NOTICES.md`); otherwise the next patch after the last tag (`v0.3.11` ->
@@ -425,8 +427,8 @@ the version is bumped automatically:
    GitHub release (notes generated from the merged pull requests, wheel and sdist attached). PyPI never
    accepts the same version twice.
    Publishing a GitHub release by hand (tag `v<version>`) still works, and **Actions → Publish to PyPI →
-   Run workflow** releases `main` now or retries a version whose upload failed; both are refused unless
-   a Tests run and a Docker image run passed for that commit.
+   Run workflow** releases `main` now or retries a version whose upload failed; both run the same chain,
+   tests and image first.
 3. Publish to PyPI has five jobs: the version; the wheel and sdist, refusing files that must not ship
    (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel); one self-test job that installs
    the wheel in a clean environment on **each supported Python (3.12, 3.13, 3.14)** and runs
@@ -445,7 +447,7 @@ deployments** → tick `pypi` → **Approve and deploy**.
 On a pull request the Docker image workflow runs only when it changes the image (`Dockerfile`,
 `docker/`, `pyproject.toml`, `uv.lock`); its result is shown on the pull request but does not block the
 merge (a required check that a pull request never runs would keep it waiting). Merge only when it is
-green: on `main` it runs again after every merge, and a broken image stops the release there.
+green: on `main` it runs again in every merge's chain, and a broken image stops the release there.
 
 Manual upload (only if the workflow cannot be used), TestPyPI first:
 
