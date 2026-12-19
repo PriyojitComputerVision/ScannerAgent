@@ -1,0 +1,82 @@
+# Build the Docker image and start it once: only for changes that affect the image, so ordinary pull
+# requests and releases get no extra check.
+#
+# The build runs the full pytest suite inside the image (Dockerfile stage "test"); the start checks
+# that the test stamp is accepted (tests skipped, same code), the golden check passes without an LLM
+# and the health check turns healthy. Layers are cached in the GitHub Actions cache, so a rerun with
+# unchanged dependencies reuses Chromium, semgrep and the Python packages. No secrets are needed.
+
+name: Docker image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/docker.yml
+  workflow_dispatch:   # Actions tab -> Docker image -> Run workflow
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Build, test inside, start once
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build (pytest runs inside the image)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: pentest-agent:ci
+          build-args: |
+            PYTEST_WORKERS=4
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start the container and wait until it is healthy
+        run: |
+          # A throwaway first admin for this run only (the container has no terminal to ask).
+          admin_pw="$(openssl rand -hex 16)"
+          docker run -d --name sg -p 8765:8765 \
+            -e GOLDEN_ARGS=--no-llm \
+            -e SCOPEGUARD_ADMIN_USERNAME=ci-admin -e SCOPEGUARD_ADMIN_PASSWORD="$admin_pw" \
+            pentest-agent:ci
+          for i in $(seq 1 60); do
+            state="$(docker inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' sg)"
+            echo "after $((i * 5)) s: $state"
+            case "$state" in
+              "running healthy") break ;;
+              exited*|dead*) docker logs sg; echo "::error::the container stopped"; exit 1 ;;
+            esac
+            sleep 5
+          done
+          docker logs sg > container.log 2>&1
+          cat container.log
+          [ "$state" = "running healthy" ] || { echo "::error::not healthy after 5 minutes"; exit 1; }
+          grep -q "pytest already passed for this code at build time" container.log \
+            || { echo "::error::the start did not accept the build's test stamp"; exit 1; }
+          curl -fsS http://127.0.0.1:8765/healthz
+
+      - name: Image size
+        if: always()
+        run: docker image ls pentest-agent:ci --format '{{.Repository}}:{{.Tag}} {{.Size}}'
+
+      - name: Stop the container
+        if: always()
+        run: docker rm -f sg || true

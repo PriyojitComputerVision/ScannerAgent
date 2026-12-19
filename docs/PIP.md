@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.26-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.27-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -401,9 +401,10 @@ cd "$(mktemp -d)" && /tmp/sg/bin/scopeguard --simulate && /tmp/sg/bin/scopeguard
 Releases are published by GitHub Actions (`.github/workflows/publish.yml`), not from a laptop, and
 the version is bumped automatically:
 
-1. Merge a pull request into `main`. Every push to `main` that changes what ships in the package
-   (`src/`, `pyproject.toml`, `prompts/`, the bundled k8s manifests and golden dataset) is released;
-   docs-only changes are not.
+1. Merge a pull request into `main`. The **Tests** workflow runs on that push; when it passes, the
+   release workflow starts (it never runs the tests a second time). A merge that changes what ships in
+   the package (`src/`, `pyproject.toml`, `prompts/`, the bundled k8s manifests and golden dataset) is
+   released; docs-, tests- or CI-only merges are not.
 2. The version: `pyproject.toml`'s version when it is higher than the last tag `v<X.Y.Z>` (raise it by
    hand for a minor or major release, e.g. `0.4.0`, together with the version lists in LEGAL, NOTICE,
    README and `THIRD_PARTY_NOTICES.md`); otherwise the next patch after the last tag (`v0.3.11` ->
@@ -413,20 +414,24 @@ the version is bumped automatically:
    GitHub release (notes generated from the merged pull requests, wheel and sdist attached). PyPI never
    accepts the same version twice.
    Publishing a GitHub release by hand (tag `v<version>`) still works, and **Actions → Publish to PyPI →
-   Run workflow** releases `main` now or retries a version whose upload failed.
-3. The workflow first runs the **Tests** workflow (`.github/workflows/tests.yml`: ruff, the full pytest
-   suite and the self-test on Python 3.12, 3.13 and 3.14, and the MCP chatbot's tests); nothing is
-   built or uploaded unless they pass. It then builds the wheel and sdist, refuses files
-   that must not ship (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel), installs the
-   wheel in a clean environment on **each supported Python (3.12, 3.13, 3.14)** and runs
-   `scopeguard --simulate`, then uploads to PyPI.
+   Run workflow** releases `main` now or retries a version whose upload failed; both are refused unless
+   a Tests run passed for that commit.
+3. Five jobs, after the **Tests** workflow (`.github/workflows/tests.yml`: ruff, the full pytest suite
+   and the self-test on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL and the golden
+   dataset) passed for that commit: the version; the wheel and sdist, refusing files that must not ship
+   (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel); one self-test job that installs
+   the wheel in a clean environment on **each supported Python (3.12, 3.13, 3.14)** and runs
+   `scopeguard --simulate`; the upload to PyPI (after your approval of the `pypi` environment); the tag
+   and GitHub release.
 
 The upload uses **PyPI Trusted Publishing** (OIDC): no API token is stored in GitHub or on a machine.
 One-time setup: on pypi.org, project `pentest-agent` → **Publishing** → **Add a trusted publisher**
 (GitHub): owner `PriyojitComputerVision`, repository `ScannerAgent`, workflow `publish.yml`,
 environment `pypi`. On GitHub, **Settings → Environments → New environment** `pypi`; add yourself as a
 **required reviewer** so every upload waits for your approval (without one, a merged version bump is
-uploaded with no further step).
+uploaded with no further step). Leave **Prevent self-review** off, or you cannot approve a release you
+merged yourself. To approve: open the run, click the **Upload to PyPI** job, then **Review deployments**
+→ tick `pypi` → **Approve and deploy**.
 
 Manual upload (only if the workflow cannot be used), TestPyPI first:
 

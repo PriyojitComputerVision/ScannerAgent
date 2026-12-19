@@ -466,7 +466,7 @@ def _numbered_canvas():
             super().__init__(*args, **kwargs)
             self._pages: list[dict] = []
 
-        def showPage(self):
+        def showPage(self):  # noqa: N802 - overrides reportlab's Canvas.showPage, called by that name
             self._pages.append(dict(self.__dict__))
             self._startPage()
 
