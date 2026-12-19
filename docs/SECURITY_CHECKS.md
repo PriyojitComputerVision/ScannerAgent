@@ -682,6 +682,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_tracing.py` | LangSmith tracing: enable/disable logic and secret redaction of uploaded runs. |
 | `tests/test_trusted_ca_files.py` | TRUSTED_CA_FILES: your own CA certificates trusted for outgoing TLS (agent and sandboxed engine). |
 | `tests/test_ttl_cache.py` | TTL caching of LLM calls and whole scans (5-minute default). |
+| `tests/test_update_check.py` | The once-a-day "new version available" check (scopeguard/update_check.py): no real request to PyPI. |
 | `tests/test_upload_and_injection.py` | Active file-upload testing (benign disguised payloads) and prompt-injection/ jailbreak detection in page content. |
 | `tests/test_web_ui.py` | Browser console (pentest_agent/web_ui.py): static files, demo login, JSON routes, origin check. |
 | `tests/test_websocket_server.py` | These tests only exercise the WebSocket endpoint's *rejection* paths (missing session_id, malformed JSON, schema validation errors, the authorization gate). They deliberately never send a valid+authorized payload, because that would kick off `graph.astream(...)`, which fans out into real recon/DAST/LLM calls -- out of scope for a unit test. The graph's own node logic (e.g. the authorization gate) is covered directly in `test_graph_validate_node.py`. |

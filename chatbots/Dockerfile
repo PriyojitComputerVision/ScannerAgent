@@ -18,6 +18,7 @@ FROM python:3.12-slim
 COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
 
 ENV PYTHONUNBUFFERED=1 \
+    SCOPEGUARD_IN_DOCKER=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \

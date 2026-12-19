@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.28-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.29-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -222,6 +222,7 @@ the common ones for you; `--env-file NAME` / `SCOPEGUARD_ENV_FILE` use a file wi
 | `SANDBOX_BACKEND` | `kubernetes` | `process` = always the Python process sandbox. |
 | `PROMPTS_DIR` | `./prompts` | Your own prompts folder; when it does not exist, the bundled prompts are used. |
 | `WS_HOST` / `WS_PORT` | `127.0.0.1` / `8765` | Where `pentest-agent` listens. |
+| `UPDATE_CHECK` | `true` | Once a day, one anonymous request to PyPI; a newer release is shown in the terminal and in MCP `scan_policy.version` ([details](#upgrading-and-uninstalling)). Off in CI and Docker by itself. |
 | `SYSTEM_TRUST_STORE` | `true` | Verify TLS against the operating system's trust store, so a company's SSL-inspection root certificate is trusted (LLM calls work on managed laptops). |
 | `TRUSTED_CA_FILES` | empty | Your own CA certificates (PEM files, comma-separated) trusted in addition: an internal site with a private CA, an inspection root given to you as a file. |
 | `TLS_MODE` | `auto` | `auto`: a read-only check at start: a managed (company) device -> plain http on loopback, nothing installed; otherwise https with a local CA made in `keys/tls/` and trusted for your user (Windows asks once). `on` / `off` force it. Your own certificate (`pentest-auth tls use cert.pem key.pem`, a combined PEM or a `.pfx`) gives https on any machine. |
@@ -377,6 +378,22 @@ LLM source); with **My key**, scans you approve in the chat run on your key with
 pip install -U pentest-agent      # your working folder (keys, reports, audit log) is not touched
 pip uninstall pentest-agent       # the working folder stays; delete it yourself if you want
 ```
+
+**New version notice.** `pentest-agent`, `scopeguard-demo`, `scopeguard` (the CLI) and `scopeguard-mcp`
+tell you in the terminal when a newer release is on PyPI, as a framed box on stderr with the new
+version, the Python versions it runs on (from its PyPI classifiers, with a warning when yours is not
+one of them) and the `pip install -U` command. MCP agents read the same answer in
+`scan_policy.version`; the browser console does not show it.
+
+- One anonymous GET to `https://pypi.org/pypi/pentest-agent/json`, at most once a day: no account,
+  no machine id, nothing about you or your scans. PyPI sees your IP address, as with any `pip install`.
+- The answer is cached in `~/.cache/scopeguard/update-check.json` (`UPDATE_CHECK_CACHE` moves it), so
+  later starts show it at once without a request; a new request runs in the background only when
+  the answer is a day old.
+- Offline, blocked or slow (3 s): no notice and no error, and no new attempt for a day. Blocked after
+  one answer: the last answer is shown with its date ("as of ..."). It never blocks or slows a start.
+- Off with `UPDATE_CHECK=false`, and by itself in CI (`CI` set) and in the Docker images (update an
+  image by pulling a new one).
 
 ## Building and publishing the package
 
