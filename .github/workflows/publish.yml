@@ -1,18 +1,19 @@
-# Publish pentest-agent to PyPI automatically, with an automatic version bump.
+# Release pipeline of pentest-agent: on every push to main, Tests -> Docker image -> PyPI, as jobs of
+# this one workflow, so the whole chain shows on the merge commit's checks from the start (the later jobs
+# wait for the earlier ones). A failed job stops the chain: nothing is published without passed tests
+# and a working image, and the tests run once per merge (tests.yml and docker.yml are called here; on
+# main they have no trigger of their own).
 #
-# It starts when the Docker image workflow (docker.yml) has passed for a merge to main, which itself
-# starts after the Tests workflow (tests.yml) passed for it: main runs Tests -> Docker image -> Publish to
-# PyPI, each on the merge commit's checks, and the suite runs once per merge. A merge that changes what
-# ships in the package (src/, pyproject.toml, prompts/, the bundled k8s manifests and golden dataset) is
-# released; workflow, docs or test changes alone are not. The version (plan job):
+# A merge that changes what ships in the package (src/, pyproject.toml, prompts/, the bundled k8s
+# manifests and golden dataset) is released; workflow, docs or test changes alone run the tests and the
+# image check and publish nothing. The version (plan job):
 #   * pyproject.toml's version, when it is higher than the last tag v<X.Y.Z> (a bump made by hand, e.g. 0.4.0);
 #   * otherwise the next patch after the last tag (v0.3.11 -> 0.3.12), written into pyproject.toml and
 #     pentest_agent/__init__.py inside the runner only (main is protected; nothing is committed).
 # Then: build, one self-test job (the wheel on 3.12, 3.13 and 3.14), PyPI upload, and the tag v<version> +
-# GitHub release (notes generated from the merged pull requests, wheel and sdist attached). Docs-only
-# merges release nothing. Publishing a GitHub release by hand (tag vX.Y.Z) still works, and "Run
-# workflow" releases main now (or retries a version whose upload failed: its tag is only made after the
-# upload); both need a passed Tests run and a passed Docker image run for that commit (plan job).
+# GitHub release (notes generated from the merged pull requests, wheel and sdist attached). Publishing a
+# GitHub release by hand (tag vX.Y.Z) and "Run workflow" (releases main now, or retries a version whose
+# upload failed: its tag is only made after the upload) run the same chain, tests and image first.
 #
 # Uses PyPI Trusted Publishing (OIDC): no API token is stored in GitHub. One-time setup on pypi.org:
 # project pentest-agent > Publishing > Add a trusted publisher: owner PriyojitComputerVision,
@@ -22,9 +23,7 @@
 name: Publish to PyPI
 
 on:
-  workflow_run:
-    workflows: [Docker image]
-    types: [completed]
+  push:
     branches: [main]
   release:
     types: [published]
@@ -34,25 +33,29 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish
+  # One chain per commit: a merge never cancels or holds back another merge's tests.
+  group: publish-${{ github.sha }}
   cancel-in-progress: false
 
 env:
-  # The commit to release: the one Tests and the Docker image checked, else the event's own commit.
-  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+  SHA: ${{ github.sha }}
 
 jobs:
+  tests:
+    name: Tests
+    uses: ./.github/workflows/tests.yml
+
+  docker:
+    name: Docker image
+    needs: tests
+    uses: ./.github/workflows/docker.yml
+
   plan:
     name: Version to release
-    # Only after a Docker image run that passed for a merge to main: that run was started by Tests
-    # (event workflow_run), not by a pull request or by hand.
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_run')
+    needs: [tests, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      actions: read   # the Tests / Docker image check for a manual run or a hand-made release
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.ships.outputs.release }}
@@ -69,7 +72,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          if [ "$EVENT" != "workflow_run" ]; then echo "release=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$EVENT" != "push" ]; then echo "release=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed=$(git diff --name-only HEAD^1 HEAD)
           echo "$changed"
           if echo "$changed" | grep -Eq '^(src/|prompts/|pyproject\.toml$|k8s/sandbox\.yaml$|k8s/kind-calico\.yaml$|golden/golden_dataset\.json$)'; then
@@ -78,18 +81,6 @@ jobs:
             echo "Nothing that ships changed (docs, tests or CI only): no release."
             echo "release=false" >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Tests and Docker image passed for this commit (manual run or hand-made release)
-        if: github.event_name != 'workflow_run'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for wf in tests.yml docker.yml; do
-            passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$SHA&status=success" --jq '.total_count')
-            if [ "${passed:-0}" -eq 0 ]; then
-              echo "::error::no passed $wf run for $SHA: run that workflow on it first"; exit 1
-            fi
-          done
 
       - name: Version (pyproject.toml if higher than the last tag, else the next patch)
         id: version

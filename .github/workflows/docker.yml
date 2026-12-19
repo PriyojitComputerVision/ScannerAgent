@@ -1,8 +1,7 @@
 # Build the Docker image and start it once.
 #   * On a pull request: only when it changes the image (Dockerfile, docker/, dependencies).
-#   * On main: after every Tests run that passed for a push (merge), for that commit. The release
-#     (publish.yml) starts only after this passed, so main runs Tests -> Docker image -> Publish to PyPI,
-#     each shown on the merge commit's checks.
+#   * On main: called by publish.yml after its Tests job passed for the merge; the release jobs wait for
+#     it (Tests -> Docker image -> PyPI, one workflow, all shown on the merge commit's checks).
 #
 # The build runs the full pytest suite inside the image (Dockerfile stage "test"); the start checks
 # that the test stamp is accepted (tests skipped, same code), the golden check passes without an LLM
@@ -20,33 +19,26 @@ on:
       - pyproject.toml
       - uv.lock
       - .github/workflows/docker.yml
-  workflow_run:        # main: after Tests passed for the merge
-    workflows: [Tests]
-    types: [completed]
-    branches: [main]
+  workflow_call:       # main: from publish.yml, after its Tests job
   workflow_dispatch:   # Actions tab -> Docker image -> Run workflow
 
 permissions:
   contents: read
 
 concurrency:
-  # One run per commit: a merge's image check is never cancelled by the next merge (its release waits on it).
-  group: docker-${{ github.event.workflow_run.head_sha || github.ref }}
+  # Pull requests: one run per branch. Called from publish.yml: one per commit, so a merge's image check is
+  # never cancelled by the next merge (its release waits on it).
+  group: docker-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   image:
     name: Build, test inside, start once
-    # On main only after a Tests run that passed for a push (not for a pull request).
-    if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@v3

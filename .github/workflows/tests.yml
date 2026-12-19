@@ -1,6 +1,6 @@
-# Lint and the full test suite on every supported Python, for pull requests and pushes to main. On main
-# the chain is Tests -> Docker image (docker.yml) -> Publish to PyPI (publish.yml): each starts only after
-# the previous one passed for the merge, so the suite runs once per merge.
+# Lint and the full test suite on every supported Python, for pull requests. On main it runs as the first
+# step of publish.yml (Tests -> Docker image -> PyPI, one workflow, so the whole chain shows on the merge
+# commit's checks), called from there: no push trigger of its own, so the suite runs once per merge.
 # Tests make no real network or LLM calls (tests/conftest.py): no secrets or variables are needed.
 # The golden dataset is checked without an LLM too (data baselines only, no generator, no judge).
 
@@ -8,16 +8,16 @@ name: Tests
 
 on:
   pull_request:
-  push:
-    branches: [main]
-  workflow_call:
+  workflow_call:       # main: from publish.yml
   workflow_dispatch:   # Actions tab -> Tests -> Run workflow
 
 permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # Pull requests: one run per branch (a new push cancels the old run). Called from publish.yml: one per
+  # commit, so a merge never cancels or holds back another merge's tests.
+  group: tests-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:

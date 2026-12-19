@@ -203,13 +203,9 @@ def test_the_docker_workflow_builds_and_starts_the_image_only_for_image_changes(
 
     wf = yaml.safe_load((REPO / ".github" / "workflows" / "docker.yml").read_text(encoding="utf-8"))
     on = wf.get("on", wf.get(True))
-    assert set(on) == {"pull_request", "workflow_run", "workflow_dispatch"}   # never on releases
+    # pull requests that change the image, by hand, and on main called by publish.yml (never its own push)
+    assert set(on) == {"pull_request", "workflow_call", "workflow_dispatch"}
     assert {"Dockerfile", "docker/**", "pyproject.toml", "uv.lock"} <= set(on["pull_request"]["paths"])
-    # main: after Tests passed for a merge, on that commit
-    assert on["workflow_run"] == {"workflows": ["Tests"], "types": ["completed"], "branches": ["main"]}
-    job = wf["jobs"]["image"]
-    assert "conclusion == 'success'" in job["if"] and "event == 'push'" in job["if"]
-    assert job["steps"][0]["with"]["ref"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
     steps = wf["jobs"]["image"]["steps"]
     build = next(s for s in steps if s.get("uses", "").startswith("docker/build-push-action"))
     assert build["with"]["cache-from"] == "type=gha" and build["with"]["load"] is True
@@ -221,13 +217,24 @@ def test_the_docker_workflow_builds_and_starts_the_image_only_for_image_changes(
 
 
 def test_the_release_waits_for_the_docker_image_on_main():
-    """main runs Tests -> Docker image -> Publish to PyPI: the release starts only after the image passed."""
+    """On main one workflow runs Tests -> Docker image -> PyPI as chained jobs, so the whole chain (PyPI too)
+    shows on the merge commit's checks from the start; the release jobs need both checks."""
     import yaml
 
-    wf = yaml.safe_load((REPO / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8"))
+    flows = REPO / ".github" / "workflows"
+    wf = yaml.safe_load((flows / "publish.yml").read_text(encoding="utf-8"))
     on = wf.get("on", wf.get(True))
-    assert on["workflow_run"]["workflows"] == ["Docker image"] and on["workflow_run"]["branches"] == ["main"]
-    plan = wf["jobs"]["plan"]
-    assert "conclusion == 'success'" in plan["if"] and "event == 'workflow_run'" in plan["if"]
-    check = next(s["run"] for s in plan["steps"] if "gh api" in s.get("run", ""))
-    assert "tests.yml docker.yml" in check
+    assert on["push"] == {"branches": ["main"]} and "workflow_run" not in on
+    jobs = wf["jobs"]
+    assert jobs["tests"]["uses"] == "./.github/workflows/tests.yml"
+    assert jobs["docker"]["uses"] == "./.github/workflows/docker.yml" and jobs["docker"]["needs"] == "tests"
+    assert jobs["plan"]["needs"] == ["tests", "docker"]
+    assert "plan" in jobs["build"]["needs"] and "build" in jobs["smoke"]["needs"]
+    assert {"build", "smoke"} <= set(jobs["publish"]["needs"])
+    # one chain per commit: a merge never cancels another merge's tests or release
+    assert wf["concurrency"]["group"] == "publish-${{ github.sha }}"
+    # the called workflows have no push trigger of their own, so the suite runs once per merge
+    for name in ("tests.yml", "docker.yml"):
+        called = yaml.safe_load((flows / name).read_text(encoding="utf-8"))
+        called_on = called.get("on", called.get(True))
+        assert "workflow_call" in called_on and "push" not in called_on and "workflow_run" not in called_on
