@@ -401,10 +401,21 @@ cd "$(mktemp -d)" && /tmp/sg/bin/scopeguard --simulate && /tmp/sg/bin/scopeguard
 Releases are published by GitHub Actions (`.github/workflows/publish.yml`), not from a laptop, and
 the version is bumped automatically:
 
-1. Merge a pull request into `main`. The **Tests** workflow runs on that push; when it passes, the
-   release workflow starts (it never runs the tests a second time). A merge that changes what ships in
-   the package (`src/`, `pyproject.toml`, `prompts/`, the bundled k8s manifests and golden dataset) is
-   released; docs-, tests- or CI-only merges are not.
+1. Merge a pull request into `main`. Three workflows then run one after the other, each starting only
+   when the one before it passed for that merge:
+
+   | Order | Workflow | What it checks |
+   |---|---|---|
+   | 1 | **Tests** (`tests.yml`) | ruff, the full pytest suite and `scopeguard --simulate` on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL, the golden dataset |
+   | 2 | **Docker image** (`docker.yml`) | builds the image (pytest runs inside it; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
+   | 3 | **Publish to PyPI** (`publish.yml`) | the release jobs below |
+
+   A failed step stops the chain: no PyPI upload without passed tests and a working image, and the tests
+   never run twice. Watch it on `main`: the tick or cross next to the merge commit lists all three (click
+   it), and the **Actions** tab shows each run. A merge that changes what ships in the package (`src/`,
+   `pyproject.toml`, `prompts/`, the bundled k8s manifests and golden dataset) is released; docs-,
+   tests- or workflow-only merges run Tests and Docker image but publish nothing (the plan job says
+   "no release").
 2. The version: `pyproject.toml`'s version when it is higher than the last tag `v<X.Y.Z>` (raise it by
    hand for a minor or major release, e.g. `0.4.0`, together with the version lists in LEGAL, NOTICE,
    README and `THIRD_PARTY_NOTICES.md`); otherwise the next patch after the last tag (`v0.3.11` ->
@@ -415,23 +426,26 @@ the version is bumped automatically:
    accepts the same version twice.
    Publishing a GitHub release by hand (tag `v<version>`) still works, and **Actions → Publish to PyPI →
    Run workflow** releases `main` now or retries a version whose upload failed; both are refused unless
-   a Tests run passed for that commit.
-3. Five jobs, after the **Tests** workflow (`.github/workflows/tests.yml`: ruff, the full pytest suite
-   and the self-test on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL and the golden
-   dataset) passed for that commit: the version; the wheel and sdist, refusing files that must not ship
+   a Tests run and a Docker image run passed for that commit.
+3. Publish to PyPI has five jobs: the version; the wheel and sdist, refusing files that must not ship
    (`.env`, `keys/`, `data/`, certificates, `CLAUDE.md` in the wheel); one self-test job that installs
    the wheel in a clean environment on **each supported Python (3.12, 3.13, 3.14)** and runs
-   `scopeguard --simulate`; the upload to PyPI (after your approval of the `pypi` environment); the tag
-   and GitHub release.
+   `scopeguard --simulate`; the upload to PyPI (through the `pypi` environment); the tag and GitHub
+   release.
 
 The upload uses **PyPI Trusted Publishing** (OIDC): no API token is stored in GitHub or on a machine.
 One-time setup: on pypi.org, project `pentest-agent` → **Publishing** → **Add a trusted publisher**
 (GitHub): owner `PriyojitComputerVision`, repository `ScannerAgent`, workflow `publish.yml`,
 environment `pypi`. On GitHub, **Settings → Environments → New environment** `pypi`; add yourself as a
-**required reviewer** so every upload waits for your approval (without one, a merged version bump is
-uploaded with no further step). Leave **Prevent self-review** off, or you cannot approve a release you
-merged yourself. To approve: open the run, click the **Upload to PyPI** job, then **Review deployments**
-→ tick `pypi` → **Approve and deploy**.
+**required reviewer** if every upload should wait for your approval; without one the upload runs on its
+own once the self-test passed. With a reviewer, leave **Prevent self-review** off (or you cannot approve
+a release you merged yourself) and approve from the run: the **Upload to PyPI** job → **Review
+deployments** → tick `pypi` → **Approve and deploy**.
+
+On a pull request the Docker image workflow runs only when it changes the image (`Dockerfile`,
+`docker/`, `pyproject.toml`, `uv.lock`); its result is shown on the pull request but does not block the
+merge (a required check that a pull request never runs would keep it waiting). Merge only when it is
+green: on `main` it runs again after every merge, and a broken image stops the release there.
 
 Manual upload (only if the workflow cannot be used), TestPyPI first:
 

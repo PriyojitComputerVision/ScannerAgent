@@ -248,6 +248,7 @@ def test_ruff_findings_are_labelled_and_capped_like_pep8():
     assert set(codestyle.STYLE_RULES) <= set(codecheck.RECOMMENDATIONS)  # every rule has advice
 
 
+@pytest.mark.repo_files  # docs/ is not in the Docker image
 def test_security_checks_doc_is_up_to_date():
     """docs/SECURITY_CHECKS.md lists every rule and test file; regenerate it with
     uv run python scripts/gen_checks_doc.py after adding a check."""

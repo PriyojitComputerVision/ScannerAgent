@@ -24,6 +24,24 @@
 # GOLDEN_ARGS passes extra flags to step 2, e.g. -e GOLDEN_ARGS=--allow-no-llm for an offline run.
 # Mount -v "$PWD/golden/results:/app/golden/results" to keep drift reports on the host.
 
+# ---------------------------------------------------------------- lockfiles (cache key for the dependencies)
+# pyproject.toml and uv.lock with the project's own version blanked (0.0.0). Every release changes that
+# version; the dependency and Chromium layers below are keyed on these copies (BuildKit compares the
+# content), so a version bump reuses them and only a real dependency change rebuilds them. The real files
+# are copied with the code, before the project itself is installed.
+FROM python:3.12-slim AS lockfiles
+COPY pyproject.toml uv.lock /in/
+RUN mkdir /out && python - <<'PY'
+import re
+pyproject = open("/in/pyproject.toml", encoding="utf-8").read()
+pyproject = re.sub(r'(?m)^version = "[^"]*"', 'version = "0.0.0"', pyproject, count=1)
+lock = open("/in/uv.lock", encoding="utf-8").read()
+lock = re.sub(r'(name = "pentest-agent"\r?\nversion = )"[^"]*"', r'\1"0.0.0"', lock, count=1)
+open("/out/pyproject.toml", "w", encoding="utf-8").write(pyproject)
+open("/out/uv.lock", "w", encoding="utf-8").write(lock)
+PY
+
+
 FROM python:3.12-slim AS base
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.4 /uv /uvx /bin/
@@ -53,10 +71,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv tool install semgrep==1.173.0 && semgrep --version
 
 # Runtime dependencies first (cached layer): no dev group (pytest lives only in the test stage);
-# the "all" extra = postgres + browser (Playwright), which the dev group used to bring in. README.md is
-# copied with the code below: only the project install reads it, so a docs edit keeps these layers
-# (and Chromium's) cached.
-COPY pyproject.toml uv.lock ./
+# the "all" extra = postgres + browser (Playwright), which the dev group used to bring in. Keyed on the
+# version-blanked copies (stage lockfiles): a release's version bump keeps these layers and Chromium's.
+# README.md is copied with the code below: only the project install reads it, so a docs edit keeps
+# them cached too.
+COPY --from=lockfiles /out/pyproject.toml /out/uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-install-project --no-dev --extra all
 
@@ -80,8 +99,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
  && cp -a /root/.cache/ms-playwright/. /opt/ms-playwright/ \
  && rm -rf /tmp/*
 
-# Project code and the files it reads at run time (README.md: the package's long description).
-COPY README.md ./
+# Project code and the files it reads at run time (README.md: the package's long description), with the
+# real pyproject.toml / uv.lock (the project's own version).
+COPY pyproject.toml uv.lock README.md ./
 COPY src ./src
 COPY scripts ./scripts
 COPY golden/golden_dataset.json ./golden/golden_dataset.json
@@ -117,11 +137,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY --chown=app:app tests ./tests
 USER app
 # Unit tests are offline by design: mask real keys so no test can reach Groq/OpenRouter/LangSmith.
+# Tests marked repo_files read files the image does not hold (docs/, chatbots/, Dockerfile, .github/):
+# deselected here, run by the Tests workflow on every pull request.
 # The output streams into the build log as it runs (pytest's "[ 42%]" progress lines; see them with
 # docker build --progress=plain); tee keeps a copy for the stamp, the exit code still fails the build.
 RUN { GROQ_API_KEY="test-key-not-a-real-credential" OPENROUTER_API_KEY="" LLM_PROVIDER=groq \
       LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false LANGSMITH_API_KEY="" \
-      uv run pytest -n "$PYTEST_WORKERS" -p no:cacheprovider -o console_output_style=progress --color=no \
+      uv run pytest -n "$PYTEST_WORKERS" -m "not repo_files" -p no:cacheprovider -o console_output_style=progress --color=no \
           $([ "$PYTEST_COV" = "true" ] && echo --cov --cov-report=term); \
       echo "$?" > /tmp/pytest.rc; } 2>&1 | tee /tmp/pytest.log; \
     rc=$(cat /tmp/pytest.rc); [ "$rc" -eq 0 ] || exit "$rc"; \

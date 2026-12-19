@@ -36,6 +36,12 @@ PostgreSQL). An installed Edge or Chrome is used as is; with no usable browser t
 download Playwright's Chromium, or `pentest-agent --install-browsers [chromium|firefox|webkit|all]`
 downloads it. Without a browser the scan still offers the session / token hand-over.
 
+**Docker** (optional; the agent runs without it): the image runs the test suite once, when it is
+built, and stamps the code it tested. A start with the same code skips the tests and serves at once
+(`docker logs` says "pytest already passed for this code at build time"); a start that stops with
+exit 3 and "rebuild the image" means the code changed since the build. Build on a low-memory PC with
+`--build-arg PYTEST_WORKERS=2`; the health check turns healthy within seconds of the server answering.
+
 ## Operator settings (`.env`, restart after a change)
 
 | Setting | Meaning |
