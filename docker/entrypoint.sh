@@ -1,14 +1,14 @@
 #!/bin/sh
-# Container entrypoint: pytest -> golden-dataset drift check -> pentest-agent server.
+# Container entrypoint: test stamp check -> golden-dataset drift check -> pentest-agent server.
 # Any failing step stops the container with that step's exit code
-# (golden check: 10 DATA_DRIFT, 20 MODEL_DRIFT, 30 DATA_AND_MODEL_DRIFT, 2 NOT_EVALUATED).
+# (stamp check: 3 = code not tested in this image; golden check: 10 DATA_DRIFT, 20 MODEL_DRIFT,
+# 30 DATA_AND_MODEL_DRIFT, 2 NOT_EVALUATED).
 set -eu
 
-echo "== [1/3] pytest (with coverage of src/, pytest-cov)"
-# Unit tests are offline by design: mask real keys so no test can reach Groq/OpenRouter/LangSmith.
-GROQ_API_KEY="test-key-not-a-real-credential" OPENROUTER_API_KEY="" LLM_PROVIDER=groq \
-LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false LANGSMITH_API_KEY="" \
-    uv run pytest --cov --cov-report=term
+echo "== [1/3] pytest"
+# pytest ran when the image was built (Dockerfile stage "test") for exactly this code; it is not run
+# again on every start. Code other than the tested code (e.g. mounted over /app/src) stops here.
+/app/.venv/bin/python /usr/local/lib/scopeguard/code_hash.py check /app/.tested.json
 
 echo "== [2/3] golden dataset drift check"
 # shellcheck disable=SC2086  # GOLDEN_ARGS is intentionally word-split

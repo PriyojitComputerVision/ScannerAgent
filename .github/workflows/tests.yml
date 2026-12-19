@@ -1,5 +1,5 @@
-# Lint and the full test suite on every supported Python, for pull requests, pushes to main, and as
-# the first stage of a release (publish.yml calls this workflow; nothing is uploaded unless it passes).
+# Lint and the full test suite on every supported Python, for pull requests and pushes to main. A release
+# (publish.yml) starts only after this workflow passed for the push to main, so it runs once per merge.
 # Tests make no real network or LLM calls (tests/conftest.py): no secrets or variables are needed.
 # The golden dataset is checked without an LLM too (data baselines only, no generator, no judge).
 

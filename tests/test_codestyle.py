@@ -111,3 +111,17 @@ def test_noqa_comments_are_honoured_like_ruff():
     assert "STYLE_UNUSED_IMPORT" not in codestyle.check_python("from os import path  # noqa: E501, F401\n")
     assert "STYLE_LAMBDA_ASSIGNMENT" not in codestyle.check_python("f = lambda x: x  # noqa: E731\n")
     assert "STYLE_SYNTAX_ERROR" in codestyle.check_python("def f(:  # noqa\n")  # never suppressed
+
+
+def test_our_deliberate_names_are_not_reported():
+    """IO_COUNTERS mirrors the Windows structure and showPage overrides reportlab's Canvas method by
+    name: both keep their names with a '# noqa' saying why, so a self-scan does not report them."""
+    from pathlib import Path
+
+    import scopeguard
+
+    root = Path(scopeguard.__file__).parent
+    assert "STYLE_CLASS_NAME" not in codestyle.check_python((root / "limits.py").read_text(encoding="utf-8"))
+    assert "STYLE_FUNCTION_NAME" not in codestyle.check_python((root / "pdf_report.py").read_text(encoding="utf-8"))
+    # the noqa names only its own code: another naming issue on that line would still be reported
+    assert "STYLE_CLASS_NAME" in codestyle.check_python("class io_x:  # noqa: N802\n    pass\n")

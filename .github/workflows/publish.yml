@@ -1,14 +1,16 @@
 # Publish pentest-agent to PyPI automatically, with an automatic version bump.
 #
-# Every push to main that changes what ships in the package (src/, pyproject.toml, prompts/, the bundled
-# k8s manifests and golden dataset, or this workflow) is released. The version (plan job):
+# It starts when the Tests workflow (tests.yml) has passed for a push to main, so the suite runs once
+# per merge, never twice. A merge that changes what ships in the package (src/, pyproject.toml, prompts/,
+# the bundled k8s manifests and golden dataset, or this workflow) is released. The version (plan job):
 #   * pyproject.toml's version, when it is higher than the last tag v<X.Y.Z> (a bump made by hand, e.g. 0.4.0);
 #   * otherwise the next patch after the last tag (v0.3.11 -> 0.3.12), written into pyproject.toml and
 #     pentest_agent/__init__.py inside the runner only (main is protected; nothing is committed).
-# Then: tests, build, self-test, PyPI upload, and the tag v<version> + GitHub release (notes generated
-# from the merged pull requests, wheel and sdist attached). Docs-only pushes release nothing.
-# Publishing a GitHub release by hand (tag vX.Y.Z) still works, and "Run workflow" releases main now
-# (or retries a version whose upload failed: its tag is only made after the upload).
+# Then: build, one self-test job (the wheel on 3.12, 3.13 and 3.14), PyPI upload, and the tag v<version> +
+# GitHub release (notes generated from the merged pull requests, wheel and sdist attached). Docs-only
+# merges release nothing. Publishing a GitHub release by hand (tag vX.Y.Z) still works, and "Run
+# workflow" releases main now (or retries a version whose upload failed: its tag is only made after the
+# upload); both need a passed Tests run for that commit (checked in the plan job).
 #
 # Uses PyPI Trusted Publishing (OIDC): no API token is stored in GitHub. One-time setup on pypi.org:
 # project pentest-agent > Publishing > Add a trusted publisher: owner PriyojitComputerVision,
@@ -18,16 +20,10 @@
 name: Publish to PyPI
 
 on:
-  push:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
     branches: [main]
-    paths:
-      - src/**
-      - pyproject.toml
-      - prompts/**
-      - k8s/sandbox.yaml
-      - k8s/kind-calico.yaml
-      - golden/golden_dataset.json
-      - .github/workflows/publish.yml
   release:
     types: [published]
   workflow_dispatch:
@@ -36,20 +32,59 @@ permissions:
   contents: read
 
 concurrency:
-  group: publish-${{ github.ref }}
+  group: publish
   cancel-in-progress: false
+
+env:
+  # The commit to release: the one the Tests run checked, else the event's own commit.
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
   plan:
     name: Version to release
+    # Only after a Tests run that passed for a push to main (not for a pull request).
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read   # the Tests check for a manual run or a hand-made release
     outputs:
       version: ${{ steps.version.outputs.version }}
-      release: ${{ steps.version.outputs.release }}
+      release: ${{ steps.ships.outputs.release }}
+      sha: ${{ env.SHA }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 2
           persist-credentials: false
+
+      - name: Does this merge change what ships?
+        id: ships
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" != "workflow_run" ]; then echo "release=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed=$(git diff --name-only HEAD^1 HEAD)
+          echo "$changed"
+          if echo "$changed" | grep -Eq '^(src/|prompts/|pyproject\.toml$|k8s/sandbox\.yaml$|k8s/kind-calico\.yaml$|golden/golden_dataset\.json$|\.github/workflows/publish\.yml$)'; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing that ships changed (docs, tests or CI only): no release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Tests passed for this commit (manual run or hand-made release)
+        if: github.event_name != 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$SHA&status=success" --jq '.total_count')
+          if [ "${passed:-0}" -eq 0 ]; then
+            echo "::error::no passed Tests run for $SHA: run the Tests workflow on it first"; exit 1
+          fi
 
       - name: Version (pyproject.toml if higher than the last tag, else the next patch)
         id: version
@@ -78,22 +113,18 @@ jobs:
           text = ".".join(map(str, version))
           print(f"Releasing {text}: {why}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"version={text}\nrelease=true\n")
+              out.write(f"version={text}\n")
           PY
-
-  tests:
-    name: Tests (lint, pytest on 3.12-3.14, chatbot)
-    needs: plan
-    if: needs.plan.outputs.release == 'true'
-    uses: ./.github/workflows/tests.yml
 
   build:
     name: Build and check
-    needs: [plan, tests]
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v7
@@ -140,17 +171,16 @@ jobs:
           if-no-files-found: error
 
   smoke:
-    name: Self-test on Python ${{ matrix.python }}
+    name: Self-test of the wheel (Python 3.12, 3.13, 3.14)
     needs: [plan, build]
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python: ["3.12", "3.13", "3.14"]   # requires-python = ">=3.12,<3.15"
     steps:
       - uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python }}
+          python-version: |   # requires-python = ">=3.12,<3.15"
+            3.12
+            3.13
+            3.14
 
       - uses: actions/download-artifact@v8
         with:
@@ -161,15 +191,21 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          python -m venv /tmp/smoke
-          /tmp/smoke/bin/pip install dist/*.whl
-          mkdir /tmp/smoke-home && cd /tmp/smoke-home
-          /tmp/smoke/bin/python -c "import sys, pentest_agent; print(sys.version.split()[0], 'version', pentest_agent.__version__); assert pentest_agent.__version__ == '$VERSION'"
-          SCOPEGUARD_HOME=/tmp/smoke-home /tmp/smoke/bin/scopeguard --simulate
+          wheel=$(ls "$PWD"/dist/*.whl)
+          for py in 3.12 3.13 3.14; do
+            echo "::group::Python $py"
+            "python$py" -m venv "/tmp/smoke-$py"
+            "/tmp/smoke-$py/bin/pip" install --quiet "$wheel"
+            mkdir -p "/tmp/home-$py" && cd "/tmp/home-$py"
+            "/tmp/smoke-$py/bin/python" -c "import sys, pentest_agent; print(sys.version.split()[0], 'version', pentest_agent.__version__); assert pentest_agent.__version__ == '$VERSION'"
+            SCOPEGUARD_HOME="/tmp/home-$py" "/tmp/smoke-$py/bin/scopeguard" --simulate
+            cd - > /dev/null
+            echo "::endgroup::"
+          done
 
   publish:
     name: Upload to PyPI
-    needs: [plan, tests, build, smoke]
+    needs: [plan, build, smoke]
     runs-on: ubuntu-latest
     environment:
       name: pypi
@@ -204,5 +240,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
-          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$SHA" \
             --title "v$VERSION" --generate-notes

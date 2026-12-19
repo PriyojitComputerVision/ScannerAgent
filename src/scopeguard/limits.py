@@ -128,7 +128,7 @@ class _WindowsJob:
         import ctypes
         from ctypes import wintypes
 
-        class IO_COUNTERS(ctypes.Structure):
+        class IO_COUNTERS(ctypes.Structure):  # noqa: N801 - the Windows structure's own name (ctypes layout)
             _fields_ = [(n, ctypes.c_ulonglong) for n in (
                 "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
                 "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
