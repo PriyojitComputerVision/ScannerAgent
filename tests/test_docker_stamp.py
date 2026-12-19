@@ -226,7 +226,7 @@ def test_the_release_waits_for_the_docker_image_on_main():
     on = wf.get("on", wf.get(True))
     assert on["push"] == {"branches": ["main"]} and "workflow_run" not in on
     jobs = wf["jobs"]
-    assert jobs["tests"]["uses"] == "./.github/workflows/tests.yml"
+    assert jobs["tests"]["uses"] == "./.github/workflows/tests.yml" and jobs["tests"]["needs"] == "on-main"
     assert jobs["docker"]["uses"] == "./.github/workflows/docker.yml" and jobs["docker"]["needs"] == "tests"
     assert jobs["plan"]["needs"] == ["tests", "docker"]
     assert "plan" in jobs["build"]["needs"] and "build" in jobs["smoke"]["needs"]
@@ -238,3 +238,24 @@ def test_the_release_waits_for_the_docker_image_on_main():
         called = yaml.safe_load((flows / name).read_text(encoding="utf-8"))
         called_on = called.get("on", called.get(True))
         assert "workflow_call" in called_on and "push" not in called_on and "workflow_run" not in called_on
+
+
+def test_the_release_runs_only_code_that_is_on_main():
+    """CodeQL actions/cache-poisoning/poisonable-step: the first job stops the chain for a commit that is not
+    on main (Run workflow on another branch, a release tag elsewhere), without checking its files out, and
+    no job checks out a commit passed between jobs."""
+    import yaml
+
+    text = (REPO / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    jobs = yaml.safe_load(text)["jobs"]
+    guard = jobs["on-main"]
+    script = "\n".join(step.get("run", "") for step in guard["steps"])
+    assert "merge-base --is-ancestor" in script and "refs/heads/main" in script
+    assert not any("uses" in step for step in guard["steps"])  # no checkout of the commit's files
+    assert jobs["tests"]["needs"] == "on-main"
+    assert "outputs.sha" not in text
+    for name, job in jobs.items():
+        for step in job.get("steps", []):
+            if str(step.get("uses", "")).startswith("actions/checkout"):
+                ref = (step.get("with") or {}).get("ref", "${{ env.SHA }}")
+                assert ref == "${{ env.SHA }}", (name, ref)  # env.SHA = github.sha

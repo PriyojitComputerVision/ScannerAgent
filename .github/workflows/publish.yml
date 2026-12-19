@@ -15,6 +15,11 @@
 # GitHub release by hand (tag vX.Y.Z) and "Run workflow" (releases main now, or retries a version whose
 # upload failed: its tag is only made after the upload) run the same chain, tests and image first.
 #
+# Only code that is on main runs here: the first job stops the chain when the commit (a "Run workflow" on
+# another branch, a hand-made release tag on another commit) is not on main, and every job checks out the
+# event's own commit (github.sha), never a value passed between jobs (CodeQL
+# actions/cache-poisoning/poisonable-step).
+#
 # Uses PyPI Trusted Publishing (OIDC): no API token is stored in GitHub. One-time setup on pypi.org:
 # project pentest-agent > Publishing > Add a trusted publisher: owner PriyojitComputerVision,
 # repository ScannerAgent, workflow publish.yml, environment pypi.
@@ -41,8 +46,30 @@ env:
   SHA: ${{ github.sha }}
 
 jobs:
+  on-main:
+    name: Code is on main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Stop unless this commit is on main
+        env:
+          REPO: ${{ github.server_url }}/${{ github.repository }}.git
+        run: |
+          # No checkout of the commit's files: only git history is read, nothing from it is run.
+          git init -q check && cd check
+          git fetch -q --filter=blob:none "$REPO" "+refs/heads/main:refs/remotes/origin/main"
+          git fetch -q --filter=blob:none "$REPO" "$SHA"
+          if git merge-base --is-ancestor "$SHA" origin/main; then
+            echo "$SHA is on main."
+          else
+            echo "::error::$SHA is not on main: only code merged into main is tested here and released."
+            exit 1
+          fi
+
   tests:
     name: Tests
+    needs: on-main
     uses: ./.github/workflows/tests.yml
 
   docker:
@@ -59,7 +86,6 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       release: ${{ steps.ships.outputs.release }}
-      sha: ${{ env.SHA }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -118,9 +144,8 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7  # the event's own commit (github.sha), checked by the on-main job
         with:
-          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
       - uses: actions/setup-python@v7
