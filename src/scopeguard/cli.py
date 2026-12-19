@@ -198,9 +198,11 @@ def _results_record(res: dict) -> dict:
 
 def main(argv=None) -> int:
     """Run the CLI; every scan attempt (also refused ones) ends with an audit record."""
+    from scopeguard import update_check
     from scopeguard.pyversion import warn_if_unsupported
 
     warn_if_unsupported()
+    update_check.start()  # background, stderr, once a day; UPDATE_CHECK=false turns it off
     ctx: dict = {}
     started = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
     rc = None

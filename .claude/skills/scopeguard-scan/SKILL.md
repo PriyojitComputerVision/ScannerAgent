@@ -42,6 +42,13 @@ else's site is an attack on it, whatever the intent.
      daily allowance. Only the user changes it, in their profile; you cannot switch it. Leave the
      start tools' `llm_delegation` empty: only the MCP chat page's own client sets it
    - which MCP tools the operator switched off (`disabled_tools`)
+   - which version the server runs and whether a newer one is out (`version`: `current`, `runs_on`
+     = its Python versions, and from the server's once-a-day PyPI check `latest`, `newer`,
+     `latest_runs_on`, `python_supported_by_latest`, `as_of`). When `newer` is true, tell the user
+     once, in passing: the new version, the Python versions it runs on (say so when the server's own
+     `python` is not one of them) and that `pip install -U pentest-agent` updates it; `notice` has
+     that sentence ready. Never upgrade anything yourself, and don't repeat it on every call.
+     `update_check: "off: ..."` means the operator turned the check off (or CI / Docker): say nothing
    - your own access attributes (`access_attributes`): the operator can limit each caller to
      some targets, profiles, scopes, entry points or credential profiles. `allowed_targets` and
      the profiles' `allowed` flags already include them

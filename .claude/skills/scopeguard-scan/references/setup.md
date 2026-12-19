@@ -42,6 +42,12 @@ built, and stamps the code it tested. A start with the same code skips the tests
 exit 3 and "rebuild the image" means the code changed since the build. Build on a low-memory PC with
 `--build-arg PYTEST_WORKERS=2`; the health check turns healthy within seconds of the server answering.
 
+**New version notice**: the commands print a framed box in the terminal when PyPI has a newer
+release (its version, the Python versions it runs on, `pip install -U pentest-agent`), and agents
+read it in `scan_policy.version`. One anonymous request to PyPI at most once a day, cached in
+`~/.cache/scopeguard/update-check.json`, silent offline. `UPDATE_CHECK=false` turns it off; CI and
+the Docker images (update by pulling a new image) have it off already.
+
 ## Operator settings (`.env`, restart after a change)
 
 | Setting | Meaning |
@@ -49,6 +55,7 @@ exit 3 and "rebuild the image" means the code changed since the build. Build on 
 | `MCP_ALLOWED_TARGETS` / `A2A_ALLOWED_TARGETS` | The hosts agents may scan, comma separated. A bare host allows any port; `host:port` allows only that port. Empty means the demo app only. |
 | `MCP_ROLE` | Role for stdio MCP. `scanner` allows quick and standard scans and reading reports. `admin` adds aggressive profiles, credentials, upload tests and the audit log. Over HTTP the token's roles apply instead. |
 | `MCP_ALLOW_INLINE_CREDENTIALS` / `A2A_ALLOW_INLINE_CREDENTIALS` | Accept raw JWT or password values in calls. Off by default, because those values land in the transcript. |
+| `UPDATE_CHECK` | `false` stops the once-a-day PyPI check behind the new version notice and `scan_policy.version` (default on; off in CI and Docker). |
 | `MCP_DISABLED_TOOLS` | MCP tools to switch off, comma separated (e.g. `cancel_scan,verify_audit_log`). A switched-off tool is not listed and cannot be called, over HTTP and stdio. Empty means all tools are on. `scopeguard-mcp --check` shows the result. |
 
 ## Credential profiles
