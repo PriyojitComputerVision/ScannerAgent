@@ -274,14 +274,20 @@ the admin role (`scan:source`) and covers **Python projects only for now** (tell
    F632, E741): `STYLE_*` findings (info, or low for the ones that hide bugs: bare `except`, mutable
    defaults, wildcard / unused imports, redefinitions, `is` with a literal), one per rule and file, summarised in
    `code_sast.coding_standard`. Mention them after the security findings, never instead of them.
+   A line with ruff's `# noqa` or `# noqa: CODE` (e.g. `# noqa: N801` on a Windows structure that keeps
+   its own name, `# noqa: N802` on a library override) is not reported for that code; when you fix a
+   naming finding by keeping the name on purpose, add the code and a reason, not a bare `# noqa`.
    The same step runs **ruff, mypy, bandit, radon, semgrep** (and **CodeQL** when the operator turned it on) on the Python files and **pip-audit** on the
    versions pinned in requirements-type files (`requirements*.txt`, `pyproject.toml`, `setup.cfg`,
-   `Pipfile(.lock)`, `uv.lock`, `poetry.lock`, `pdm.lock`), plus a **pytest** check that counts the project's pytest
+   `Pipfile(.lock)`, `uv.lock`, `poetry.lock`, `pdm.lock`, `pylock.toml`; kept from zip uploads, code files
+   and git links alike, never analysed as code), plus a **pytest** check that counts the project's pytest
    tests without running them (`code_sast.tools.pytest`: `test_files`, `test_functions`, `declared`; no tests =
    `PYTEST_NO_TESTS` and a red flag: suggest adding tests for the fixed findings); static only, nothing is run or installed.
    Rule ids: `RUFF_*`, `MYPY_*`, `BANDIT_*`, `RADON_COMPLEXITY`, `SEMGREP_*`, `CODEQL_*`, `VULNERABLE_DEPENDENCY`, `PYTEST_NO_TESTS`, `PYTEST_NOT_DECLARED`
    (one per vulnerable package version, with the advisory ids and the version that fixes them; fix it by
-   raising the pin). `code_sast.tools` gives each tool's `status`: only `ok` means it ran; say so when a
+   raising the pin). A tool with more findings than the operator's cap keeps the **most severe** ones and
+   its detail says "(the N most severe kept)": say the rest were not listed, not that they are absent.
+   `code_sast.tools` gives each tool's `status`: only `ok` means it ran; say so when a
    tool was `not_installed` (semgrep often is), `failed`, `timeout` or `disabled` (CodeQL is opt-in), and never call its
    part clean. pip-audit audits exact pins only: unpinned dependencies (`code_sast.tools.pip-audit.unpinned`)
    were not checked; suggest pinning or a lock file.
