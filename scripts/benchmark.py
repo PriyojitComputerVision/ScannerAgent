@@ -77,6 +77,9 @@ PUBLISHED = {"Bandit 1.8.6 (published)": "results/BenchmarkPython-Bandit.sarif",
 
 IMAGE = "scopeguard-bench:local"
 ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
+# ZAP's active scan (a JVM) took all of Docker Desktop's VM memory twice and the engine stopped
+# answering (HTTP 500 for every call): a hard cap kills only ZAP's own container instead.
+ZAP_LIMITS = ("--memory", "4g", "--memory-swap", "4g", "--cpus", "2")
 NETWORK = "scopeguard-bench"
 SIM_LABEL, WEB_LABEL = "simulated", "owasp-python-web"
 SIM_HOST, WEB_HOST = "sg-target", "sg-benchpy"
@@ -744,7 +747,7 @@ def _zap(kind: str, label: str, url: str, out: Path, minutes: int) -> None:
     report = f"zap-{kind}-{label}.json"
     print(f"[zap] {kind} scan of {label} ...", flush=True)
     started = time.monotonic()
-    _docker("run", "--rm", "--network", NETWORK, "-v", f"{zap_dir}:/zap/wrk:rw", ZAP_IMAGE, script, "-t", url,
+    _docker("run", "--rm", "--network", NETWORK, *ZAP_LIMITS, "-v", f"{zap_dir}:/zap/wrk:rw", ZAP_IMAGE, script, "-t", url,
             "-J", report, "-I", "-m", "5", "-z", f"-config scanner.maxScanDurationInMins={minutes}", check=False)
     raw = zap_dir / report
     findings = load_zap(raw) if raw.exists() else []

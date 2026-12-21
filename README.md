@@ -375,6 +375,14 @@ counted, also for a provider without a cap, and once more per entry point (`ws` 
 `chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
 `scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
 
+**Automatic OpenRouter model switching** (`OPENROUTER_FALLBACK_MODELS`, comma-separated, each optionally
+`model=max_tokens`): when the main model fails on the provider's side (an upstream error such as NVIDIA's
+"DEGRADED function cannot be invoked", a removed model, an upstream rate limit, 502/503/504), the same request
+goes to the next model of the list, for every LLM step and every entry point (console, MCP, A2A). It never switches
+on the account's daily free-model limit (shared by every model). Each extra request counts against
+`OPENROUTER_DAILY_MAX_CALLS`. A whole-budget request gets the fallback's own token cap, and a smaller one keeps its size.
+`scan_policy.llm.fallback_models` lists the chain. OpenRouter's own `models` list does not switch on such an upstream 400.
+
 The console's header has a **Groq | OpenRouter | No LLM switch** (admin role, permission `llm:configure`;
 `GET /api/llm`, `POST /api/llm/provider` with `groq`, `openrouter` or `none`; refused while a scan runs; in
 memory until the server restarts, `.env` unchanged) with the active provider's calls left today and today's

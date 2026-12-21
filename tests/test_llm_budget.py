@@ -266,3 +266,24 @@ def test_summary_gap_is_openrouters_own_setting_on_openrouter_only(monkeypatch):
     assert settings.summary_delay_seconds == 60
     monkeypatch.setattr(settings, "llm_provider", "openrouter")
     assert settings.summary_delay_seconds == 3
+
+
+def test_error_detail_keeps_the_upstream_providers_answer_whole():
+    """OpenRouter's "Provider returned error" hides the real cause in error.metadata.raw (here an
+    NVIDIA outage); the planner's log must show it, uncut, or an outage looks like a bad request."""
+    from types import SimpleNamespace
+
+    from pentest_agent.llm import error_detail
+
+    raw = ('{"status":400,"title":"Bad Request","detail":"Function id \'948fe171\': '
+           'DEGRADED function cannot be invoked"}' + " x" * 300)
+
+    class ProviderError(Exception):
+        data = SimpleNamespace(error=SimpleNamespace(
+            message="Provider returned error", metadata={"raw": raw, "provider_name": "Nvidia"}))
+
+    text = error_detail(ProviderError("Provider returned error"))
+    assert text.startswith("ProviderError: Provider returned error")
+    assert f"(Nvidia said: {raw})" in text  # whole, not cut
+
+    assert error_detail(ValueError("plain")) == "ValueError: plain"  # no provider data: message only
