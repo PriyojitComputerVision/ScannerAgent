@@ -78,8 +78,9 @@ PUBLISHED = {"Bandit 1.8.6 (published)": "results/BenchmarkPython-Bandit.sarif",
 IMAGE = "scopeguard-bench:local"
 ZAP_IMAGE = "ghcr.io/zaproxy/zaproxy:stable"
 # ZAP's active scan (a JVM) took all of Docker Desktop's VM memory twice and the engine stopped
-# answering (HTTP 500 for every call): a hard cap kills only ZAP's own container instead.
-ZAP_LIMITS = ("--memory", "4g", "--memory-swap", "4g", "--cpus", "2")
+# answering (HTTP 500 for every call): a hard cap kills only ZAP's own container instead. 2 GB: on a
+# 7.5 GB machine without .wslconfig the VM itself gets only about 3.7 GB (half the RAM).
+ZAP_LIMITS = ("--memory", "2g", "--memory-swap", "2g", "--cpus", "2")
 NETWORK = "scopeguard-bench"
 SIM_LABEL, WEB_LABEL = "simulated", "owasp-python-web"
 SIM_HOST, WEB_HOST = "sg-target", "sg-benchpy"

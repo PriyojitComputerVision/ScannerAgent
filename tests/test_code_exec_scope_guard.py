@@ -16,6 +16,16 @@ def test_host_allowlist_accepts_host_and_netloc_forms():
     assert not host_is_allowed("notexample.com", {"example.com"})
 
 
+@pytest.mark.parametrize("base", ["https://example.com/benchmark/Index.html", "https://example.com/app/",
+                                  "https://example.com/app/page?x=1#top"])
+def test_probe_paths_are_absolute_on_the_targets_origin(base):
+    """A planned path comes from a crawled URL's own path: it must not be nested under the target's path."""
+    allowed = {"example.com"}
+    assert build_target_url(base, "/benchmark/codeinj-00/T1.html?p=1", allowed) == \
+        "https://example.com/benchmark/codeinj-00/T1.html?p=1"
+    assert build_target_url(base, "/", allowed) == "https://example.com/"
+
+
 def test_build_target_url_rejects_escape_attempts():
     allowed = {"example.com"}
     assert build_target_url("https://example.com", "/a?b=1", allowed).startswith("https://example.com/a")

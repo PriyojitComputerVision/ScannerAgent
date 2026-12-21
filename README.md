@@ -1795,7 +1795,7 @@ baselines only, no generator, judge off), and the whole suite needs no secrets o
 ScopeGuard is benchmarked against other tools on suites whose answers are known (`scripts/benchmark.py`,
 guide [docs/BENCHMARK.md](docs/BENCHMARK.md)). The full results are in the Excel workbook
 **[docs/benchmark/benchmark.xlsx](docs/benchmark/benchmark.xlsx)** (sheets *SAST ranking*, *SAST categories*,
-*Website built-in* and *Planted issues*)
+*Website built-in*, *Planted issues* and *Website BenchmarkPython*)
 and the scorecard [docs/benchmark/scorecard.md](docs/benchmark/scorecard.md). The tables below are the same
 results.
 
@@ -1837,13 +1837,17 @@ Per category (relaxed), ScopeGuard against the best other tool:
 | Command / code / SQL injection, XXE | 0% | 0% | every real case found (TPR 100%), but the safe cases are flagged too |
 | Path traversal, XSS, XPath, LDAP, redirect, trust boundary | 0% | ≤ 1.1% | no tool finds these with pattern rules: they need taint analysis |
 
+The Docker image's Semgrep (1.173) finds nothing with ScopeGuard's local rules on this suite, while
+Semgrep 1.189 on Windows does; the combined score is the same either way (24.6%).
+
 Published results that ship with the suite (Bandit 1.8.6, Bearer 1.51.1) are **not ranked**. They were
 made on an older version of the test files: only 3.9% and 31.4% of their hits match today's files, so
 both tools were run again instead.
 
 ### Website (DAST): the built-in vulnerable app
 
-The built-in app (`scopeguard.simulated_target`) has 14 planted issues. Each tool scanned it on its own:
+The built-in app (`scopeguard.simulated_target`) has 14 planted issues. Each tool scanned it on its own, all in
+Docker on one private network:
 
 - **ScopeGuard:** its whole pipeline (the WebSocket server and the LangGraph agent), without and with the LLM.
 - **OWASP ZAP:** its baseline scan.
@@ -1854,12 +1858,14 @@ finding must name it. The same rule applies to every tool. The workbook's sheets
 
 | Position | Tool | Planted issues found | Recall | Findings | LLM calls | Time |
 |---|---|---|---|---|---|---|
-| 1 | ScopeGuard 0.3.31, no LLM | **14 / 14** | **100%** | 94 | 0 | 16 s |
-| 1 | ScopeGuard 0.3.31, with LLM (Groq `openai/gpt-oss-20b`, LLM probe plan used) | **14 / 14** | **100%** | 93 | 5 | 238 s |
-| 1 | ScopeGuard 0.3.31, with LLM (OpenRouter free model; its probe plan fell back) | **14 / 14** | **100%** | 94 | 2 | 18 s |
-| 4 | OWASP ZAP baseline (stable) | 4 / 14 | 28.6% | 52 | - | 88 s |
+| 1 | ScopeGuard 0.3.31, no LLM | **14 / 14** | **100%** | 94 | 0 | 14 s |
+| 1 | ScopeGuard 0.3.31, with LLM (OpenRouter, switched to a fallback model; LLM probe plan used) | **14 / 14** | **100%** | 90 | 2 | 80 s |
+| 3 | OWASP ZAP baseline (stable) | 4 / 14 | 28.6% | 51 | - | 62 s |
 
-- **ScopeGuard finds every planted issue in every mode: 3.5× ZAP baseline's recall.** ZAP's baseline missed:
+An earlier run on this machine with Groq (`openai/gpt-oss-20b`) also found 14 / 14 (93 findings, 5 LLM calls,
+238 s: ScopeGuard spaces LLM calls to stay within Groq's free rate limits).
+
+- **ScopeGuard finds every planted issue, with or without the LLM: 3.5× ZAP baseline's recall.** ZAP's baseline missed:
   - reflected XSS, SQL injection, open redirect and path traversal;
   - the exposed `.env` file;
   - CORS reflecting any origin;
@@ -1867,9 +1873,46 @@ finding must name it. The same rule applies to every tool. The workbook's sheets
   - DOM XSS via `innerHTML`;
   - an AWS key in JavaScript;
   - TRACE being enabled.
-- **ZAP baseline is a passive scan**, so the fairer comparison is ZAP's full (active) scan. Its run and the BenchmarkPython web app runs are still to come.
-- **No LLM is needed for full recall here.** With Groq the LLM wrote its own probe plan: it aimed two probes at other pages and found the same 14 issues. It took longer because ScopeGuard spaces LLM calls to stay within Groq's free rate limits.
-- **The free OpenRouter model failed safely.** That model (`nvidia/nemotron-3-ultra-550b-a55b:free`) answered "400 Provider returned error" to both structured-output modes (JSON schema and tool calling). ScopeGuard then used its built-in plan, as designed, so that run is the same as no LLM. For the LLM probe planner, use a model that supports structured output.
+- **ZAP baseline is a passive scan.** ZAP's full (active) scan could not be measured here: on a 7.5 GB machine it
+  took all of Docker Desktop's memory three times, even capped at 2 GB, and the engine stopped answering. Run it
+  on a bigger machine with `--zap baseline,full`.
+- **The LLM run used its own plan.** The configured free OpenRouter model failed upstream (NVIDIA answered
+  "DEGRADED function cannot be invoked"), and ScopeGuard switched to the next model in
+  `OPENROUTER_FALLBACK_MODELS` on its own (see *Automatic OpenRouter model switching*). No LLM is needed for
+  full recall on this app.
+
+### Website (DAST): the OWASP BenchmarkPython web app
+
+The same 1230 test cases, served by the suite's own Flask app in its own container, scanned from the start page
+(`/benchmark/Index.html`). Score = TPR − FPR as for the code, over the test URLs.
+
+| Position | Tool | Score | TPR | FPR | Test URLs with findings | Findings | Time |
+|---|---|---|---|---|---|---|---|
+| 1 | OWASP ZAP baseline (stable) | 2.2% | 2.2% | 0.0% | 58 | 139 | 116 s |
+| 2 | ScopeGuard 0.3.31, with LLM | 1.2% | 1.2% | 0.0% | 1230 | 7998 | 395 s |
+| 2 | ScopeGuard 0.3.31, no LLM | 1.2% | 1.2% | 0.0% | 1230 | 7991 | 261 s |
+
+- **Every test case on this app is a POST form, so no GET-only scanner does well.** ScopeGuard sends only GET,
+  HEAD, OPTIONS and TRACE, by design.
+- **The two tools score in different categories.** ScopeGuard finds 4 insecure cookies (secure cookie: 16.7%);
+  ZAP finds 4 of 13 open redirects (30.8%). ScopeGuard's open-redirect probe runs only on parameters with
+  redirect-like names (`next`, `url`, ...), and every parameter here is named `BenchmarkTestNNNNN`.
+- **Most of ScopeGuard's findings are one per page:** the six missing security headers on each of the 1244
+  pages it crawled. ZAP reports each header once per scan.
+- **Time is mostly report writing:** the scan itself takes one to three minutes; the PDF and Word files for
+  8000 findings take the rest.
+
+**What this run fixed (0.3.31):**
+
+- **Probes on a target URL with a path.** The probe runner joined each probe path under the target URL's own
+  path, so with `/benchmark/Index.html` as the target every probe went to `/benchmark/Index.html/benchmark/...`
+  and missed. Probe paths are now absolute on the target's origin.
+- **Word reports with thousands of findings.** Building the `.docx` took time that grew with the square of the
+  number of findings (about 10 minutes for 8000). It now grows in step with them (about 2 minutes for 8000), with
+  the same document.
+
+**Published ZAP results** exist only for the Java OWASP Benchmark (ZAP's own benchmark page, and a 2025 paper on
+ZAP 2.12 / 2.13). They use another suite and another metric, so they are not compared here.
 
 **What the benchmark changed (0.3.31): no finding caps.** The first run showed the code step's
 150-per-tool cap, which kept the most severe first, dropping every low-severity bandit weak-random hit.
