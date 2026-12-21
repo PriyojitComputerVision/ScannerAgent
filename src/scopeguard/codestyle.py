@@ -7,8 +7,8 @@ the standard library. The code is parsed (``ast``, ``tokenize``), never executed
 Each rule is reported **once per file** with a count and the first line numbers, so a long file
 with hundreds of long lines yields one finding, not hundreds. Style findings are ``info`` (``low``
 for the ones that hide bugs: bare ``except``, mutable defaults, wildcard imports, a file that does
-not parse) and are capped per scan (:data:`MAX_STYLE_FINDINGS`) so they never crowd out security
-findings.
+not parse). Every one is reported: there is no per-scan cap (security findings have no cap either, so
+style never takes their place).
 """
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ import tokenize
 
 PEP8_URL = "https://peps.python.org/pep-0008/"
 MAX_LINE_LENGTH = 79          # PEP 8: "Limit all lines to a maximum of 79 characters."
-MAX_STYLE_FINDINGS = 150      # per scan, across all files
 MAX_LINES_LISTED = 8
 CATEGORY = "Other"
 STYLE_CWE = "CWE-1078"        # Inappropriate Source Code Style or Formatting

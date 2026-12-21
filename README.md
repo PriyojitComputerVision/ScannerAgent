@@ -1174,11 +1174,12 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     and the code audit trail (`tools.completed`) show the same. A tool that is not installed (or has no build
     for this OS, like semgrep on Windows), fails or times out is listed with its status and a **note** ("Code SAST tool pip-audit could not run ..."), not a red
     flag: the rest of the scan is complete. Vulnerable dependencies stay a warning. Settings: `CODE_TOOLS_ENABLED`, `CODE_TOOLS`,
-    `CODE_TOOLS_TIMEOUT_SECONDS`, `CODE_TOOLS_MEMORY_MB`, `CODE_TOOLS_MAX_FINDINGS`, `PIP_AUDIT_SERVICE`,
-    `SEMGREP_BIN`, `CODEQL_BIN`, `CODEQL_TIMEOUT_SECONDS`, `CODEQL_RAM_MB`. A tool with more than
-    `CODE_TOOLS_MAX_FINDINGS` findings keeps the most severe ones (`code_tools.most_severe_first`; its
-    detail says "(the N most severe kept)"), so e.g. radon's rank D/E/F functions are never cut in favour
-    of rank C ones that came first in file order.
+    `CODE_TOOLS_TIMEOUT_SECONDS`, `CODE_TOOLS_MEMORY_MB`, `PIP_AUDIT_SERVICE`,
+    `SEMGREP_BIN`, `CODEQL_BIN`, `CODEQL_TIMEOUT_SECONDS`, `CODEQL_RAM_MB`. Every finding of every tool is
+    kept and listed most severe first (`code_tools.most_severe_first`). There are no finding caps in the
+    code step (tools, rules, PEP 8 style, archive checks, per-rule locations) or in the website's JS check:
+    the benchmark showed a 150-per-tool cap dropping every low-severity weak-random hit (see
+    [Benchmark results](#benchmark-results)).
   - **pytest check** (`code_tools.run_pytest`, built in, on by default: `pytest` in `CODE_TOOLS`): does the
     project have pytest tests? The unpacking child (`tools_extract.pytest_inventory`) counts test modules
     (`test_*.py`, `*_test.py`), `def test_*` functions, `conftest.py` files and pytest configuration
@@ -1781,6 +1782,80 @@ GitHub Actions never uses an LLM: the `golden` job of `tests.yml` runs `golden-c
 baselines only, no generator, judge off), and the whole suite needs no secrets or variables
 (`tests/conftest.py` sets everything).
 
+## Benchmark results
+
+ScopeGuard is benchmarked against other tools on suites whose answers are known (`scripts/benchmark.py`,
+guide [docs/BENCHMARK.md](docs/BENCHMARK.md)). The full results are in the Excel workbook
+**[docs/benchmark/benchmark.xlsx](docs/benchmark/benchmark.xlsx)** (sheets *SAST ranking*, *SAST categories*,
+*Website built-in* and *Planted issues*)
+and the scorecard [docs/benchmark/scorecard.md](docs/benchmark/scorecard.md). The tables below are the same
+results.
+
+```bash
+uv run python scripts/benchmark.py fetch     # the suite, pinned, into data/benchmarks/ (git-ignored)
+uv run python scripts/benchmark.py docker    # everything in Docker: code + website, ScopeGuard vs other tools
+uv run pytest tests/test_benchmark.py --benchmark   # the code benchmark as a test (ranking checked)
+```
+
+### Source code (SAST): OWASP BenchmarkPython v0.1
+
+The suite has 1230 Flask test cases, each labelled a real issue or a false positive, with a CWE.
+**Score = true-positive rate − false-positive rate**, averaged over the 14 categories: 0% is guessing,
+100% is perfect. This is the OWASP Benchmark score. *Relaxed* also counts a CWE of the same weakness
+family, for example CWE-776 for XXE; *strict* needs the exact CWE. Every tool ran on the same current
+files; all 1230 test files were read.
+
+| Position | Tool | Score (relaxed) | Score (strict) | TPR | FPR | ScopeGuard ahead by (relaxed) |
+|---|---|---|---|---|---|---|
+| **1** | **ScopeGuard 0.3.31** (its rules + the code tools it runs, as reported) | **24.6%** | **21.2%** | 55.6% | 30.9% | - |
+| 2 | Bandit 1.9.4 (default rules) | 16.5% | 9.3% | 32.1% | 15.7% | **+8.1 points** (1.5×) |
+| 3 | Bearer (latest, official Docker image) | 10.9% | 10.9% | 12.3% | 1.4% | **+13.7 points** (2.3×) |
+| 4 | Semgrep with the registry's `p/python` rules (official Docker image) | 4.6% | −0.8% | 13.1% | 8.5% | **+20.0 points** (5.3×) |
+
+How ScopeGuard compares:
+
+- **First of the four.** Its strict score (21.2%) is 2.3× Bandit's (9.3%) and 1.9× Bearer's (10.9%).
+- **It finds the most real issues.** It flags 55.6% of the real issues, against 32.1% for Bandit and 12–13% for Bearer and Semgrep. The cost is more false alarms: an FPR of 30.9%, against Bearer's 1.4%.
+- **Its own rules alone score 12.3%.** The bandit and semgrep runs it adds bring it to 24.6%.
+
+Per category (relaxed), ScopeGuard against the best other tool:
+
+| Category | ScopeGuard | Best other tool | Note |
+|---|---|---|---|
+| Weak hash (`hash`) | 100% | 100% (Bearer) | tie |
+| Cookie without Secure (`securecookie`) | **100%** | 0% | only ScopeGuard |
+| Weak random (`weakrand`) | **77.8%** | 0% | only ScopeGuard |
+| Deserialization | **66.7%** | 52.8% (Bearer) | +13.9 points |
+| Command / code / SQL injection, XXE | 0% | 0% | every real case found (TPR 100%), but the safe cases are flagged too |
+| Path traversal, XSS, XPath, LDAP, redirect, trust boundary | 0% | ≤ 1.1% | no tool finds these with pattern rules: they need taint analysis |
+
+Published results that ship with the suite (Bandit 1.8.6, Bearer 1.51.1) are **not ranked**. They were
+made on an older version of the test files: only 3.9% and 31.4% of their hits match today's files, so
+both tools were run again instead.
+
+### Website (DAST): the built-in vulnerable app
+
+The built-in app (`scopeguard.simulated_target`) has 14 planted issues. ScopeGuard's whole pipeline (the
+WebSocket server and the LangGraph agent) scanned it in Docker, once without and once with the LLM. A
+planted issue counts as found when a finding on its page carries one of its CWEs; for a missing header,
+the finding must name it. The same rule applies to every tool. The workbook's sheets *Website built-in*
+and *Planted issues* have the details.
+
+| Position | Tool | Planted issues found | Recall | Findings | LLM calls | Time |
+|---|---|---|---|---|---|---|
+| 1 | ScopeGuard 0.3.31, no LLM | **14 / 14** | **100%** | 94 | 0 | 15.7 s |
+| 1 | ScopeGuard 0.3.31, with LLM | **14 / 14** | **100%** | 94 | 2 | 18.2 s |
+
+- **Both modes find every planted issue**, with the same 94 findings.
+- **The LLM adds two calls and 2.5 seconds, and changed nothing here.** Its probe plan was not used (the run logged a fallback to the built-in plan), and the built-in plan already covers this small app.
+- **The deterministic, no-LLM mode is complete on its own.**
+
+**What the benchmark changed (0.3.31): no finding caps.** The first run showed the code step's
+150-per-tool cap, which kept the most severe first, dropping every low-severity bandit weak-random hit.
+That took the weakrand score from 77.8% to 0% and the whole score from 24.6% to 15.5%. Every finding cap
+in the code step and the website JavaScript check is now removed. Limits on files, bytes, memory and time
+stay.
+
 ## MCP chatbot (`chatbots/`)
 
 A LangChain `create_agent` chatbot (with `AgentState` and an in-memory checkpointer) that
@@ -1848,7 +1923,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.30** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.31** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2039,7 +2114,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

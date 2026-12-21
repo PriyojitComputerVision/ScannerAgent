@@ -46,7 +46,6 @@ OTHER = "Other"
 MAX_FILES = 5000
 MAX_FILE_BYTES = 1_000_000
 MAX_TOTAL_BYTES = 60_000_000
-MAX_FINDINGS = 500
 SKIP_DIRS = {".git", ".hg", ".svn", "node_modules", "venv", ".venv", "env", "__pycache__", "dist",
              "build", ".next", ".nuxt", "vendor", "bower_components", ".tox", ".mypy_cache",
              ".pytest_cache", ".ruff_cache", "coverage", ".idea", ".vscode", "target"}
@@ -583,7 +582,6 @@ class Results:
         self.stats: dict[str, Any] = {"source_files": 0, "source_bytes": 0, "site_files": 0, "skipped_files": 0,
                       "symlinks_outside": 0}
         self._seen: set[tuple] = set()
-        self.style_findings = 0  # coding-standard findings, capped at codestyle.MAX_STYLE_FINDINGS
         # Post-guardrail (verify_findings): line-rule findings are re-checked against the source.
         self._line_rule: set[int] = set()
         self.verification: dict[str, Any] = {"checked": 0, "verified": 0, "dropped": 0, "reasons": {}}
@@ -592,7 +590,7 @@ class Results:
     def add(self, *, source, rid, severity, category, title, description, where, line_no, evidence,
             cwe, recommendation, confidence="medium", line_rule=False) -> None:
         key = (source, rid, where, evidence[:120])
-        if key in self._seen or len(self.findings) >= MAX_FINDINGS:
+        if key in self._seen:
             return
         self._seen.add(key)
         loc = f"{where}#L{line_no}" if line_no else where
@@ -607,7 +605,7 @@ class Results:
         """Add an already-built finding (e.g. from scopeguard.archive), de-duplicated."""
         key = (finding.get("source"), str(finding.get("title", "")).split(":", 1)[0],
                finding.get("affected_url"), (finding.get("evidence") or "")[:120])
-        if key not in self._seen and len(self.findings) < MAX_FINDINGS:
+        if key not in self._seen:
             self._seen.add(key)
             self.findings.append(finding)
 
@@ -1046,18 +1044,11 @@ def scan_file_level(res: Results, text: str, *, where: str, name: str) -> None:
 
 # --------------------------------------------------------------------------- backend code
 def scan_style(res: Results, text: str, *, where: str) -> None:
-    """Coding standard (PEP 8) for one Python file: one finding per rule, capped per scan so style
-    issues never crowd out security findings."""
+    """Coding standard (PEP 8) for one Python file: one finding per rule and file (every one kept)."""
     for f in codestyle.findings_for_file(text, where):
-        if res.style_findings >= codestyle.MAX_STYLE_FINDINGS:
-            if res.style_findings == codestyle.MAX_STYLE_FINDINGS:
-                res.notice("limit", f"coding-standard (PEP 8) findings stopped at {codestyle.MAX_STYLE_FINDINGS}")
-                res.style_findings += 1
-            return
         res.add(source="sandbox_source", rid=f["rid"], severity=f["severity"], category=f["category"],
                 title=f["title"], description=f["description"], where=where, line_no=f["line"],
                 evidence=f["evidence"], cwe=f["cwe"], recommendation=f["recommendation"], confidence="high")
-        res.style_findings += 1
 
 
 def is_not_analysed(name: str) -> bool:
@@ -1317,7 +1308,6 @@ def probe_egress(out_dir_hint: str) -> None:
 
 # --------------------------------------------------------------------------- recommendations
 # Per-rule file + line list in the recommendations (report "Where" lists); the rest is counted.
-MAX_LOCATIONS_PER_RULE = 200
 _LINE_SUFFIX = re.compile(r"#L(\d+)$")
 
 
@@ -1330,8 +1320,8 @@ def split_location(loc: object) -> tuple[str, int | None]:
 
 def build_recommendations(findings: list[dict]) -> list[dict]:
     """One entry per rule, most severe first: what to fix, how often, one example location and
-    every location (``locations``: [{file, line}], sorted, at most MAX_LOCATIONS_PER_RULE;
-    ``locations_total`` counts them all)."""
+    every location (``locations``: [{file, line}], sorted, all of them;
+    ``locations_total`` counts them)."""
     groups: dict[str, dict] = {}
     places: dict[str, set[tuple[str, int]]] = {}
     for f in findings:
@@ -1350,7 +1340,7 @@ def build_recommendations(findings: list[dict]) -> list[dict]:
             g["severity"], g["example"] = f.get("severity"), f.get("affected_url")
     for rid, g in groups.items():
         ordered = sorted(places[rid])
-        g["locations"] = [{"file": p, "line": n or None} for p, n in ordered[:MAX_LOCATIONS_PER_RULE]]
+        g["locations"] = [{"file": p, "line": n or None} for p, n in ordered]
         g["locations_total"] = len(ordered)
     return sorted(groups.values(), key=lambda g: (_SEV_ORDER.get(g["severity"], 9), -g["count"], g["rule"]))
 
