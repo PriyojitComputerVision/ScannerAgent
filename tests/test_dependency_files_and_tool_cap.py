@@ -1,6 +1,5 @@
-"""Two gaps a self-scan showed: the per-tool cap kept the first findings instead of the most severe
-(a rank D radon function was dropped for rank C ones), and lock files never reached pip-audit when the
-code came as a git link or as single files (only a .zip kept them)."""
+"""Code tool findings are all kept, most severe first (there is no per-tool cap any more), and lock files
+reach pip-audit also when the code comes as a git link or as single files (once only a .zip kept them)."""
 from __future__ import annotations
 
 import io
@@ -23,9 +22,10 @@ def test_the_cap_keeps_the_most_severe_findings_first():
     assert [f["title"][:2] for f in ordered[3:]] == ["C0", "C1", "C2", "C3", "C4"]  # stable within a severity
 
 
-def test_run_code_tools_caps_each_tool_at_its_most_severe(monkeypatch, tmp_path):
+def test_run_code_tools_keeps_every_finding_most_severe_first(monkeypatch, tmp_path):
+    """No per-tool cap: a cap of 150 once dropped every low-severity B311 weak-random hit of bandit on
+    OWASP BenchmarkPython (docs/BENCHMARK.md)."""
     many = [_f(f"RADON_C{i}", "info") for i in range(6)] + [_f("RADON_D", "low")]
-    monkeypatch.setattr(code_tools.settings, "code_tools_max_findings", 3)
     monkeypatch.setattr(code_tools, "enabled_tools", lambda: ["radon"])
     monkeypatch.setattr(code_tools, "_extract", lambda data, work: code_tools.Workspace(
         work=tmp_path, src=tmp_path, py_files=1, dependencies={}))
@@ -33,9 +33,9 @@ def test_run_code_tools_caps_each_tool_at_its_most_severe(monkeypatch, tmp_path)
                                                                                       detail="7 function(s)"))
     out = code_tools.run_for_archive(b"PK")
     titles = [f["title"] for f in out["findings"]]
-    assert titles[0].startswith("RADON_D") and len(titles) == 3
-    assert out["tools"]["radon"]["capped_at"] == 3
-    assert out["tools"]["radon"]["detail"].count("3 most severe kept") == 1
+    assert titles[0].startswith("RADON_D") and len(titles) == 7
+    assert "capped_at" not in out["tools"]["radon"]
+    assert "most severe kept" not in out["tools"]["radon"]["detail"]
 
 
 def test_a_git_clone_is_packed_with_its_lock_and_requirements_files(tmp_path):

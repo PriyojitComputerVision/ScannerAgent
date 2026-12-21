@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from scopeguard import branding, citations
 from scopeguard.report import (
@@ -181,6 +182,30 @@ def _bookmark(paragraph, name: str, bid: int) -> None:
     paragraph._p.append(end)
 
 
+def _external_rel(part, url: str, reltype: str) -> str:
+    """rId of the part's external relationship to ``url`` (added when new).
+
+    python-docx's part.relate_to searches every relationship of the part for a match and then for a
+    free rId, so a report with thousands of links was quadratic. This keeps a url -> rId map on the
+    part, built once from its relationships, and numbers new ids above the highest one in use."""
+    links = getattr(part, "_scopeguard_links", None)
+    if links is None:
+        links = {(rel.reltype, rel.target_ref): rel.rId for rel in part.rels.values() if rel.is_external}
+        numbers = [int(rid[3:]) for rid in part.rels if rid.startswith("rId") and rid[3:].isdigit()]
+        part._scopeguard_links = links
+        part._scopeguard_next_rid = max(numbers, default=0) + 1
+    rid = links.get((reltype, url))
+    if rid is None:
+        rid = f"rId{part._scopeguard_next_rid}"
+        while rid in part.rels:
+            part._scopeguard_next_rid += 1
+            rid = f"rId{part._scopeguard_next_rid}"
+        part._scopeguard_next_rid += 1
+        part.rels.add_relationship(reltype, url, rid, is_external=True)
+        links[(reltype, url)] = rid
+    return rid
+
+
 def _hyperlink(paragraph, text: str, *, url: str | None = None, anchor: str | None = None,
                color: str = "1F5FBF", bold: bool = False, size=None, mono: bool = False):
     """Append a clickable run: external ``url`` or internal bookmark ``anchor``."""
@@ -189,7 +214,7 @@ def _hyperlink(paragraph, text: str, *, url: str | None = None, anchor: str | No
     OxmlElement, qn = _ox()
     link = OxmlElement("w:hyperlink")
     if url:
-        link.set(qn("r:id"), paragraph.part.relate_to(url, RT.HYPERLINK, is_external=True))
+        link.set(qn("r:id"), _external_rel(paragraph.part, url, RT.HYPERLINK))
     else:
         link.set(qn("w:anchor"), anchor)
     link.set(qn("w:history"), "1")
@@ -251,6 +276,9 @@ class _Builder:
         self.Pt, self.Cm, self.RGB, self.ALIGN = Pt, Cm, RGBColor, WD_ALIGN_PARAGRAPH
         self.doc = docx.Document()
         self._bid = 0
+        self._staging: Any = None
+        self._sect_pr: Any = None
+        self._block_width: Any = None
         sec = self.doc.sections[0]
         sec.left_margin = sec.right_margin = Cm(2.0)
         sec.top_margin = Cm(2.0)
@@ -284,10 +312,57 @@ class _Builder:
         self._bid += 1
         return self._bid
 
+    # -- where blocks go
+    # python-docx adds every block to the body with insert_element_before(..., "w:sectPr"), a scan of all
+    # the body's children, and Document.add_table reads sections[-1], an XPath over the whole body: both
+    # grow with the document, so 8000 findings took about 12 minutes. A long section is built block by
+    # block in a small staging w:body of the same document (styles, hyperlinks and bookmarks resolve
+    # through the same part) and each finished block is moved in front of the final sectPr (one
+    # addprevious): the same XML, without the scans.
+    def _container(self):
+        return self._staging if self._staging is not None else self.doc
+
+    def _add_paragraph(self, style=None):
+        return self._container().add_paragraph(style=style)
+
+    def _add_heading(self, level: int):
+        return self._add_paragraph(style="Title" if level == 0 else f"Heading {level}")
+
+    def _add_table(self, rows: int, cols: int):
+        if self._staging is None:
+            return self.doc.add_table(rows=rows, cols=cols)
+        table = self._staging.add_table(rows, cols, self._block_width)
+        table.style = None  # what Document.add_table does without a style
+        return table
+
+    def start_staging(self) -> None:
+        from docx.document import _Body
+        from docx.oxml import OxmlElement
+
+        body = self.doc.element.body
+        self._block_width = self.doc._block_width  # read once: sections[-1] scans the whole body
+        self._sect_pr = body.sectPr
+        self._staging = _Body(OxmlElement("w:body"), self.doc)
+
+    def flush_staging(self) -> None:
+        """Move the staged blocks, in order, to the end of the document (before its sectPr)."""
+        if self._staging is None:
+            return
+        body = self.doc.element.body
+        for block in list(self._staging._element):
+            if self._sect_pr is not None:
+                self._sect_pr.addprevious(block)
+            else:
+                body.append(block)
+
+    def stop_staging(self) -> None:
+        self.flush_staging()
+        self._staging = None
+
     # -- primitives
     def para(self, text: str = "", *, bold=False, italic=False, color=None, size=None, style=None,
              align=None, space_after=None):
-        p = self.doc.add_paragraph(style=style)
+        p = self._add_paragraph(style=style)
         if text:
             r = p.add_run(_clean(text))
             r.bold, r.italic = bold, italic
@@ -316,7 +391,7 @@ class _Builder:
         paragraph.add_run("  ")
 
     def kv_table(self, rows: Sequence[tuple[str, object]], key_width_cm=4.2):
-        t = self.doc.add_table(rows=0, cols=2)
+        t = self._add_table(rows=0, cols=2)
         t.style = "Table Grid"
         _cell_margins(t)
         for key, value in rows:
@@ -351,7 +426,7 @@ class _Builder:
             vp.add_run(_clean(value)).font.size = self.Pt(9)
 
     def spacer(self, pt=4):
-        p = self.doc.add_paragraph()
+        p = self._add_paragraph()
         p.paragraph_format.space_after = self.Pt(0)
         p.paragraph_format.line_spacing = self.Pt(pt)
         return p
@@ -359,7 +434,7 @@ class _Builder:
     def detail_grid(self, pairs: list[tuple[str, object]], wide: tuple[str, object] | None = None):
         """Compact 4-column grid: two key/value pairs per row, optional full-width last row."""
         widths = (2.8, 5.7, 2.8, 5.7)
-        t = self.doc.add_table(rows=0, cols=4)
+        t = self._add_table(rows=0, cols=4)
         t.style = "Table Grid"
         _cell_margins(t, 50, 50, 90, 90)
         for i in range(0, len(pairs), 2):
@@ -616,60 +691,70 @@ def _docx_findings(b: _Builder, findings: list, sources: dict[str, dict]) -> Non
     if not findings:
         b.para("The scan produced no findings.", italic=True, color=MUTED)
     ranked = sorted(enumerate(findings), key=lambda t: (ORDER.index(_sev(t[1])), t[0]))
-    for n, (_, f) in enumerate(ranked, 1):
-        sev = _sev(f)
-        h = doc.add_heading(level=3)
-        b.badge(h, sev)
-        h.add_run(f"F-{n:02d}  {_clean(_val(f, 'title'))}")
-        sid = citations.source_for_finding(sources, f)
-        if sid:
-            h.add_run("  ")
-            _hyperlink(h, f"[{sid}]", anchor=f"src_{sid}", size=10)
+    b.start_staging()
+    try:
+        for n, (_, f) in enumerate(ranked, 1):
+            _docx_finding(b, n, f, sources)
+            b.flush_staging()
+    finally:
+        b.stop_staging()
 
-        cwe = _val(f, "cwe")
-        cid = citations.cwe_id(cwe)
-        cwe_cell = ((lambda p, c=cwe, i=cid: b.link_or_text(p, citations.cwe_url(c), f"CWE-{i}", size=9))
-                    if cid else "n/a")
-        affected_url = _val(f, "affected_url")
-        b.detail_grid(
-            [("Category", _val(f, "category") or "n/a"), ("CWE", cwe_cell),
-             ("Confidence", str(_val(f, "confidence") or "n/a").capitalize()),
-             ("Detected by", _val(f, "source") or "n/a"),
-             ("OWASP ASVS", asvs_text(f)), ("Finding ID", _val(f, "id") or "n/a")],
-            wide=("Affected URL" if str(affected_url or "").startswith(("http://", "https://")) else "File and line",
-                  lambda p, u=affected_url: b.link_or_text(p, u, size=8.5, mono=True)),
-        )
 
-        desc = _val(f, "description")
-        if desc:
-            b.para("Description", bold=True, color=ACCENT, size=10, space_after=1)
-            b.para(desc)
-        ev = _val(f, "evidence")
-        if ev:
-            b.para("Evidence", bold=True, color=ACCENT, size=10, space_after=1)
-            ep = doc.add_paragraph()
-            _para_shade_border(ep, CODE_FILL)
-            er = ep.add_run(_clean(ev)[:1500])
-            er.font.name = "Consolas"
-            er.font.size = b.Pt(8.5)
-            ep.paragraph_format.space_after = b.Pt(6)
-        rec = _val(f, "recommendation")
-        if rec:
-            rp = b.para(space_after=8)
-            rr = rp.add_run("Recommendation: ")
-            rr.bold = True
-            rr.font.color.rgb = b.RGB.from_string("1E7B4F")
-            rp.add_run(_clean(rec))
-        fp = b.para(space_after=6)
-        fr = fp.add_run("Frameworks: ")
-        fr.bold = True
-        fr.font.size = b.Pt(8.5)
-        ft = fp.add_run(_clean(frameworks_text(f)))
-        ft.font.size = b.Pt(8.5)
-        ft.font.color.rgb = b.RGB.from_string(MUTED)
-        for title, url in cheat_sheet_links(f):
-            fp.add_run("  ·  ")
-            b.link_or_text(fp, url, title, size=8.5)
+def _docx_finding(b: _Builder, n: int, f, sources: dict[str, dict]) -> None:
+    """One finding's block (heading, detail grid, description, evidence, fix, frameworks)."""
+    sev = _sev(f)
+    h = b._add_heading(3)
+    b.badge(h, sev)
+    h.add_run(f"F-{n:02d}  {_clean(_val(f, 'title'))}")
+    sid = citations.source_for_finding(sources, f)
+    if sid:
+        h.add_run("  ")
+        _hyperlink(h, f"[{sid}]", anchor=f"src_{sid}", size=10)
+
+    cwe = _val(f, "cwe")
+    cid = citations.cwe_id(cwe)
+    cwe_cell = ((lambda p, c=cwe, i=cid: b.link_or_text(p, citations.cwe_url(c), f"CWE-{i}", size=9))
+                if cid else "n/a")
+    affected_url = _val(f, "affected_url")
+    b.detail_grid(
+        [("Category", _val(f, "category") or "n/a"), ("CWE", cwe_cell),
+         ("Confidence", str(_val(f, "confidence") or "n/a").capitalize()),
+         ("Detected by", _val(f, "source") or "n/a"),
+         ("OWASP ASVS", asvs_text(f)), ("Finding ID", _val(f, "id") or "n/a")],
+        wide=("Affected URL" if str(affected_url or "").startswith(("http://", "https://")) else "File and line",
+              lambda p, u=affected_url: b.link_or_text(p, u, size=8.5, mono=True)),
+    )
+
+    desc = _val(f, "description")
+    if desc:
+        b.para("Description", bold=True, color=ACCENT, size=10, space_after=1)
+        b.para(desc)
+    ev = _val(f, "evidence")
+    if ev:
+        b.para("Evidence", bold=True, color=ACCENT, size=10, space_after=1)
+        ep = b._add_paragraph()
+        _para_shade_border(ep, CODE_FILL)
+        er = ep.add_run(_clean(ev)[:1500])
+        er.font.name = "Consolas"
+        er.font.size = b.Pt(8.5)
+        ep.paragraph_format.space_after = b.Pt(6)
+    rec = _val(f, "recommendation")
+    if rec:
+        rp = b.para(space_after=8)
+        rr = rp.add_run("Recommendation: ")
+        rr.bold = True
+        rr.font.color.rgb = b.RGB.from_string("1E7B4F")
+        rp.add_run(_clean(rec))
+    fp = b.para(space_after=6)
+    fr = fp.add_run("Frameworks: ")
+    fr.bold = True
+    fr.font.size = b.Pt(8.5)
+    ft = fp.add_run(_clean(frameworks_text(f)))
+    ft.font.size = b.Pt(8.5)
+    ft.font.color.rgb = b.RGB.from_string(MUTED)
+    for title, url in cheat_sheet_links(f):
+        fp.add_run("  ·  ")
+        b.link_or_text(fp, url, title, size=8.5)
 
 
 def _docx_sources(b: _Builder, sources: dict[str, dict]) -> None:
@@ -680,19 +765,28 @@ def _docx_sources(b: _Builder, sources: dict[str, dict]) -> None:
         b.para("Citations [Sn] in this report link to the entries below. Links are taken from scan data "
                "and validated; nothing here was written by a language model.", italic=True, color=MUTED,
                size=9)
-        for sid, src in sources.items():
-            p = b.para(space_after=3)
-            _bookmark(p, f"src_{sid}", b.bid())
-            r = p.add_run(f"[{sid}] ")
-            r.bold = True
-            b.badge(p, src["severity"] if src["severity"] in ORDER else "info")
-            p.add_run(_clean(src["title"]))
-            if src.get("url"):
-                p.add_run("  ·  ")
-                b.link_or_text(p, src["url"], size=9, mono=True)
-            if src.get("cwe_url"):
-                p.add_run("  ·  ")
-                b.link_or_text(p, src["cwe_url"], src.get("cwe") or "CWE", size=9)
+        b.start_staging()
+        try:
+            for sid, src in sources.items():
+                _docx_source(b, sid, src)
+                b.flush_staging()
+        finally:
+            b.stop_staging()
+
+
+def _docx_source(b: _Builder, sid: str, src: dict) -> None:
+    p = b.para(space_after=3)
+    _bookmark(p, f"src_{sid}", b.bid())
+    r = p.add_run(f"[{sid}] ")
+    r.bold = True
+    b.badge(p, src["severity"] if src["severity"] in ORDER else "info")
+    p.add_run(_clean(src["title"]))
+    if src.get("url"):
+        p.add_run("  ·  ")
+        b.link_or_text(p, src["url"], size=9, mono=True)
+    if src.get("cwe_url"):
+        p.add_run("  ·  ")
+        b.link_or_text(p, src["cwe_url"], src.get("cwe") or "CWE", size=9)
 
 
 def _docx_blocked(b: _Builder, blocked: list[str]) -> None:

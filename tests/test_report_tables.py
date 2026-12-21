@@ -225,3 +225,37 @@ def test_pdf_about_shows_the_photo():
     without = pdf_report._about(d, None)
     assert len(with_photo) == 2 and type(with_photo[1]).__name__ == "Table"  # photo beside the text
     assert len(without) == 4  # heading, name, text, links
+
+
+def test_word_findings_built_in_staging_keep_their_order_links_and_section(tmp_path):
+    """Findings and sources are built in a staging body and moved into the document (linear time):
+    the blocks keep their order, the section properties stay last, and every link still resolves."""
+    pytest.importorskip("docx")
+    import re
+
+    import docx
+
+    from scopeguard import citations
+    from scopeguard.docx_report import build_docx
+
+    findings = [{"title": f"Issue {i:03d}", "severity": ("high", "low")[i % 2], "cwe": "CWE-79",
+                 "affected_url": f"https://example.com/p{i}", "description": "d", "evidence": "e",
+                 "recommendation": "r"} for i in range(40)]
+    sources = citations.build_sources(findings)
+    path = build_docx(tmp_path / "r.docx", title="T", target="https://example.com/", meta=META, summary="s [S1]",
+                      findings=findings, sources=sources, red_flags=[], blocked=[])
+    document = docx.Document(str(path))
+    body = document.element.body
+    assert body[-1].tag.endswith("}sectPr"), "the section properties stay the body's last child"
+    headings = [p.text for p in document.paragraphs if p.style.name == "Heading 3"]
+    ranked = [f["title"] for f in sorted(findings, key=lambda f: f["severity"] != "high")]
+    assert [re.sub(r"^.*F-\d+\s+|\s+\[S\d+\]$", "", h) for h in headings] == ranked
+    assert len(document.tables) >= len(findings), "every finding keeps its detail grid"
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("word/document.xml").decode()
+        rels = z.read("word/_rels/document.xml.rels").decode()
+    for rid in set(re.findall(r'<w:hyperlink r:id="(rId\d+)"', xml)):
+        assert rels.count(f'Id="{rid}"') == 1, rid
+    bookmarks = set(re.findall(r'w:bookmarkStart w:id="\d+" w:name="(src_S\d+)"', xml))
+    assert bookmarks == {f"src_{sid}" for sid in sources}
+    assert set(re.findall(r'w:anchor="(src_S\d+)"', xml)) <= bookmarks

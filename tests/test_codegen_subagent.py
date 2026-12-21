@@ -109,3 +109,56 @@ def test_in_scope_paths_keeps_relative_in_scope_paths_only():
     pages = ["https://x.test/", "https://x.test/a?b=1", "https://www.x.test/c", "https://evil.example/d",
              "https://x.test/a?b=1", "javascript:alert(1)"]
     assert cg.in_scope_paths(pages, ["x.test", "www.x.test"]) == ["/", "/a?b=1", "/c"]
+
+
+def test_plan_from_plain_json_text_when_both_structured_modes_fail(monkeypatch):
+    """A model without structured output still plans: its plain JSON answer is validated by
+    Pydantic v2 (ProbePlan.model_validate_json) after json_schema and tool calling fail."""
+    from types import SimpleNamespace
+
+    tried, sent = [], []
+
+    class FakeLLM:
+        def with_structured_output(self, schema, method):
+            tried.append(method)
+            return method
+
+    def invoke(runnable, messages):
+        if runnable in ("json_schema", "function_calling"):  # refused by this model
+            raise RuntimeError(f"{runnable} not supported")
+        tried.append("json_text")
+        sent.extend(messages)
+        return SimpleNamespace(content='Here is the plan:\n```json\n{"probes": [{"probe_type": "cors", '
+                                       '"path": "/", "reason": "check CORS"}]}\n```')
+
+    monkeypatch.setattr(cg, "llm_available", lambda: True)
+    monkeypatch.setattr(cg, "get_llm", lambda temperature=0.0: FakeLLM())
+    monkeypatch.setattr(cg, "invoke_with_backoff", invoke)
+    cg.plan_cache.clear()
+    got = cg.generate_probe_plan(session_id="s", target_url="https://x.test", allowed_domains=["x.test"],
+                                 findings_summary="[]")
+    assert tried == ["json_schema", "function_calling", "json_text"]
+    assert [(p.probe_type, p.path) for p in got.probes] == [(ProbeType.CORS, "/")]
+    assert sent[-1].type == "system" and '"probes"' in sent[-1].content  # the schema, as an operator instruction
+
+
+def test_plain_text_plan_keeps_the_whitelist():
+    import pytest
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):  # not a whitelisted probe type
+        cg.plan_from_text('{"probes": [{"probe_type": "post_exploit", "path": "/", "reason": "r"}]}')
+    with pytest.raises(ValueError, match="no JSON object"):
+        cg.plan_from_text("I cannot help with that.")
+    blocks = [{"type": "text", "text": '{"probes": [{"probe_type": "cors", "path": "/", "reason": "r"}]}'}]
+    assert cg.plan_from_text(blocks).probes[0].probe_type == ProbeType.CORS  # content blocks
+
+
+def test_a_blank_query_parameter_means_none():
+    """Models fill query_parameter with "" for probes that take none; that is no parameter, not an
+    invalid plan (the whole plan used to be refused)."""
+    plan = ProbePlan.model_validate({"probes": [
+        {"probe_type": "security_headers", "path": "/", "query_parameter": "", "reason": "r"},
+        {"probe_type": "reflected_marker", "path": "/s", "query_parameter": "  ", "reason": "r"}]})
+    assert [p.query_parameter for p in plan.probes] == [None, None]
+    assert [p.probe_type for p in cg.drop_unusable_probes(plan).probes] == [ProbeType.SECURITY_HEADERS]

@@ -60,16 +60,20 @@ def test_indentation_that_is_not_four_spaces():
     assert codestyle.check_python("if True:\n  x = 1\n")["STYLE_INDENT_NOT_4"] == [2]
 
 
-def test_style_findings_are_capped_so_security_findings_keep_room(tmp_path):
+def test_every_style_finding_is_kept_next_to_security_findings(tmp_path):
+    """No per-scan cap: 80 files with two style issues each give 160 style findings, and the security
+    finding in the last file is still reported."""
     for i in range(80):
         (tmp_path / f"m{i}.py").write_text("import os, sys\nx = 1   \n", encoding="utf-8")
     (tmp_path / "zz_app.py").write_text("import os\nos.system(input())\n", encoding="utf-8")
     res = codecheck.Results()
     codecheck.scan_source(res, str(tmp_path))
-    style = [f for f in res.findings if f["title"].startswith("STYLE_")]
-    assert len(style) == codestyle.MAX_STYLE_FINDINGS
-    assert any(not f["title"].startswith("STYLE_") for f in res.findings)  # security still reported
-    assert any("coding-standard" in n["detail"] for n in res.notices)
+    style = {(f["title"].split(":", 1)[0], f["affected_url"].split("#", 1)[0])
+             for f in res.findings if f["title"].startswith("STYLE_")}
+    assert {where for _, where in style} >= {f"source/m{i}.py" for i in range(80)}
+    assert len(style) >= 160
+    assert any(f["title"].startswith("PY_OS_SYSTEM") for f in res.findings)  # security still reported
+    assert not any(n["kind"] == "limit" for n in res.notices)
 
 
 def test_only_python_files_are_style_checked(tmp_path):

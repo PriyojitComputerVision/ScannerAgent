@@ -375,6 +375,14 @@ counted, also for a provider without a cap, and once more per entry point (`ws` 
 `chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
 `scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
 
+**Automatic OpenRouter model switching** (`OPENROUTER_FALLBACK_MODELS`, comma-separated, each optionally
+`model=max_tokens`): when the main model fails on the provider's side (an upstream error such as NVIDIA's
+"DEGRADED function cannot be invoked", a removed model, an upstream rate limit, 502/503/504), the same request
+goes to the next model of the list, for every LLM step and every entry point (console, MCP, A2A). It never switches
+on the account's daily free-model limit (shared by every model). Each extra request counts against
+`OPENROUTER_DAILY_MAX_CALLS`. A whole-budget request gets the fallback's own token cap, and a smaller one keeps its size.
+`scan_policy.llm.fallback_models` lists the chain. OpenRouter's own `models` list does not switch on such an upstream 400.
+
 The console's header has a **Groq | OpenRouter | No LLM switch** (admin role, permission `llm:configure`;
 `GET /api/llm`, `POST /api/llm/provider` with `groq`, `openrouter` or `none`; refused while a scan runs; in
 memory until the server restarts, `.env` unchanged) with the active provider's calls left today and today's
@@ -1174,11 +1182,12 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     and the code audit trail (`tools.completed`) show the same. A tool that is not installed (or has no build
     for this OS, like semgrep on Windows), fails or times out is listed with its status and a **note** ("Code SAST tool pip-audit could not run ..."), not a red
     flag: the rest of the scan is complete. Vulnerable dependencies stay a warning. Settings: `CODE_TOOLS_ENABLED`, `CODE_TOOLS`,
-    `CODE_TOOLS_TIMEOUT_SECONDS`, `CODE_TOOLS_MEMORY_MB`, `CODE_TOOLS_MAX_FINDINGS`, `PIP_AUDIT_SERVICE`,
-    `SEMGREP_BIN`, `CODEQL_BIN`, `CODEQL_TIMEOUT_SECONDS`, `CODEQL_RAM_MB`. A tool with more than
-    `CODE_TOOLS_MAX_FINDINGS` findings keeps the most severe ones (`code_tools.most_severe_first`; its
-    detail says "(the N most severe kept)"), so e.g. radon's rank D/E/F functions are never cut in favour
-    of rank C ones that came first in file order.
+    `CODE_TOOLS_TIMEOUT_SECONDS`, `CODE_TOOLS_MEMORY_MB`, `PIP_AUDIT_SERVICE`,
+    `SEMGREP_BIN`, `CODEQL_BIN`, `CODEQL_TIMEOUT_SECONDS`, `CODEQL_RAM_MB`. Every finding of every tool is
+    kept and listed most severe first (`code_tools.most_severe_first`). There are no finding caps in the
+    code step (tools, rules, PEP 8 style, archive checks, per-rule locations) or in the website's JS check:
+    the benchmark showed a 150-per-tool cap dropping every low-severity weak-random hit (see
+    [Benchmark results](#benchmark-results)).
   - **pytest check** (`code_tools.run_pytest`, built in, on by default: `pytest` in `CODE_TOOLS`): does the
     project have pytest tests? The unpacking child (`tools_extract.pytest_inventory`) counts test modules
     (`test_*.py`, `*_test.py`), `def test_*` functions, `conftest.py` files and pytest configuration
@@ -1781,6 +1790,136 @@ GitHub Actions never uses an LLM: the `golden` job of `tests.yml` runs `golden-c
 baselines only, no generator, judge off), and the whole suite needs no secrets or variables
 (`tests/conftest.py` sets everything).
 
+## Benchmark results
+
+ScopeGuard is benchmarked against other tools on suites whose answers are known (`scripts/benchmark.py`,
+guide [docs/BENCHMARK.md](docs/BENCHMARK.md)). The full results are in the Excel workbook
+**[docs/benchmark/benchmark.xlsx](docs/benchmark/benchmark.xlsx)** (sheets *SAST ranking*, *SAST categories*,
+*Website built-in*, *Planted issues* and *Website BenchmarkPython*)
+and the scorecard [docs/benchmark/scorecard.md](docs/benchmark/scorecard.md). The tables below are the same
+results.
+
+```bash
+uv run python scripts/benchmark.py fetch     # the suite, pinned, into data/benchmarks/ (git-ignored)
+uv run python scripts/benchmark.py docker    # everything in Docker: code + website, ScopeGuard vs other tools
+uv run pytest tests/test_benchmark.py --benchmark   # the code benchmark as a test (ranking checked)
+```
+
+### Source code (SAST): OWASP BenchmarkPython v0.1
+
+The suite has 1230 Flask test cases, each labelled a real issue or a false positive, with a CWE.
+**Score = true-positive rate − false-positive rate**, averaged over the 14 categories: 0% is guessing,
+100% is perfect. This is the OWASP Benchmark score. *Relaxed* also counts a CWE of the same weakness
+family, for example CWE-776 for XXE; *strict* needs the exact CWE. Every tool ran on the same current
+files; all 1230 test files were read.
+
+| Position | Tool | Score (relaxed) | Score (strict) | TPR | FPR | ScopeGuard ahead by (relaxed) |
+|---|---|---|---|---|---|---|
+| **1** | **ScopeGuard 0.3.31** (its rules + the code tools it runs, as reported) | **24.6%** | **21.2%** | 55.6% | 30.9% | - |
+| 2 | Bandit 1.9.4 (default rules) | 16.5% | 9.3% | 32.1% | 15.7% | **+8.1 points** (1.5×) |
+| 3 | Bearer (latest, official Docker image) | 10.9% | 10.9% | 12.3% | 1.4% | **+13.7 points** (2.3×) |
+| 4 | Semgrep with the registry's `p/python` rules (official Docker image) | 4.6% | −0.8% | 13.1% | 8.5% | **+20.0 points** (5.3×) |
+
+How ScopeGuard compares:
+
+- **First of the four.** Its strict score (21.2%) is 2.3× Bandit's (9.3%) and 1.9× Bearer's (10.9%).
+- **It finds the most real issues.** It flags 55.6% of the real issues, against 32.1% for Bandit and 12–13% for Bearer and Semgrep. The cost is more false alarms: an FPR of 30.9%, against Bearer's 1.4%.
+- **Its own rules alone score 12.3%.** The bandit and semgrep runs it adds bring it to 24.6%.
+
+Per category (relaxed), ScopeGuard against the best other tool:
+
+| Category | ScopeGuard | Best other tool | Note |
+|---|---|---|---|
+| Weak hash (`hash`) | 100% | 100% (Bearer) | tie |
+| Cookie without Secure (`securecookie`) | **100%** | 0% | only ScopeGuard |
+| Weak random (`weakrand`) | **77.8%** | 0% | only ScopeGuard |
+| Deserialization | **66.7%** | 52.8% (Bearer) | +13.9 points |
+| Command / code / SQL injection, XXE | 0% | 0% | every real case found (TPR 100%), but the safe cases are flagged too |
+| Path traversal, XSS, XPath, LDAP, redirect, trust boundary | 0% | ≤ 1.1% | no tool finds these with pattern rules: they need taint analysis |
+
+The Docker image's Semgrep (1.173) finds nothing with ScopeGuard's local rules on this suite, while
+Semgrep 1.189 on Windows does; the combined score is the same either way (24.6%).
+
+Published results that ship with the suite (Bandit 1.8.6, Bearer 1.51.1) are **not ranked**. They were
+made on an older version of the test files: only 3.9% and 31.4% of their hits match today's files, so
+both tools were run again instead.
+
+### Website (DAST): the built-in vulnerable app
+
+The built-in app (`scopeguard.simulated_target`) has 14 planted issues. Each tool scanned it on its own, all in
+Docker on one private network:
+
+- **ScopeGuard:** its whole pipeline (the WebSocket server and the LangGraph agent), without and with the LLM.
+- **OWASP ZAP:** its baseline scan.
+
+A planted issue counts as found when a finding on its page carries one of its CWEs; for a missing header, the
+finding must name it. The same rule applies to every tool. The workbook's sheets *Website built-in* and
+*Planted issues* have the details.
+
+| Position | Tool | Planted issues found | Recall | Findings | LLM calls | Time |
+|---|---|---|---|---|---|---|
+| 1 | ScopeGuard 0.3.31, no LLM | **14 / 14** | **100%** | 94 | 0 | 14 s |
+| 1 | ScopeGuard 0.3.31, with LLM (OpenRouter, switched to a fallback model; LLM probe plan used) | **14 / 14** | **100%** | 90 | 2 | 80 s |
+| 3 | OWASP ZAP baseline (stable) | 4 / 14 | 28.6% | 51 | - | 62 s |
+
+An earlier run on this machine with Groq (`openai/gpt-oss-20b`) also found 14 / 14 (93 findings, 5 LLM calls,
+238 s: ScopeGuard spaces LLM calls to stay within Groq's free rate limits).
+
+- **ScopeGuard finds every planted issue, with or without the LLM: 3.5× ZAP baseline's recall.** ZAP's baseline missed:
+  - reflected XSS, SQL injection, open redirect and path traversal;
+  - the exposed `.env` file;
+  - CORS reflecting any origin;
+  - a password form over HTTP;
+  - DOM XSS via `innerHTML`;
+  - an AWS key in JavaScript;
+  - TRACE being enabled.
+- **ZAP baseline is a passive scan.** ZAP's full (active) scan could not be measured here: on a 7.5 GB machine it
+  took all of Docker Desktop's memory three times, even capped at 2 GB, and the engine stopped answering. Run it
+  on a bigger machine with `--zap baseline,full`.
+- **The LLM run used its own plan.** The configured free OpenRouter model failed upstream (NVIDIA answered
+  "DEGRADED function cannot be invoked"), and ScopeGuard switched to the next model in
+  `OPENROUTER_FALLBACK_MODELS` on its own (see *Automatic OpenRouter model switching*). No LLM is needed for
+  full recall on this app.
+
+### Website (DAST): the OWASP BenchmarkPython web app
+
+The same 1230 test cases, served by the suite's own Flask app in its own container, scanned from the start page
+(`/benchmark/Index.html`). Score = TPR − FPR as for the code, over the test URLs.
+
+| Position | Tool | Score | TPR | FPR | Test URLs with findings | Findings | Time |
+|---|---|---|---|---|---|---|---|
+| 1 | OWASP ZAP baseline (stable) | 2.2% | 2.2% | 0.0% | 58 | 139 | 116 s |
+| 2 | ScopeGuard 0.3.31, with LLM | 1.2% | 1.2% | 0.0% | 1230 | 7998 | 395 s |
+| 2 | ScopeGuard 0.3.31, no LLM | 1.2% | 1.2% | 0.0% | 1230 | 7991 | 261 s |
+
+- **Every test case on this app is a POST form, so no GET-only scanner does well.** ScopeGuard sends only GET,
+  HEAD, OPTIONS and TRACE, by design.
+- **The two tools score in different categories.** ScopeGuard finds 4 insecure cookies (secure cookie: 16.7%);
+  ZAP finds 4 of 13 open redirects (30.8%). ScopeGuard's open-redirect probe runs only on parameters with
+  redirect-like names (`next`, `url`, ...), and every parameter here is named `BenchmarkTestNNNNN`.
+- **Most of ScopeGuard's findings are one per page:** the six missing security headers on each of the 1244
+  pages it crawled. ZAP reports each header once per scan.
+- **Time is mostly report writing:** the scan itself takes one to three minutes; the PDF and Word files for
+  8000 findings take the rest.
+
+**What this run fixed (0.3.31):**
+
+- **Probes on a target URL with a path.** The probe runner joined each probe path under the target URL's own
+  path, so with `/benchmark/Index.html` as the target every probe went to `/benchmark/Index.html/benchmark/...`
+  and missed. Probe paths are now absolute on the target's origin.
+- **Word reports with thousands of findings.** Building the `.docx` took time that grew with the square of the
+  number of findings (about 10 minutes for 8000). It now grows in step with them (about 2 minutes for 8000), with
+  the same document.
+
+**Published ZAP results** exist only for the Java OWASP Benchmark (ZAP's own benchmark page, and a 2025 paper on
+ZAP 2.12 / 2.13). They use another suite and another metric, so they are not compared here.
+
+**What the benchmark changed (0.3.31): no finding caps.** The first run showed the code step's
+150-per-tool cap, which kept the most severe first, dropping every low-severity bandit weak-random hit.
+That took the weakrand score from 77.8% to 0% and the whole score from 24.6% to 15.5%. Every finding cap
+in the code step and the website JavaScript check is now removed. Limits on files, bytes, memory and time
+stay.
+
 ## MCP chatbot (`chatbots/`)
 
 A LangChain `create_agent` chatbot (with `AgentState` and an in-memory checkpointer) that
@@ -1848,7 +1987,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.30** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.31** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2039,7 +2178,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

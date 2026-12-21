@@ -263,8 +263,8 @@ def build() -> str:
         "",
         "## Coding standard: PEP 8 and ruff lint (`src/scopeguard/codestyle.py`)",
         "",
-        ("One finding per rule and file (with a count and the first lines), capped at "
-        f"{codestyle.MAX_STYLE_FINDINGS} per scan so style never crowds out security findings. The ruff "
+        ("One finding per rule and file (with a count and the first lines), every one reported (no "
+        "per-scan cap). The ruff "
         "rules are re-implemented with the standard library's `ast` (ruff itself cannot run in the sandbox: "
         "no network, no extra binaries)."),
         "",

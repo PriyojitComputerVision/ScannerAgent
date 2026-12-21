@@ -21,12 +21,11 @@ def test_recommendations_list_every_location_sorted_and_deduplicated():
     assert by["PIPE_TO_SHELL"]["locations"] == [{"file": "source/README.md", "line": None}]
 
 
-def test_locations_are_capped_but_counted(monkeypatch):
-    monkeypatch.setattr(codecheck, "MAX_LOCATIONS_PER_RULE", 2)
-    rec = codecheck.build_recommendations([_f("R", f"source/x.py#L{n}") for n in range(1, 6)])[0]
-    assert len(rec["locations"]) == 2 and rec["locations_total"] == 5
+def test_every_location_is_listed():
+    rec = codecheck.build_recommendations([_f("R", f"source/x.py#L{n}") for n in range(1, 506)])[0]
+    assert len(rec["locations"]) == rec["locations_total"] == 505  # no cap (was 200)
     rows = report.location_lines(rec)
-    assert rows[0] == ("source/x.py", "lines 1, 2") and rows[-1][1].startswith("+3 more location(s)")
+    assert rows[0][0] == "source/x.py" and not any(r[1].startswith("+") for r in rows)
 
 
 def test_project_location_drops_only_internal_folders():

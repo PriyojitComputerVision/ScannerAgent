@@ -34,7 +34,8 @@ else's site is an attack on it, whatever the intent.
    - which profiles your role may use
    - which credential profiles exist (names only)
    - whether an LLM is configured (`llm`: mode groq / openrouter / none, why it is off, and
-     `calls_today`, the LLM calls of every entry point from one shared counter). Scans use the LLM by
+     `calls_today`, the LLM calls of every entry point from one shared counter; `fallback_models`, the
+     OpenRouter models the scanner switches to on its own when the main one fails). Scans use the LLM by
      default; pass `use_llm=false` to `start_scan` / `start_demo_scan` when the user wants a scan with
      no LLM at all (deterministic probe plan and summaries, nothing sent to the LLM provider)
    - for a user account token, `my_llm`: the account's LLM source. `source: "own"` means its own
@@ -292,8 +293,7 @@ the admin role (`scan:source`) and covers **Python projects only for now** (tell
    `PYTEST_NO_TESTS` and a red flag: suggest adding tests for the fixed findings); static only, nothing is run or installed.
    Rule ids: `RUFF_*`, `MYPY_*`, `BANDIT_*`, `RADON_COMPLEXITY`, `SEMGREP_*`, `CODEQL_*`, `VULNERABLE_DEPENDENCY`, `PYTEST_NO_TESTS`, `PYTEST_NOT_DECLARED`
    (one per vulnerable package version, with the advisory ids and the version that fixes them; fix it by
-   raising the pin). A tool with more findings than the operator's cap keeps the **most severe** ones and
-   its detail says "(the N most severe kept)": say the rest were not listed, not that they are absent.
+   raising the pin). Every finding of every tool is listed, most severe first: there is no finding cap.
    `code_sast.tools` gives each tool's `status`: only `ok` means it ran; say so when a
    tool was `not_installed` (semgrep often is), `failed`, `timeout` or `disabled` (CodeQL is opt-in), and never call its
    part clean. pip-audit audits exact pins only: unpinned dependencies (`code_sast.tools.pip-audit.unpinned`)

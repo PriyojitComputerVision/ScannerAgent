@@ -112,6 +112,22 @@ def pytest_configure(config) -> None:
     # Tests that read repository files outside the Docker image (docs/, chatbots/, Dockerfile, docker/,
     # .github/): the image build runs pytest -m "not repo_files"; the Tests workflow runs them all.
     config.addinivalue_line("markers", "repo_files: reads repository files that the Docker image does not contain")
+    # The real benchmark run (OWASP BenchmarkPython, scripts/benchmark.py): only with --benchmark.
+    config.addinivalue_line("markers", "benchmark: runs a real benchmark suite (needs --benchmark)")
+
+
+def pytest_addoption(parser) -> None:
+    parser.addoption("--benchmark", action="store_true", default=False,
+                     help="also run the real benchmark (OWASP BenchmarkPython; fetched into data/benchmarks/)")
+
+
+def pytest_collection_modifyitems(config, items) -> None:
+    if config.getoption("--benchmark"):
+        return
+    skip = pytest.mark.skip(reason="real benchmark: run with --benchmark")
+    for item in items:
+        if "benchmark" in item.keywords:
+            item.add_marker(skip)
 
 
 @pytest.fixture

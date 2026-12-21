@@ -40,7 +40,6 @@ MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024   # declared total; real bytes are co
 MAX_EXTRACT_BYTES = 120 * 1024 * 1024        # bytes actually written (text files only)
 MAX_RATIO = 200                              # file_size / compress_size above this = bomb
 MAX_NAME = 1024
-MAX_FINDINGS = 300
 CHUNK = 64 * 1024
 SNIFF = 4096
 # Bundled zips (e.g. a packaged skill / plugin) are compared with the source in the same upload:
@@ -96,7 +95,7 @@ class ArchiveReport:
     def flag(self, rid: str, severity: str, category: str, description: str, where: str, cwe: str,
              recommendation: str, evidence: str = "", confidence: str = "high") -> None:
         key = (rid, where)
-        if key in self._seen or len(self.findings) >= MAX_FINDINGS:
+        if key in self._seen:
             return
         self._seen.add(key)
         self.findings.append({"source": "upload_archive", "category": category, "severity": severity,

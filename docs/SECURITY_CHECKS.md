@@ -216,7 +216,7 @@ Python projects are the supported language (other files are marked "partial cove
 
 ## Coding standard: PEP 8 and ruff lint (`src/scopeguard/codestyle.py`)
 
-One finding per rule and file (with a count and the first lines), capped at 150 per scan so style never crowds out security findings. The ruff rules are re-implemented with the standard library's `ast` (ruff itself cannot run in the sandbox: no network, no extra binaries).
+One finding per rule and file (with a count and the first lines), every one reported (no per-scan cap). The ruff rules are re-implemented with the standard library's `ast` (ruff itself cannot run in the sandbox: no network, no extra binaries).
 
 | Rule | Code | Severity | Finds |
 |---|---|---|---|
@@ -601,6 +601,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_audit_acknowledge.py` | Report folders deleted by hand: ``pentest-audit acknowledge-missing`` records them in the chain (audited, HMAC-chained), so ``verify --reports-dir`` passes; modified files stay flagged. |
 | `tests/test_auth.py` | Target sign-in helpers: JWT inspection, form login, session handling. |
 | `tests/test_auth_sso.py` | SSO / MFA sign-in: detection, pausing (all entry points), TOTP, session profiles, sign-in results, and secrets kept out of the state / checkpoint / LLM (secret_vault). No network, no LLM. |
+| `tests/test_benchmark.py` | Benchmark harness (scripts/benchmark.py): OWASP scoring, CWE families, published-result loaders, the planted-issue matcher for the website benchmark, ranking and the Excel scorecard. The real run is ``uv run pytest tests/test_benchmark.py --benchmark`` (OWASP BenchmarkPython, fetched into data/benchmarks/). |
 | `tests/test_bot_bypass.py` | Owner bypass headers for bot-protected sites: sent only to that host, only over https, never shown. |
 | `tests/test_bot_challenge.py` | A site behind a bot-protection challenge (Vercel Security Checkpoint, Cloudflare managed challenge) is reported as such: the challenge page is not crawled as the app, gives no findings, and a red flag (error level) says why and how the owner can let the scanner in. Nothing tries to get around it. Local server only. |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
@@ -623,7 +624,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dast_native.py` | Native DAST end to end against the built-in vulnerable target, unknown profiles, unreachable targets. |
 | `tests/test_dast_seeds.py` | DAST covers the pages recon found (up to MAX_CRAWL_PAGES), also when the site's links are built by JavaScript and the engine alone would find only the home page. Local server only. |
 | `tests/test_dedupe.py` | Findings from recon, DAST and probes that describe the same issue are merged. |
-| `tests/test_dependency_files_and_tool_cap.py` | Two gaps a self-scan showed: the per-tool cap kept the first findings instead of the most severe (a rank D radon function was dropped for rank C ones), and lock files never reached pip-audit when the code came as a git link or as single files (only a .zip kept them). |
+| `tests/test_dependency_files_and_tool_cap.py` | Code tool findings are all kept, most severe first (there is no per-tool cap any more), and lock files reach pip-audit also when the code comes as a git link or as single files (once only a .zip kept them). |
 | `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
 | `tests/test_docker_stamp.py` | The Docker image runs pytest once, at build time, for exactly the code it ships (docker/code_hash.py); a start with the same code skips the tests, other code stops the container. The image keeps no tests, no pytest and no uv download cache, and its health check probes quickly while it starts. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
@@ -651,6 +652,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_network_policy.py` | Network policy (scopeguard/netpolicy.py): metadata/link-local blocking, DNS rebinding protection at connect time, and enforcement in every layer. |
 | `tests/test_new_checks.py` | The extra SAST and DAST checks: code rules (archives, temp files, assert, ciphers, IVs, password hashing, timing-safe compare, SQLAlchemy text(), Django hosts, debug server), website JavaScript rules (DOM XSS, string timers, API tokens), and DAST checks (Subresource Integrity, weak HSTS, forms posting to HTTP, GraphQL introspection, more exposed files). Positive and safe variants; no network. |
 | `tests/test_no_llm_and_call_counts.py` | No LLM (the console switch, LLM_ENABLED and a scan's own use_llm) and the one LLM call counter shared by the console, MCP, A2A, the chatbot and the CLI tools (per entry point). |
+| `tests/test_openrouter_fallback.py` | Automatic OpenRouter model switching (OPENROUTER_FALLBACK_MODELS), against a mock OpenRouter. |
 | `tests/test_output_guard.py` | Output guard (pentest_agent/output_guard.py): what a prompt injection makes the model write is removed from the summary; honest summaries are untouched. |
 | `tests/test_paths.py` | pentest_agent/paths.py: the repo's files in a checkout, the wheel's copies when pip-installed. |
 | `tests/test_pdf_report.py` | PDF report (scopeguard.pdf_report) and the author note in every report format. |
