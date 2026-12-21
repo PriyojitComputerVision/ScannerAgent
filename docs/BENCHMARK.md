@@ -58,6 +58,7 @@ For the LLM run, only the `LLM_*`, `GROQ_*` and `OPENROUTER_*` settings of `.env
 | Cached scans and probe plans; update check; Kubernetes bring-up | `CACHE_TTL_SECONDS=0`, `UPDATE_CHECK=false`, `SANDBOX_BACKEND=process` |
 | `MAX_CRAWL_PAGES` (60) too small for 1230 test pages | Raised to `--max-pages` (1500) for the BenchmarkPython app |
 | LLM runs differ and use the daily cap | One run per mode; LLM calls and probe-plan fallbacks counted per run |
+| A "with LLM" run that never used the LLM's plan (the model refuses structured output, e.g. OpenRouter's free `nvidia/nemotron-3-ultra-550b-a55b:free` answered 400 to JSON schema and tool calling) | Every fallback line of the server log is kept whole in the run's JSON (`plan_fallback`), and the scorecard labels such a run; the published LLM row uses a model whose plan was used (Groq `openai/gpt-oss-20b`) |
 | GPL-3.0 benchmark | Cloned into `data/benchmarks/` (git-ignored), never vendored; pinned commit |
 | Published results made on an **older version of the test files** score against today's labels as if they were wrong | Each published hit's code line is compared with the current file (`current_match_ratio`). Below 90% the result is *stale*: shown with its match rate, never ranked. Bandit 1.8.6's SARIF (2025-11-05) matches 3.9% and Bearer 1.51.1's 31.4%, so both tools are run again on the current files instead |
 

@@ -1835,20 +1835,33 @@ both tools were run again instead.
 
 ### Website (DAST): the built-in vulnerable app
 
-The built-in app (`scopeguard.simulated_target`) has 14 planted issues. ScopeGuard's whole pipeline (the
-WebSocket server and the LangGraph agent) scanned it in Docker, once without and once with the LLM. A
-planted issue counts as found when a finding on its page carries one of its CWEs; for a missing header,
-the finding must name it. The same rule applies to every tool. The workbook's sheets *Website built-in*
-and *Planted issues* have the details.
+The built-in app (`scopeguard.simulated_target`) has 14 planted issues. Each tool scanned it on its own:
+
+- **ScopeGuard:** its whole pipeline (the WebSocket server and the LangGraph agent), without and with the LLM.
+- **OWASP ZAP:** its baseline scan.
+
+A planted issue counts as found when a finding on its page carries one of its CWEs; for a missing header, the
+finding must name it. The same rule applies to every tool. The workbook's sheets *Website built-in* and
+*Planted issues* have the details.
 
 | Position | Tool | Planted issues found | Recall | Findings | LLM calls | Time |
 |---|---|---|---|---|---|---|
-| 1 | ScopeGuard 0.3.31, no LLM | **14 / 14** | **100%** | 94 | 0 | 15.7 s |
-| 1 | ScopeGuard 0.3.31, with LLM | **14 / 14** | **100%** | 94 | 2 | 18.2 s |
+| 1 | ScopeGuard 0.3.31, no LLM | **14 / 14** | **100%** | 94 | 0 | 16 s |
+| 1 | ScopeGuard 0.3.31, with LLM (Groq `openai/gpt-oss-20b`, LLM probe plan used) | **14 / 14** | **100%** | 93 | 5 | 238 s |
+| 1 | ScopeGuard 0.3.31, with LLM (OpenRouter free model; its probe plan fell back) | **14 / 14** | **100%** | 94 | 2 | 18 s |
+| 4 | OWASP ZAP baseline (stable) | 4 / 14 | 28.6% | 52 | - | 88 s |
 
-- **Both modes find every planted issue**, with the same 94 findings.
-- **The LLM adds two calls and 2.5 seconds, and changed nothing here.** Its probe plan was not used (the run logged a fallback to the built-in plan), and the built-in plan already covers this small app.
-- **The deterministic, no-LLM mode is complete on its own.**
+- **ScopeGuard finds every planted issue in every mode: 3.5× ZAP baseline's recall.** ZAP's baseline missed:
+  - reflected XSS, SQL injection, open redirect and path traversal;
+  - the exposed `.env` file;
+  - CORS reflecting any origin;
+  - a password form over HTTP;
+  - DOM XSS via `innerHTML`;
+  - an AWS key in JavaScript;
+  - TRACE being enabled.
+- **ZAP baseline is a passive scan**, so the fairer comparison is ZAP's full (active) scan. Its run and the BenchmarkPython web app runs are still to come.
+- **No LLM is needed for full recall here.** With Groq the LLM wrote its own probe plan: it aimed two probes at other pages and found the same 14 issues. It took longer because ScopeGuard spaces LLM calls to stay within Groq's free rate limits.
+- **The free OpenRouter model failed safely.** That model (`nvidia/nemotron-3-ultra-550b-a55b:free`) answered "400 Provider returned error" to both structured-output modes (JSON schema and tool calling). ScopeGuard then used its built-in plan, as designed, so that run is the same as no LLM. For the LLM probe planner, use a model that supports structured output.
 
 **What the benchmark changed (0.3.31): no finding caps.** The first run showed the code step's
 150-per-tool cap, which kept the most severe first, dropping every low-severity bandit weak-random hit.

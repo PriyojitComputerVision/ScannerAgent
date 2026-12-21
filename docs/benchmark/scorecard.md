@@ -1,4 +1,4 @@
-# ScopeGuard benchmark, 2026-12-21 10:55 UTC
+# ScopeGuard benchmark, 2026-12-21 11:03 UTC
 
 ## Source code (SAST): OWASP BenchmarkPython v0.1
 
@@ -38,5 +38,7 @@ Per category (ScopeGuard (rules + tools, as reported), relaxed) against the best
 
 | Position | Tool | Planted found | Recall | Findings | LLM calls | Seconds | Missing |
 |---|---|---|---|---|---|---|---|
-| 1 | ScopeGuard (with LLM) | 14/14 | 100.0% | 94 | 2 | 18.2 | - |
+| 1 | ScopeGuard (with LLM: Groq gpt-oss-20b, LLM plan used) | 14/14 | 100.0% | 93 | 5 | 237.8 | - |
+| 1 | ScopeGuard (with LLM: OpenRouter free model, plan fell back) | 14/14 | 100.0% | 94 | 2 | 18.2 | - |
 | 1 | ScopeGuard (no LLM) | 14/14 | 100.0% | 94 | 0 | 15.7 | - |
+| 4 | OWASP ZAP baseline | 4/14 | 28.6% | 52 | - | 88.2 | Reflected XSS, SQL injection, Open redirect, Path traversal, Exposed .env file, CORS reflects any origin, Password form over HTTP, JS innerHTML (DOM XSS), AWS key in JavaScript, TRACE enabled |

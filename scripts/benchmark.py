@@ -571,11 +571,14 @@ def scopeguard_run(target_url: str, use_llm: bool, max_pages: int) -> dict:
     report_path = tmp / "reports" / session_id / "report.json"
     report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else {}
     log_text = (tmp / "server.log").read_text(encoding="utf-8", errors="replace")
+    fallbacks = [line.strip() for line in log_text.splitlines() if PLAN_FALLBACK.search(line)]
     keep = ("title", "cwe", "affected_url", "source", "severity")
     return {"tool": f"ScopeGuard ({'with' if use_llm else 'no'} LLM)", "ours": True, "mode": mode,
             "status": msg.get("type"), "seconds": round(time.monotonic() - started, 1),
-            "llm_calls": _llm_calls_today() - calls_before, "plan_fallback_lines": len(PLAN_FALLBACK.findall(log_text)),
-            "pages_crawled": len(report.get("crawled_pages") or []), "red_flags": len(report.get("red_flags") or []),
+            "llm_calls": _llm_calls_today() - calls_before, "plan_fallback_lines": len(fallbacks),
+            "plan_fallback": fallbacks,
+            "pages_crawled": int(report.get("pages_crawled") or msg.get("pages_crawled") or 0),
+            "red_flags": len(report.get("red_flags") or []),
             "findings": [{k: f.get(k) for k in keep} for f in report.get("findings") or []]}
 
 
