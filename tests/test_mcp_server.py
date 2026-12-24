@@ -577,3 +577,17 @@ def test_the_mcp_server_starts_without_loading_the_agent_graph():
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.strip() == "", f"loaded at import: {out.stdout.strip()}"
     assert scan_service.graph_module.build_graph  # still reachable (and patchable) on first use
+
+
+def test_instructions_name_every_report_file_kind():
+    """report_files holds html/pdf/docx/xlsx/csv links for the user; the instructions say so."""
+    text = " ".join(mcp_mod.INSTRUCTIONS.split())
+    for kind in ("HTML", "PDF", "DOCX", "XLSX", "CSV"):
+        assert text.count(kind) >= 1, kind
+    assert "HTML/DOCX links" not in text
+
+
+def test_get_report_refusal_names_every_file_for_people():
+    """The service's refusal of a format other than md/json names every file kind meant for people."""
+    with pytest.raises(scan_service.PolicyError, match="html/pdf/docx/xlsx/csv are for people"):
+        mcp_mod.service().read_report("mcp-report1", "pdf")
