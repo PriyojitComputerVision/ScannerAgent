@@ -656,6 +656,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_output_guard.py` | Output guard (pentest_agent/output_guard.py): what a prompt injection makes the model write is removed from the summary; honest summaries are untouched. |
 | `tests/test_paths.py` | pentest_agent/paths.py: the repo's files in a checkout, the wheel's copies when pip-installed. |
 | `tests/test_pdf_report.py` | PDF report (scopeguard.pdf_report) and the author note in every report format. |
+| `tests/test_pdf_writer.py` | The stdlib PDF writer behind the PDF report (scopeguard.pdf_writer): no reportlab, no Pillow. |
 | `tests/test_polite_recon.py` | Recon is faster without straining the target: a few requests at once, one at a time on strain, pages in crawl order, every page (and #fragment of it) fetched once. Local server only. |
 | `tests/test_probe_checks.py` | Hand-written probe checks and the probe result cache. No real network: responses are built in memory or served by httpx.MockTransport. |
 | `tests/test_probe_context.py` | Probe planner context: chunked and summarized when too large, then the plan runs (no network). |

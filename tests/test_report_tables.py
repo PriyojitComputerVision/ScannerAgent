@@ -197,7 +197,6 @@ def test_word_tables_have_bold_borders_and_about_is_a_framed_box(tmp_path):
 
 
 def test_pdf_report_ends_with_about(tmp_path):
-    pytest.importorskip("reportlab")
     from scopeguard.pdf_report import build_pdf
 
     path = build_pdf(tmp_path / "r.pdf", title="T", target="https://example.com/", meta=META, summary="s",
@@ -217,7 +216,6 @@ def test_cli_reports_include_excel_and_csv(tmp_path):
 
 
 def test_pdf_about_shows_the_photo():
-    pytest.importorskip("reportlab")
     from scopeguard import pdf_report
 
     d = pdf_report._Pdf()

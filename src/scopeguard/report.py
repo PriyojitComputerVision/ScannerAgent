@@ -1,5 +1,5 @@
-"""Markdown / JSON / HTML / (optional) DOCX and PDF report writer. Stdlib; python-docx and
-reportlab optional.
+"""Markdown / JSON / HTML / PDF / Excel / CSV / (optional) DOCX report writer. Stdlib; python-docx
+optional (the PDF is written by the stdlib ``pdf_writer``).
 
 Report prose cites findings as [Sn]; markers are resolved against the source
 dictionary from scopeguard.citations. The HTML view escapes every value that
@@ -538,16 +538,13 @@ def write_reports(out_dir: str, target: str, result: dict, mode: str) -> dict:
         paths["docx"] = d / "report.docx"
     except ImportError:  # python-docx is optional for the stdlib CLI
         pass
-    try:
-        from scopeguard.pdf_report import build_pdf
-        build_pdf(d / "report.pdf", title="Security Scan Report", target=target, meta=meta,
-                  summary=summary, findings=result["findings"], sources=sources,
-                  red_flags=result["red_flags"], blocked=result["external_links_blocked"],
-                  summary_heading="Summary", asvs_coverage=result["asvs"],
-                   frameworks_crosswalk=result["frameworks"])
-        paths["pdf"] = d / "report.pdf"
-    except ImportError:  # reportlab is optional for the stdlib CLI
-        pass
+    from scopeguard.pdf_report import build_pdf  # stdlib, always written
+
+    paths["pdf"] = build_pdf(d / "report.pdf", title="Security Scan Report", target=target, meta=meta,
+                             summary=summary, findings=result["findings"], sources=sources,
+                             red_flags=result["red_flags"], blocked=result["external_links_blocked"],
+                             summary_heading="Summary", asvs_coverage=result["asvs"],
+                             frameworks_crosswalk=result["frameworks"])
     # Excel + CSV: stdlib only, always written.
     paths["xlsx"] = build_xlsx(d / "report.xlsx", title="Security Scan Report", target=target, meta=meta,
                                findings=result["findings"], sources=sources, red_flags=result["red_flags"])

@@ -581,7 +581,8 @@ report has it on the cover and in every page header, the PDF on the cover and in
 (HTML, Markdown, Word, PDF, Excel, CSV) ends with an **About the author** section: photo, name, a short
 text and links to the website, GitHub, the project and PyPI.
 
-**PDF report** (`report.pdf`, `scopeguard/pdf_report.py`, reportlab): a cover with the ScopeGuard logo (the
+**PDF report** (`report.pdf`, `scopeguard/pdf_report.py` on `scopeguard/pdf_writer.py`, standard library only: no
+reportlab and no Pillow, from 0.3.32): a cover with the ScopeGuard logo (the
 console favicon, `src/pentest_agent/webui/favicon/favicon.png`), the key facts and a severity strip, then the
 summary, overview, red flags, source-code fixes, detailed findings (most severe first), sources and links;
 `[Sn]` citations jump to their source, every later page has a header and "Page X of Y". It is built from the same
@@ -1201,7 +1202,7 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   rank E/F. Where bandit is wrong by design (fixed-argument `subprocess` calls, UI labels that contain
   the word "password", the demo app's public fake login), the line carries
   `# nosec <test id> - <reason>`; anything else is fixed in the code. A full `uv run mypy src` against the
-  installed libraries is clean too (`[tool.mypy]` in `pyproject.toml` only marks reportlab, defusedxml, protobuf
+  installed libraries is clean too (`[tool.mypy]` in `pyproject.toml` only marks defusedxml, protobuf
   and ruff as untyped). `uv run pytest --cov` reports test coverage of `src/`.
 * **Remediation**: every rule carries a fix, and the IDOR, XSS, DOM, DoS, injection and SSRF rules carry
   structured guidance (`scopeguard/remediation.py`): a summary, ordered steps, a **before/after code fix in
@@ -1987,7 +1988,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.31** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.32** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2178,7 +2179,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 
