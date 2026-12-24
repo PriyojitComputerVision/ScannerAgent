@@ -118,8 +118,8 @@ def test_noqa_comments_are_honoured_like_ruff():
 
 
 def test_our_deliberate_names_are_not_reported():
-    """IO_COUNTERS mirrors the Windows structure and showPage overrides reportlab's Canvas method by
-    name: both keep their names with a '# noqa' saying why, so a self-scan does not report them."""
+    """IO_COUNTERS mirrors the Windows structure: it keeps its name with a '# noqa' saying why, so a
+    self-scan does not report it; the PDF report has no deliberately non-PEP 8 names."""
     from pathlib import Path
 
     import scopeguard

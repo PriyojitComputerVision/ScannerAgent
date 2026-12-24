@@ -9,7 +9,7 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.31 (125 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.32 (123 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
 
@@ -108,7 +108,6 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | packageurl-python | 0.17.6 | MIT |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause |
 | pathspec | 1.1.1 | MPL-2.0 |
-| pillow | 13.0.0 | MIT-CMU |
 | pip | 26.3 | MIT |
 | pip-requirements-parser | 32.0.1 | MIT |
 | pip_api | 0.0.35 | Apache-2.0 |
@@ -134,7 +133,6 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | PyYAML | 6.0.4 | MIT |
 | radon | 6.0.1 | MIT |
 | referencing | 0.37.0 | MIT |
-| reportlab | 5.1.3 | BSD |
 | requests | 2.34.2 | Apache-2.0 |
 | requests-toolbelt | 1.0.0 | Apache-2.0 |
 | rich | 15.0.0 | MIT |
@@ -164,3 +162,17 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | zstandard | 0.25.0 | BSD-3-Clause |
 
 Python itself is distributed under the [PSF License](https://docs.python.org/3/license.html).
+
+## Font metrics in the PDF writer
+
+`src/scopeguard/pdf_fonts.py` holds the glyph widths of the PDF core fonts (Helvetica, Helvetica-Bold,
+Helvetica-Oblique, Courier), taken from Adobe's Core 14 AFM metrics files; only the widths are kept,
+ordered by WinAnsi code. The fonts themselves are not embedded: PDF viewers supply them. Adobe's notice,
+which these files require to be kept:
+
+> Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated. All Rights Reserved.
+> This file and the 14 PostScript(R) AFM files it accompanies may be used, copied, and distributed for
+> any purpose and without charge, with or without modification, provided that all copyright notices are
+> retained; that the AFM files are not distributed without this file; that all modifications to this
+> file or any of the AFM files are prominently noted in the modified file(s); and that this paragraph is
+> not modified. Adobe Systems has no responsibility or obligation to support the use of the AFM files.
