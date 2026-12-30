@@ -1143,7 +1143,9 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
 * **Code tools** in the same code SAST step (`pentest_agent/code_tools.py`), after the sandbox analysis
   and before the upload is deleted: **ruff** (pyflakes, pycodestyle errors, flake8-bugbear), **mypy**
   (type errors), **bandit** (Python security issues), **radon** (cyclomatic complexity, rank C or worse),
-  **semgrep** (the local rules in `src/pentest_agent/semgrep/python.yml`), **CodeQL** (opt-in, the
+  **semgrep** (the local rules in `src/pentest_agent/semgrep/`: `python.yml`, and from 0.3.34 `javascript.yml`
+  for JavaScript / TypeScript / JSX / TSX and `java.yml` for Java, each run only when such files are in the
+  upload), **CodeQL** (opt-in, the
   `python-security-extended` queries), **pip-audit** (known vulnerabilities in the dependency versions) and the
   built-in **pytest** check (below). The other tools need third-party packages that the code sandbox (stock
   image, no network) cannot hold, so each runs as a child process on the server: the upload is unpacked
@@ -1173,7 +1175,15 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   - **semgrep** cannot share this venv (it pins MCP 1.x): install it on its own (`uv tool install semgrep`;
     Linux, macOS and Windows, the Docker image does) or set `SEMGREP_BIN`; otherwise it is reported as
     "not installed" with a note: "Code SAST tool semgrep could not run: semgrep is not installed (uv tool
-    install semgrep, or pipx install semgrep); its 8 local rules (...) were not checked."
+    install semgrep, or pipx install semgrep); its 28 local rules (...) were not checked."
+  - **JavaScript / TypeScript and Java rules** (from 0.3.34): structural rules (a string or a comment that
+    only mentions an API never matches) for code built from variables and run (`eval`, `exec`, `Runtime.exec`),
+    SQL built by concatenation, HTML sinks (`innerHTML`, `dangerouslySetInnerHTML`, unescaped servlet
+    output), TLS checks turned off, weak hashes and ciphers, request values sent to redirects or file paths,
+    the JWT `none` algorithm, CSRF switched off and insecure cookie flags. Built bundles (`*.min.js`,
+    hashed `assets/` files, `dist/`, `vendor/`, `node_modules/`, and any JavaScript file with 1000-character
+    lines) are left out: their source is what is analysed. These languages stay marked "not Python, partial
+    coverage": there is still no taint or type analysis for them.
   - **CodeQL** is **opt-in**: add `codeql` to `CODE_TOOLS`. The CodeQL CLI is free only for open-source code
     and academic research; analysing private or commercial code needs a GitHub Advanced Security licence, so
     turn it on only for code you may analyse with it. Unpack the CodeQL bundle (CLI + query packs, from
@@ -1612,6 +1622,9 @@ source maps, secrets and API tokens...).
 `quick` = passive only. `standard` = + active checks. `aggressive`/`auth_deep` = more targets + payload variants.
 
 ### Finding verification: differential replay (from 0.3.34)
+
+Checked on a live site: on the OWASP BenchmarkPython web app (1244 pages, run locally), 0.3.34 reports
+exactly the findings 0.3.33 did. The new verification gate and the log checks added no false positives.
 
 An active check that sees its indicator does not report it at once. A deterministic gate
 (`src/scopeguard/verify.py`, no LLM) first runs differential requests, and the finding is kept only
