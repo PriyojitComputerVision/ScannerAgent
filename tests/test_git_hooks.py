@@ -14,7 +14,6 @@ SH = shutil.which("sh")
 GIT = shutil.which("git")
 
 pytestmark = [
-    pytest.mark.repo_files,
     pytest.mark.skipif(not (SH and GIT), reason="needs sh and git"),
 ]
 

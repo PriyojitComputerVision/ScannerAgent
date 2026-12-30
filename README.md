@@ -2152,30 +2152,25 @@ docker run --rm -p 8765:8765 --env-file .env \
   -v "$PWD/golden/results:/app/golden/results" pentest-agent
 ```
 
-**pytest runs once, when the image is built** (a `test` stage, offline, keys masked; 4 pytest workers, `--build-arg PYTEST_WORKERS=N` to change; live `[ 42%]` progress with `docker build --progress=plain`), not on every start.
-The build stamps a SHA-256 of the code it tested (`docker/code_hash.py`), and Docker reuses that layer
-while `src/`, `tests/`, `prompts/`, the lock file and the golden dataset are unchanged, so rebuilding the
-same code skips pytest. Each start then checks the stamp (same code = tests skipped; other code, e.g. a
-folder mounted over `/app/src` = exit 3: rebuild), runs the **golden-dataset drift check** (needs
-`GROQ_API_KEY`) and starts the **server** on `0.0.0.0:8765`, stopping at the first failure with that
-step's exit code. `-e GOLDEN_ARGS=--allow-no-llm` skips the model part. `.env` is never copied into the image.
+**No pytest in the image**: the test suite runs in the Tests workflow (every pull request, and on `main`
+before the image is built) and on your machine (`uv run pytest`). Each start runs the **golden-dataset
+drift check** (needs `GROQ_API_KEY`) and starts the **server** on `0.0.0.0:8765`, stopping at the first
+failure with that step's exit code. `-e GOLDEN_ARGS=--allow-no-llm` skips the model part. `.env` is never copied into the image.
 
-The final image is smaller: no `tests/`, no pytest and its plugins (`uv sync --no-dev --extra all`), and
+The image is small: no `tests/`, no pytest and its plugins (`uv sync --no-dev --extra all`), and
 no uv download cache (BuildKit cache mounts; Docker 23+ builds with BuildKit by default). The health
 check probes `/healthz` every 5 s while the container starts (`--start-interval`, Docker 25+), so it is
 healthy as soon as the server answers.
 
-Building needs memory: on a PC with little free RAM, use `--build-arg PYTEST_WORKERS=2`. GitHub builds
+GitHub builds
 the image for you: the **Docker image** workflow (`.github/workflows/docker.yml`) runs on pull requests
 that change `Dockerfile`, `docker/`, `pyproject.toml` or `uv.lock`, on every merge to `main` as the
 second step of the release workflow (`publish.yml`: Tests -> Docker image -> PyPI, one workflow, all shown
-on the merge commit's checks), and by hand from the Actions tab. It builds the image with its in-image tests, starts it once with
+on the merge commit's checks), and by hand from the Actions tab. It builds the image, starts it once with
 `GOLDEN_ARGS=--no-llm` and waits until it is healthy. Layers are kept in the GitHub Actions cache (made on
 `main`, read by every pull request). A release's version bump keeps the dependency and Chromium layers:
 they are keyed on `pyproject.toml` / `uv.lock` with the project's own version blanked (stage
-`lockfiles`), so only a real dependency change rebuilds them. The in-image tests skip the few marked
-`repo_files` (they read `docs/`, `chatbots/`, `Dockerfile` or `.github/`, which the image does not hold);
-the Tests workflow runs them.
+`lockfiles`), so only a real dependency change rebuilds them.
 
 **SSO sign-in window from the container** (Linux desktop host, X11): the image includes Playwright's
 Chromium. Allow local clients on your X server, forward the display and declare it yours:

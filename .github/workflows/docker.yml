@@ -3,9 +3,9 @@
 #   * On main: called by publish.yml after its Tests job passed for the merge; the release jobs wait for
 #     it (Tests -> Docker image -> PyPI, one workflow, all shown on the merge commit's checks).
 #
-# The build runs the full pytest suite inside the image (Dockerfile stage "test"); the start checks
-# that the test stamp is accepted (tests skipped, same code), the golden check passes without an LLM
-# and the health check turns healthy. Layers are cached in the GitHub Actions cache, so a rerun with
+# No pytest in the image: the Tests workflow runs the suite (on main, before this job). The start
+# checks that the golden check passes without an LLM, the server starts and the health check turns
+# healthy. Layers are cached in the GitHub Actions cache, so a rerun with
 # unchanged dependencies reuses Chromium, semgrep and the Python packages. No secrets are needed.
 
 name: Docker image
@@ -33,7 +33,7 @@ concurrency:
 
 jobs:
   image:
-    name: Build, test inside, start once
+    name: Build, start once
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -43,14 +43,12 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
-      - name: Build (pytest runs inside the image)
+      - name: Build
         uses: docker/build-push-action@v7
         with:
           context: .
           load: true
           tags: pentest-agent:ci
-          build-args: |
-            PYTEST_WORKERS=4
           cache-from: type=gha
           # A cache upload hiccup never fails the check. Caches made on main are read by every pull
           # request; a pull request's own cache is read only by its later runs.
@@ -76,8 +74,9 @@ jobs:
           docker logs sg > container.log 2>&1
           cat container.log
           [ "$state" = "running healthy" ] || { echo "::error::not healthy after 5 minutes"; exit 1; }
-          grep -q "pytest already passed for this code at build time" container.log \
-            || { echo "::error::the start did not accept the build's test stamp"; exit 1; }
+          grep -q "== \[2/2\] starting pentest-agent" container.log \
+            || { echo "::error::the server step did not start"; exit 1; }
+          if grep -q pytest container.log; then echo "::error::pytest ran in the container"; exit 1; fi
           curl -fsS http://127.0.0.1:8765/healthz
 
       - name: Image size

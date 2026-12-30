@@ -7,6 +7,9 @@
 keys
 *.pem
 
+# Tests run in the Tests workflow and on your machine, never in the image.
+tests
+
 # Local state and build artefacts
 .git
 .venv
