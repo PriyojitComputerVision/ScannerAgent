@@ -89,6 +89,7 @@ TEXT_NAMES = {"dockerfile", ".env", "makefile", "procfile", ".htaccess", ".npmrc
 PY_EXT = {".py", ".pyw"}
 JS_EXT = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte"}
 PHP_EXT = {".php", ".phtml"}
+JAVA_EXT = {".java"}
 TEMPLATE_EXT = {".html", ".htm", ".jinja", ".j2", ".twig", ".ejs", ".hbs", ".vue", ".svelte", ".php"}
 CODE_EXT = PY_EXT | JS_EXT | PHP_EXT | {".rb", ".go", ".java", ".kt", ".cs", ".scala", ".rs"}
 
@@ -161,6 +162,35 @@ BACKEND_RULES = [
         r"""(?:\bjwt\.(?:sign|encode)\s*\([^)\n]*,\s*['"](?P<v>[^'"\n]{4,})['"]|\b(?:SECRET_KEY|JWT_SECRET(?:_KEY)?)\s*=\s*['"](?P<v2>[^'"\n]{4,})['"])"""),
      "high", A02, "Hardcoded signing secret (JWT / session key).", "CWE-798",
      "Load the signing key from a secret store, make it long and random, and rotate it now.", None),
+
+    # ---- Java (JVM) specific
+    ("JAVA_RUNTIME_EXEC", re.compile(
+        r"""\b(?:Runtime\.getRuntime\(\)\.exec|new\s+ProcessBuilder)\s*\([^)\n]*(?:"\s*\+|\+\s*\w|getParameter)"""),
+     "high", A03, "OS command built from input and run (Runtime.exec / ProcessBuilder).", "CWE-78",
+     "Pass a fixed command and an argument list; never concatenate request input into a command.", JAVA_EXT),
+    ("JAVA_DESERIALIZE", re.compile(r"\bnew\s+ObjectInputStream\s*\(|\.readObject\s*\(\s*\)"), "high", A08,
+     "Java native deserialization (ObjectInputStream.readObject) can execute code.", "CWE-502",
+     "Do not deserialize untrusted data; use JSON with a schema, or an allow-list ObjectInputFilter.", JAVA_EXT),
+    ("JAVA_SQL_CONCAT", re.compile(
+        r"""\.(?:executeQuery|executeUpdate|execute|prepareStatement)\s*\(\s*(?:"[^"\n]*"\s*\+|\w+\s*\+\s*")"""),
+     "high", A03, "SQL built by string concatenation (JDBC) allows SQL injection.", "CWE-89",
+     "Use PreparedStatement with ? placeholders and bind parameters.", JAVA_EXT),
+    ("JAVA_XXE", re.compile(
+        r"""\b(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXReader)\b[^;]*"""
+        r"""\.newInstance\s*\(|\bnew\s+SAXReader\s*\("""),
+     "medium", A05, "XML parser created without disabling external entities (possible XXE).", "CWE-611",
+     "Disable DOCTYPE/external entities (setFeature disallow-doctype-decl true, external entities false).",
+     JAVA_EXT),
+    ("JAVA_WEAK_HASH", re.compile(r"""MessageDigest\.getInstance\s*\(\s*"(?:MD5|SHA-?1)"""), "low", A02,
+     "MD5/SHA-1 are weak hashes.", "CWE-328",
+     "Use SHA-256+ for integrity and bcrypt/argon2/scrypt (or PBKDF2) for passwords.", JAVA_EXT),
+    ("JAVA_TRUST_ALL_CERTS", re.compile(
+        r"""checkServerTrusted\s*\([^)]*\)\s*(?:throws\s+[\w.]+\s*)?\{\s*\}|ALLOW_ALL_HOSTNAME_VERIFIER"""),
+     "high", A02, "TLS trust manager accepts every certificate (or hostname verification disabled).", "CWE-295",
+     "Validate the certificate chain and hostname; trust a private CA explicitly instead.", JAVA_EXT),
+    ("JAVA_PRINT_STACK_TRACE", re.compile(r"\.printStackTrace\s*\(\s*\)"), "low", A09,
+     "printStackTrace() can leak a stack trace to output/logs reachable by users.", "CWE-209",
+     "Log through the logging framework at the right level; return generic errors to clients.", JAVA_EXT),
 
     # ---- Cross-site scripting (server-rendered and framework escape hatches)
     ("XSS_REFLECTED_RESPONSE", re.compile(
