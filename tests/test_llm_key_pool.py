@@ -1,5 +1,5 @@
 """LLM key pool: several keys per provider (KEY=key1,key2,... in .env + keys an admin added), used in order,
-the daily cap per key; a key's daily limit hands over to the next key. scopeguard.keypool is the
+the daily cap per key; a key's daily limit hands over to the next key. scopeguard.keyguard (KeyGuard) is the
 standard-library core, usable on its own."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from pentest_agent import accounts, api_auth, llm, llm_keys, llm_quota, websocket_server
 from pentest_agent.config import settings
-from scopeguard import keypool
+from scopeguard import keyguard
 
 
 def _key(n: int) -> str:
@@ -21,15 +21,15 @@ KEYS = [_key(1), _key(2), _key(3)]
 
 # --------------------------------------------------------------------------- the library
 def test_keys_are_used_in_order_with_the_cap_per_key():
-    pool = keypool.KeyPool(KEYS, daily_cap=2)
+    pool = keyguard.KeyGuard(KEYS, daily_cap=2)
     assert [pool.acquire() for _ in range(6)] == [KEYS[0]] * 2 + [KEYS[1]] * 2 + [KEYS[2]] * 2
     assert pool.remaining() == 0
-    with pytest.raises(keypool.PoolExhausted):
+    with pytest.raises(keyguard.KeysExhausted):
         pool.acquire()
 
 
 def test_a_spent_key_hands_over_to_the_next_from_there():
-    pool = keypool.KeyPool(KEYS)  # no cap of our own: only the provider's limit ends a key
+    pool = keyguard.KeyGuard(KEYS)  # no cap of our own: only the provider's limit ends a key
     assert pool.acquire() == KEYS[0]
     pool.mark_spent(KEYS[0])
     assert pool.acquire() == KEYS[1] and pool.acquire() == KEYS[1]
@@ -40,25 +40,25 @@ def test_a_spent_key_hands_over_to_the_next_from_there():
 
 def test_counts_are_shared_through_the_same_file(tmp_path):
     db = tmp_path / "pool.db"
-    keypool.KeyPool(KEYS, daily_cap=1, path=db).acquire()
-    assert keypool.KeyPool(KEYS, daily_cap=1, path=db).acquire() == KEYS[1]
+    keyguard.KeyGuard(KEYS, daily_cap=1, path=db).acquire()
+    assert keyguard.KeyGuard(KEYS, daily_cap=1, path=db).acquire() == KEYS[1]
 
 
 def test_keys_from_env_reads_one_comma_separated_setting_in_order(tmp_path):
     env = tmp_path / ".env"
     env.write_text(f"# comment\nOPENROUTER_API_KEY=\"{KEYS[0]}, {KEYS[1]},{KEYS[0]}\"\nGROQ_API_KEY=gsk_{'x' * 30}\n",
                    encoding="utf-8")
-    assert keypool.keys_from_env("OPENROUTER", environ={}, env_file=env) == [KEYS[0], KEYS[1]]  # each key once
+    assert keyguard.keys_from_env("OPENROUTER", environ={}, env_file=env) == [KEYS[0], KEYS[1]]  # each key once
     both = f"{KEYS[2]},{_key(9)}"
-    assert keypool.keys_from_env("OPENROUTER", environ={"OPENROUTER_API_KEY": both}, env_file=env) == [KEYS[2], _key(9)]
-    assert keypool.split_keys(f" {KEYS[0]} ;\n{KEYS[1]} ,, changeme") == [KEYS[0], KEYS[1]]
-    assert keypool.keys_from_env("OPENROUTER", environ={"OPENROUTER_API_KEY": "your_key_here"}, env_file=None) == []
+    assert keyguard.keys_from_env("OPENROUTER", environ={"OPENROUTER_API_KEY": both}, env_file=env) == [KEYS[2], _key(9)]
+    assert keyguard.split_keys(f" {KEYS[0]} ;\n{KEYS[1]} ,, changeme") == [KEYS[0], KEYS[1]]
+    assert keyguard.keys_from_env("OPENROUTER", environ={"OPENROUTER_API_KEY": "your_key_here"}, env_file=None) == []
 
 
 def test_the_library_builds_a_pool_from_env_and_never_shows_a_key(tmp_path):
-    pool = keypool.KeyPool.from_env("OPENROUTER", daily_cap=50, environ={"OPENROUTER_API_KEY": ",".join(KEYS)},
+    pool = keyguard.KeyGuard.from_env("OPENROUTER", daily_cap=50, environ={"OPENROUTER_API_KEY": ",".join(KEYS)},
                                     env_file=None, path=tmp_path / "c.db")
-    assert len(pool) == 3 and pool.name == "openrouter" and pool.remaining() == 150
+    assert len(pool) == 3 and pool.name == "openrouter" and repr(pool).startswith("KeyGuard(") and pool.remaining() == 150
     assert not [k for k in KEYS if repr(pool).count(k) or str(pool.status()).count(k)]
 
 
@@ -67,7 +67,7 @@ class DailyLimit(Exception):
 
 
 def test_call_moves_to_the_next_key_on_a_daily_limit_and_raises_other_errors():
-    pool = keypool.KeyPool(KEYS)
+    pool = keyguard.KeyGuard(KEYS)
     sent: list[str] = []
 
     def send(key: str) -> str:
@@ -80,8 +80,8 @@ def test_call_moves_to_the_next_key_on_a_daily_limit_and_raises_other_errors():
     assert sent == [KEYS[0], KEYS[1]] and pool.status()[0]["spent"]
     with pytest.raises(ValueError):
         pool.call(lambda key: (_ for _ in ()).throw(ValueError("bad request")))
-    with pytest.raises(keypool.PoolExhausted):
-        keypool.KeyPool(KEYS[:1]).call(lambda key: (_ for _ in ()).throw(DailyLimit()),
+    with pytest.raises(keyguard.KeysExhausted):
+        keyguard.KeyGuard(KEYS[:1]).call(lambda key: (_ for _ in ()).throw(DailyLimit()),
                                        is_daily_limit=lambda exc: True)
 
 
@@ -89,15 +89,15 @@ def test_the_status_command_prints_hints_only(tmp_path, capsys, monkeypatch):
     env = tmp_path / ".env"
     env.write_text(f"GROQ_API_KEY={KEYS[0]},{KEYS[1]}\n", encoding="utf-8")
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    assert keypool.main(["GROQ", "--cap", "100", "--env-file", str(env)]) == 0
+    assert keyguard.main(["GROQ", "--cap", "100", "--env-file", str(env)]) == 0
     out = capsys.readouterr().out
     assert "keys=2" in out and "calls left today: 200" in out and not [k for k in KEYS if out.count(k)]
-    assert keypool.main(["NOPE", "--env-file", str(env)]) == 1
+    assert keyguard.main(["NOPE", "--env-file", str(env)]) == 1
 
 
 def test_a_pool_needs_a_key():
     with pytest.raises(ValueError):
-        keypool.KeyPool(["", "changeme"])
+        keyguard.KeyGuard(["", "changeme"])
 
 
 # --------------------------------------------------------------------------- the scanner
@@ -213,4 +213,18 @@ def test_a_duplicate_key_counts_once_everywhere(monkeypatch, tmp_path):
     llm_keys.invalidate()
     assert llm_keys.server_keys("openrouter") == [KEYS[0], KEYS[1]]
     assert llm_quota.pool_size("openrouter") == 2 and llm_quota.pool_limit("openrouter") == 100
-    assert len(keypool.KeyPool([KEYS[0], KEYS[0], " " + KEYS[0]], daily_cap=50)) == 1
+    assert len(keyguard.KeyGuard([KEYS[0], KEYS[0], " " + KEYS[0]], daily_cap=50)) == 1
+
+
+def test_the_0_3_36_names_and_the_pentest_agent_import_still_work():
+    import subprocess
+    import sys
+
+    from pentest_agent import keyguard as agent_keyguard
+    from scopeguard import keypool
+
+    assert keypool.KeyPool is keyguard.KeyGuard is agent_keyguard.KeyGuard
+    assert keypool.PoolExhausted is keyguard.KeysExhausted is agent_keyguard.KeysExhausted
+    for module in ("scopeguard.keyguard", "scopeguard.keypool"):
+        done = subprocess.run([sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False)
+        assert done.returncode == 0 and "PREFIX" in done.stdout.upper()

@@ -72,6 +72,7 @@
     <div class="box"><b>WebSocket client</b><span>scripts/ws_client.py · Postman · any WS client</span></div>
     <div class="box"><b>Operator (human in the loop)</b><span>picks what to test (website, code, both), signs in to SSO / enters the MFA code, gives the code when a scan pauses</span></div>
     <div class="box"><b>Coding assistants · other agents · MCP chat page</b><span>MCP (stdio via .mcp.json, or HTTP) · A2A 1.0; credentials by profile name only; scan_policy.my_llm = the account's LLM source; chat page scans on the user's own key via a single-use delegation (10 min, never the key)</span></div>
+    <div class="box"><b>Your Python code · pip install pentest-agent</b><span>from pentest_agent import ScopeGuard, create_env: scan / scan_code / demo (async: ascan), llm off | groq | openrouter, sandbox process | kubernetes, same rules through entry point library · from scopeguard import scan: standard library only, no LLM · KeyGuard: several API keys one after the other</span></div>
   </div>
   <div class="arrow">JWT + scan request ↓ &nbsp; · &nbsp; ↑ queued · phase_update · input_required · complete + report URLs &nbsp; · &nbsp; auth_response ↓</div>
 

@@ -130,9 +130,10 @@ _CLI_OUTCOMES = {0: "completed", 1: "completed", 2: "failed", 3: "refused", 4: "
 _DOWNLOADS_REFUSED = "File downloads refused (body discarded unread)"
 
 
-def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
+def _audit_cli(ctx: dict, rc: int | None, started: str, *, via: str = "cli", say=print) -> None:
     """Append the scan's tamper-evident audit record (scopeguard.audit). No secrets:
-    the bearer token is recorded only as 'provided'."""
+    the bearer token is recorded only as 'provided'. ``via``: cli, or library (scopeguard.api);
+    ``say``: where the one-line note goes (the library passes a no-op)."""
     res = ctx.get("res") or {}
     report = _report_record(ctx.get("paths"))
     user = _cli_user()
@@ -142,8 +143,8 @@ def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
         "outcome": _CLI_OUTCOMES.get(rc, "rejected") if rc is not None else "rejected",
         "reason": audit.scrub(ctx.get("reason", "")),
         "session_id": (report or {}).get("folder") or "",
-        "actor": {"sub": user[:200], "roles": ["local-cli"]},
-        "client": {"via": "cli", "mode": ctx.get("mode", "")},
+        "actor": {"sub": user[:200], "roles": [f"local-{via}"]},
+        "client": {"via": via, "mode": ctx.get("mode", "")},
         "target": {"url": audit.sanitize_url(ctx.get("target")), "profile": ctx.get("profile", ""),
                    "extra_hosts": [audit.scrub(h, 260) for h in ctx.get("allow", [])][:20],
                    "jwt_provided": bool(ctx.get("bearer")), "login_provided": False,
@@ -159,7 +160,7 @@ def _audit_cli(ctx: dict, rc: int | None, started: str) -> None:
     }
     try:
         entry = audit.append(record, audit.log_path(), audit.hmac_key() or None)
-        print(f"Audit record #{entry['seq']} written to {audit.log_path()}")
+        say(f"Audit record #{entry['seq']} written to {audit.log_path()}")
     except Exception as exc:  # noqa: BLE001 - never hide the scan result behind an audit error
         print(f"WARNING: could not write the audit record: {exc}", file=sys.stderr)
 

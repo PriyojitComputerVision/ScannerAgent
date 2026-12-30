@@ -375,7 +375,7 @@ counted, also for a provider without a cap, and once more per entry point (`ws` 
 `chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
 `scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
 
-**Several API keys per provider (key pool, from 0.3.36)**: put them on one line, separated by commas:
+**Several API keys per provider (key pool, from 0.3.36; KeyGuard from 0.3.37)**: put them on one line, separated by commas:
 
 ```
 OPENROUTER_API_KEY=key1,key2,key3
@@ -394,25 +394,22 @@ key's hint, today's calls, the limit and which key is in use now. Keys are never
 only hints such as `sk-...wxyz`. The chatbot reads the same line from the main `.env` and uses its keys the same
 way. Users' own keys (Account › My LLM key) stay single keys and are not part of the pool.
 
-**`scopeguard.keypool` as a library** (standard library only; ships with `pip install pentest-agent`):
+**KeyGuard: the key pool as a library** (`scopeguard.keyguard`, standard library only; ships with
+`pip install pentest-agent`; also `from pentest_agent import KeyGuard`; the 0.3.36 names `scopeguard.keypool` /
+`KeyPool` keep working):
 
 ```python
 # .env:  OPENROUTER_API_KEY=key1,key2,key3
-from scopeguard.keypool import KeyPool
+from scopeguard.keyguard import KeyGuard
 
-pool = KeyPool.from_env("OPENROUTER", daily_cap=50, path="llm-calls.db")   # 150 calls a day
-
-answer = pool.call(lambda key: send_request(key),                    # your own request code
-                   is_daily_limit=lambda exc: "per-day" in str(exc)) # next key on a daily-limit error
-
-key = pool.acquire()        # or by hand: the next key, one call counted on it
-pool.mark_spent(key)        # the provider said this key is used up today
-print(pool.status())        # hints and counts per key, never a key
+guard = KeyGuard.from_env("OPENROUTER", daily_cap=50, path="llm-calls.db")   # 150 calls a day
+answer = guard.call(lambda key: send_request(key),                   # your own request code
+                    is_daily_limit=lambda exc: "per-day" in str(exc)) # next key on a daily-limit error
 ```
 
-`KeyPool(keys, daily_cap=0, path=None, name="default")` takes any list of keys; the counts live per key
-fingerprint and UTC day in the SQLite file `path` (shared by every process that opens it) or in memory.
-`python -m scopeguard.keypool OPENROUTER --cap 50 --db llm-calls.db` prints today's use per key.
+`guard.acquire()` / `mark_spent(key)` / `status()` / `remaining()` do it by hand;
+`python -m scopeguard.keyguard OPENROUTER --cap 50 --db llm-calls.db` prints today's use per key (hints only).
+More in [docs/LIBRARY.md](docs/LIBRARY.md).
 
 **Automatic OpenRouter model switching** (`OPENROUTER_FALLBACK_MODELS`, comma-separated, each optionally
 `model=max_tokens`): when the main model fails on the provider's side (an upstream error such as NVIDIA's
@@ -2144,6 +2141,39 @@ uv run --project chatbots\mcp_chatbot python chatbots\ui\serve_ui.py --allow you
 
 See [chatbots/README.md](chatbots/README.md).
 
+## Use it as a Python library (from 0.3.37)
+
+Everything the scanner does can be called from Python. The guide is [docs/LIBRARY.md](docs/LIBRARY.md).
+
+```python
+from pentest_agent import ScopeGuard, create_env
+
+create_env(".env", provider="openrouter", api_keys=["key1", "key2"])   # or any file name; provider="none" = no LLM
+
+sg = ScopeGuard(".env", llm=False, sandbox="process")       # no LLM, no Docker / Kubernetes
+r = sg.demo()                                                # the built-in vulnerable app
+r = sg.scan("http://localhost:3000", i_have_authorization=True)
+r = sg.scan_code("./my-app", i_have_authorization=True)      # a folder, a .zip or a .git link
+r = sg.scan("http://localhost:3000", code="./my-app", i_have_authorization=True)
+print(r.severity_counts, r.report_files["html"])
+
+from scopeguard import scan                                  # standard library only, no LLM
+r = scan("http://localhost:3000", i_have_authorization=True)
+```
+
+The library uses the same rules as the console, MCP and A2A:
+
+- authorization must be confirmed;
+- the network policy and the sandbox apply;
+- guardrails and the audit log apply (entry point `library`).
+
+Options:
+
+- `llm`: `False`, `True`, `"groq"` or `"openrouter"`.
+- `sandbox`: `"auto"`, `"process"` or `"kubernetes"`.
+- `profile`, `scope`, `code`, `credentials` and `allowed_targets` as in the guide.
+- Async code uses `await sg.ascan(...)`.
+
 ## Install with pip (wheel)
 
 Full guide: **[docs/PIP.md](docs/PIP.md)** (working folder, every command, MCP and A2A setup, bundled
@@ -2171,7 +2201,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.36** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.37** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2373,7 +2403,7 @@ The `commit-msg` hook refuses an empty message and AI attribution lines (a `Co-A
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35, 0.3.36) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35, 0.3.36, 0.3.37) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

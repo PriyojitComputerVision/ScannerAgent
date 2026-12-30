@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.36-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.37-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -233,21 +233,28 @@ switching the LLM provider in the console needs the admin role (`llm:configure`)
 
 Environment variables beat `.env`.
 
-## The key pool as a library
+## Use it as a Python library
 
-`scopeguard.keypool` (standard library only) uses several API keys of one provider in order, with a daily
-cap per key, for your own programs too:
+Everything the scanner does can be called from Python. The full guide is [LIBRARY.md](LIBRARY.md).
 
 ```python
-# .env:  OPENROUTER_API_KEY=key1,key2,key3
-from scopeguard.keypool import KeyPool
+from pentest_agent import ScopeGuard, create_env
 
-pool = KeyPool.from_env("OPENROUTER", daily_cap=50, path="llm-calls.db")   # 150 calls a day
-answer = pool.call(lambda key: send_request(key), is_daily_limit=lambda exc: "per-day" in str(exc))
+create_env(".env", provider="openrouter", api_keys=["key1", "key2"])   # or create_env("prod.env", ...)
+sg = ScopeGuard(".env", llm=False, sandbox="process")                    # no LLM, no Docker / Kubernetes
+r = sg.scan("http://localhost:3000", i_have_authorization=True)
+print(r.severity_counts, r.report_files["html"])
+
+from scopeguard import scan, demo                  # the website engine alone: standard library only, no LLM
+from scopeguard.keyguard import KeyGuard           # several API keys of one provider, one after the other
 ```
 
-`pool.acquire()` / `pool.mark_spent(key)` / `pool.status()` do it by hand; a key listed twice counts once.
-`python -m scopeguard.keypool OPENROUTER --cap 50 --db llm-calls.db` prints today's use per key (hints only).
+`ScopeGuard` options: `llm` (False / True / "groq" / "openrouter"), `sandbox` (auto / process / kubernetes),
+`allowed_targets`, `progress`. Per scan: `profile`, `scope`, `code` (folder, .zip or .git link), `allow`,
+`credentials`, `sign_in`. Async code uses `await sg.ascan(...)`.
+
+`KeyGuard.from_env("OPENROUTER", daily_cap=50)` reads `OPENROUTER_API_KEY=key1,key2,...`, and a key listed twice
+counts once. `python -m scopeguard.keyguard OPENROUTER --cap 50` prints today's use per key, as hints only.
 
 ## Bundled files
 
