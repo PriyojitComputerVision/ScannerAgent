@@ -34,6 +34,8 @@ RULES: tuple[tuple[str, str], ...] = (
     (WARN, r"^sign-in window: you signed in, but the scanner could not reuse"),
     # nobody answered the sign-in pause in time (a choice nobody made, unlike a skip): reduced coverage
     (WARN, r"^sign-in timed out:"),
+    # the verification gate dropped a payload finding it could not confirm (scopeguard.verify)
+    (NOTE, r"^finding not confirmed:"),
     (ERROR, (r"\b(failed|crashed|violation)\b|not accepted|raised an error|safety stop|could not be written"
             r"|prompt injection|unreachable|refused")),
     (WARN, r"^login url .* outside the scan scope"),

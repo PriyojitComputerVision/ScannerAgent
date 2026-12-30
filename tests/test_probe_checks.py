@@ -108,7 +108,21 @@ def test_open_redirect_probe_replaces_parameter_and_never_follows():
                       query_parameter="next", reason="t")
     found = pr.execute_probe(client=_client(handler), base_url="https://example.com", probe=probe,
                              allowed_domains={"example.com"})
-    assert found and len(seen) == 1 and "next=%2Fhome" not in seen[0]
+    # confirmed by the differential gate (control with "/" does not redirect off-site, replay does);
+    # the probe replaces the real value, and no request carries it
+    assert found and seen and all("next=%2Fhome" not in u for u in seen)
+
+
+def test_open_redirect_dropped_when_control_also_redirects_off_site():
+    # a server that always sends the canary host, whatever the value, is not controlled by the param
+    def handler(request):
+        return httpx.Response(302, headers={"location": pr.REDIRECT_CANARY_URL})
+
+    probe = ProbeCase(probe_type=ProbeType.OPEN_REDIRECT, path="/login?next=/home",
+                      query_parameter="next", reason="t")
+    found = pr.execute_probe(client=_client(handler), base_url="https://example.com", probe=probe,
+                             allowed_domains={"example.com"})
+    assert found == []
 
 
 def test_parameter_probe_without_parameter_sends_nothing():
