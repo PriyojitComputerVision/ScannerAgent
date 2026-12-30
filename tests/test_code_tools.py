@@ -168,7 +168,7 @@ def _assert_semgrep_is_a_note(out):
     note = next(f for f in out["red_flags"] if "semgrep" in f)
     assert note.startswith("Code SAST tool semgrep could not run: semgrep is not installed")
     assert "uv tool install semgrep" in note
-    assert "8 local rules" in note and "were not checked" in note
+    assert "36 local rules" in note and "were not checked" in note
     from scopeguard import flag_levels
     assert flag_levels.level(note) == "note" and flag_levels.level("Code upload: " + note) == "note"
 
@@ -495,9 +495,11 @@ def test_codeql_finding_in_java_keeps_its_confidence():
     from pentest_agent import code_languages
     base = {"title": "CODEQL_JAVA_SQL_INJECTION: x", "description": "codeql java/sql-injection",
             "affected_url": "source/src/Dao.java#L3", "confidence": "high"}
-    assert code_languages.mark_finding(base)["confidence"] == "high"
-    assert code_languages.mark_finding(base)["description"].startswith("[Java, not Python: partial coverage]")
-    assert code_languages.mark_finding({**base, "title": "SEMGREP_JAVA_X: y"})["confidence"] == "low"
+    assert code_languages.mark_finding(base) is base  # Java is a covered language: unchanged
+    go = {**base, "affected_url": "source/svc/dao.go#L3"}
+    assert code_languages.mark_finding(go)["confidence"] == "high"  # CodeQL keeps its confidence
+    assert code_languages.mark_finding(go)["description"].startswith("[Go: partial coverage]")
+    assert code_languages.mark_finding({**go, "title": "SEMGREP_GO_X: y"})["confidence"] == "low"
 
 
 def test_codeql_py_launcher_problem_is_named_in_plain_words():
@@ -506,3 +508,38 @@ def test_codeql_py_launcher_problem_is_named_in_plain_words():
     hint = code_tools.codeql_hint(RunResult(2, "", raw))
     assert hint and "py launcher" in hint and "other languages are not affected" in hint
     assert code_tools.codeql_hint(RunResult(2, "", "A fatal error occurred: no JVM")) is None
+
+
+def test_codeql_python_runs_without_the_windows_py_launcher(monkeypatch, tmp_path):
+    """Windows without `py` (uv's Python): the extractor is told to run `python` and our base
+    interpreter's folder goes first on PATH; with the launcher, or on other systems, nothing changes."""
+    monkeypatch.setattr(code_tools.sys, "platform", "win32")
+    monkeypatch.setattr(code_tools, "sandbox_python", lambda: str(tmp_path / "py312" / "python.exe"))
+    monkeypatch.setattr(code_tools.shutil, "which", lambda name, path=None: None)
+    env, opts = code_tools.codeql_python_setup({"PATH": "C:/other"})
+    assert opts == ["--extractor-option=python.python_executable_name=python"]
+    assert env["PATH"].split(code_tools.os.pathsep)[0] == str(tmp_path / "py312")
+    assert env["PATH"].endswith("C:/other")
+    monkeypatch.setattr(code_tools.shutil, "which", lambda name, path=None: "C:/Windows/py.exe")
+    assert code_tools.codeql_python_setup({"PATH": "C:/other"}) == ({"PATH": "C:/other"}, [])
+    monkeypatch.setattr(code_tools.sys, "platform", "linux")
+    monkeypatch.setattr(code_tools.shutil, "which", lambda name, path=None: None)
+    assert code_tools.codeql_python_setup({"PATH": "/usr/bin"}) == ({"PATH": "/usr/bin"}, [])
+
+
+def test_codeql_python_database_gets_the_extractor_option(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(cmd, **kw):
+        calls.append((cmd, kw["env"]))
+        return RunResult(1, "", "stop here")
+
+    monkeypatch.setattr(code_tools, "run_limited", fake_run)
+    monkeypatch.setattr(code_tools, "codeql_python_setup",
+                        lambda env: ({**env, "PATH": "X"}, ["--extractor-option=python.python_executable_name=python"]))
+    ws = code_tools.Workspace(work=tmp_path, src=tmp_path, py_files=1, dependencies={}, java_files=1)
+    code_tools._codeql_language("codeql", ws, "python")
+    code_tools._codeql_language("codeql", ws, "java")
+    (py_cmd, py_env), (java_cmd, java_env) = calls
+    assert "--extractor-option=python.python_executable_name=python" in py_cmd and py_env["PATH"] == "X"
+    assert not any(a.startswith("--extractor-option") for a in java_cmd) and java_env["PATH"] != "X"

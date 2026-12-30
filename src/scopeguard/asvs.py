@@ -205,6 +205,10 @@ RULES: dict[str, tuple[str, ...]] = {
     "JAVA_RUNTIME_EXEC": _CMD, "JAVA_DESERIALIZE": ("V1.5.2",), "JAVA_SQL_CONCAT": _SQL,
     "JAVA_XXE": ("V1.5.1",), "JAVA_WEAK_HASH": ("V11.4.1",), "JAVA_TRUST_ALL_CERTS": ("V12.3.2",),
     "JAVA_PRINT_STACK_TRACE": ("V16.2.5",),
+    # PHP specific (codecheck.BACKEND_RULES, PHP_EXT)
+    "PHP_EVAL": _EVAL, "PHP_COMMAND_EXEC": _CMD, "PHP_SQL_CONCAT": _SQL, "PHP_UNSERIALIZE": ("V1.5.2",),
+    "PHP_FILE_INCLUDE": ("V5.3.2",), "PHP_EXTRACT_INPUT": ("V15.3.3",), "PHP_WEAK_PASSWORD_HASH": ("V11.4.2",),
+    "PHP_TLS_VERIFY_OFF": ("V12.3.2",), "PHP_XXE_NOENT": ("V1.5.1",), "PHP_DISPLAY_ERRORS": ("V13.4.2",),
     # code tools
     "VULNERABLE_DEPENDENCY": ("V15.2.1",),
 }
@@ -297,7 +301,7 @@ CWE: dict[int, tuple[str, ...]] = {
     1104: ("V15.2.1",), 1035: ("V15.2.1",),
 }
 
-# "RULE_ID: ..." titles, also behind the language prefix "[JavaScript, not Python: partial coverage] ".
+# "RULE_ID: ..." titles, also behind the language prefix "[Go: partial coverage] ".
 _RULE_ID = re.compile(r"^(?:\[[^\]]*\]\s*)?([A-Z][A-Z0-9_]{2,}):")
 _CWE_NUM = re.compile(r"(\d{1,5})")
 

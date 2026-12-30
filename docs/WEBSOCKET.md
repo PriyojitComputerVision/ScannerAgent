@@ -200,8 +200,8 @@ body with the automatic token; the returned `upload_id` goes into the scan reque
 what the folder's `.gitignore` files exclude (so `.env`, `keys/`, `data/` stay on your machine),
 vendored / cache folders (`.git`, `node_modules`, `.venv`, `.ruff_cache`, ...), symlinks, documents
 (`.md`, `.txt`, `.pdf`, `.docx`, `.mmd`, ...), images and model weights (`.pkl`, `.pt`, `.onnx`, `.h5`, ...).
-Code needs the admin role (`scan:source`) and is analysed as Python (other languages: partial coverage,
-marked in the report). Not analysed: whatever the project's .gitignore excludes, pytest files (test_*.py, *_test.py, conftest.py), .claude/ and cache / vendored folders, documents (.md, .txt, .pdf, .docx, .mmd, ...), images and model weights (never opened). A bundled zip whose files are all in the upload as source is not reported as a nested archive.
+Code needs the admin role (`scan:source`); Python, Java, JavaScript / TypeScript and PHP are covered
+(other languages: partial coverage, marked in the report). Not analysed: whatever the project's .gitignore excludes, pytest files (test_*.py, *_test.py, conftest.py), .claude/ and cache / vendored folders, documents (.md, .txt, .pdf, .docx, .mmd, ...), images and model weights (never opened). A bundled zip whose files are all in the upload as source is not reported as a nested archive.
 
 ## 6a. Recipes: website only, website + code, code only
 

@@ -77,7 +77,7 @@ def test_website_rules_are_the_engine_js_rules():
     ("Possible SQL injection (database error on quote)", "CWE-89", ["V1.2.4"]),
     ("Missing Permissions-Policy header", "CWE-693", []),  # ASVS 5.0 has no such requirement
     ("JS_EVAL: potentially unsafe JavaScript pattern", "CWE-95", ["V1.3.2"]),
-    ("[JavaScript, not Python: partial coverage] SQL_STRING_BUILD: SQL built from strings", "CWE-89", ["V1.2.4"]),
+    ("[Go: partial coverage] SQL_STRING_BUILD: SQL built from strings", "CWE-89", ["V1.2.4"]),
     ("STYLE_LINE_TOO_LONG: line longer than 79", "CWE-1078", []),
     ("CONTAINER_RUNS_AS_ROOT: Container image runs as root.", "CWE-250", []),
 ])

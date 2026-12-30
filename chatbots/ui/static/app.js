@@ -954,7 +954,7 @@ async function info() {
       conn.textContent = 'Chatbot ready · roles ' + (d.roles || []).join(',');
       chatRoles = Array.isArray(d.roles) ? d.roles.map(String) : [];
       attachBtn.disabled = !isAdmin();
-      attachBtn.title = isAdmin() ? 'Attach source code (.zip, max 10 MB; analysed in the web scan; Python only for now, other files marked partial)'
+      attachBtn.title = isAdmin() ? 'Attach source code (.zip, max 10 MB; analysed in the web scan; Python, Java, JavaScript / TypeScript and PHP covered, other languages marked partial)'
         : 'Code uploads ' + ADMIN_HINT;
       const tools = d.tools || {};
       conn.title = 'Scanner MCP endpoint: ' + d.endpoint + '\nAllowlisted: ' + (Array.isArray(d.allowlisted) ? d.allowlisted.join(', ') : d.allowlisted)

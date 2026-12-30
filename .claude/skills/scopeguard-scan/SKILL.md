@@ -260,7 +260,8 @@ branch), that is **one scan of both**: `start_scan(target_url=..., git_url=..., 
 scan_scope="website_and_code")`. Never drop the code, never split it into two scans, and never pick
 `website` unless they asked for the site only. If the site's host is not in `allowed_targets`, tell them
 to have it allowlisted; offer a code-only scan only as their choice, never switch to it on your own. It needs
-the admin role (`scan:source`) and covers **Python projects only for now** (tell the user).
+the admin role (`scan:source`) and covers **Python, Java, JavaScript / TypeScript and PHP**; other
+languages (Go, Ruby, C#, ...) only partly (tell the user when the code is in one of those).
 
 1. Get the code to the scanner, either:
    - a **git repository**: its `.git` clone link on `scan_policy.code_uploads.git.hosts` (default GitHub,
@@ -288,8 +289,8 @@ the admin role (`scan:source`) and covers **Python projects only for now** (tell
    (`source: code_upload`) are in the same `findings` list and report; `code_sast` summarises the code
    (file name, sha256, `source`: zip / files / git URL + commit, findings, sandbox, `languages`). A red
    flag such as "Code from git not analysed: pre-guardrail git_reachable failed (...)" explains a problem.
-   `languages.not_python` lists files that are only partly covered (their findings say
-   "[<language>, not Python: partial coverage]" and have low confidence) and `languages.warnings` lists
+   `languages.partial` lists files in languages without rules of their own (their findings say
+   "[<language>: partial coverage]" and have low confidence) and `languages.warnings` lists
    executable / script files with a `level`: `warning` for .exe/.bat/.cmd (point them out, ask the user to
    review them), `note` for .sh shell scripts (mention briefly).
    The report's Guardrails table has the code step's pre- and post-guardrail verdicts.

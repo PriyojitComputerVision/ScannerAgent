@@ -1050,10 +1050,11 @@ your project and its line numbers, grouped per file ("Where (15 locations in 11 
 `upload/`); the detailed findings say **File and line** (`src/app/views.py#L38`). Up to 200 locations
 per rule are listed (30 files per rule in the DOCX); `report.json` keeps them all under
 `code_upload.recommendations[].locations`.
-**Non-Python files are marked.** The code's files are classified from the zip's file list (nothing is
-unpacked on the server): every program file that is not Python is listed in the report as "not Python,
-partial coverage", its findings get a `[<language>, not Python: partial coverage]` prefix and `low`
-confidence, and code with no (or mostly no) Python raises a red flag. The console's source-code dialog
+**Partly covered languages are marked.** The code's files are classified from the zip's file list (nothing
+is unpacked on the server). Python, Java, JavaScript / TypeScript and PHP (and their HTML / template files)
+have rules of their own and are fully covered. A program file in any other language (Go, Ruby, C#, Kotlin,
+Rust, ...) is listed in the report as "partial coverage", its findings get a `[<language>: partial coverage]`
+prefix and `low` confidence, and code that is mostly in such languages raises a red flag. The console's source-code dialog
 marks such files before you send them, and MCP `get_scan.code_sast.languages` returns the same verdict.
 **Executables and scripts are listed.** `.exe`, `.bat` and `.cmd` files are **warnings** (with a red flag),
 `.sh` shell scripts only a **note** (most projects ship harmless build/deploy scripts). Files in the code (zip, files
@@ -1063,12 +1064,12 @@ only inside a `.zip`.
 **Guardrails before and after.** The code step's **pre-guardrails** (authorization confirmed, the
 `scan:source` permission, uploads enabled, a valid answer, then the upload's owner/archive or the git
 checks below) and the sandbox's own pre-checks, and its **post-guardrails** (the sandbox output
-re-validated, then the step's own: findings confined to the upload with our source tag, non-Python
-findings marked, file names cleaned / secret-masked / withheld if they address AI agents, the git origin
+re-validated, then the step's own: findings confined to the upload with our source tag, findings in
+partly covered languages marked, file names cleaned / secret-masked / withheld if they address AI agents, the git origin
 re-validated) are all printed in the report's **Guardrails** table, in MCP and in the code audit trail
 (`guardrail.pre` / `guardrail.post`, `stage: code_step`). Code refused by a pre-guardrail still gets a
 report section that says which check failed.
-**Python only for now**: the code analysis is built and tested for Python projects; other languages are only partly covered, so a clean result for them means little. **Java rules (from 0.3.34)**: `.java` files are also checked for OS commands built from input (`Runtime.exec` / `ProcessBuilder`), native deserialization (`ObjectInputStream.readObject`), JDBC SQL built by concatenation, XML parsers without external entities disabled (XXE), MD5/SHA-1, trust-all TLS trust managers and `printStackTrace()`. Comments are ignored, and the verifier drops an XXE or deserialization finding when the same file applies the mitigation (DOCTYPE / external entities off, an `ObjectInputFilter`; reason `mitigated`). Java files are still marked partial coverage (no Java tools such as SpotBugs run). JavaScript / TypeScript / TSX / Node code is checked by the JS rules and the `NODE_*` rules.
+**Covered languages**: Python, Java, JavaScript / TypeScript and PHP; other languages are only partly covered (language-neutral rules such as secrets and configuration), so a clean result for them means little. **PHP rules (from 0.3.35)**: `.php` / `.phtml` files are checked for `eval` / `create_function` / `preg_replace` with `/e`, shell commands built from variables (`system`, `exec`, `shell_exec`, backticks; `escapeshellarg` values and `exec($cmd, $output)` are not reported), SQL built from variables (`mysqli_query`, PDO `query` / `exec`), `unserialize` without `allowed_classes`, `include` / `require` of request input, `extract` / `parse_str` of request arrays, passwords hashed with md5 / sha1, cURL or stream TLS verification switched off, `LIBXML_NOENT` (XXE) and `display_errors` on. `//`, `#` and `/* */` comments are ignored (PHP 8 `#[...]` attributes are kept), and every rule maps to OWASP ASVS. **Java rules (from 0.3.34)**: `.java` files are also checked for OS commands built from input (`Runtime.exec` / `ProcessBuilder`), native deserialization (`ObjectInputStream.readObject`), JDBC SQL built by concatenation, XML parsers without external entities disabled (XXE), MD5/SHA-1, trust-all TLS trust managers and `printStackTrace()`. Comments are ignored, and the verifier drops an XXE or deserialization finding when the same file applies the mitigation (DOCTYPE / external entities off, an `ObjectInputFilter`; reason `mitigated`). Java has no Java-only tool such as SpotBugs; semgrep and opt-in CodeQL cover it. JavaScript / TypeScript / TSX / Node code is checked by the JS rules and the `NODE_*` rules.
 
 | How you answer | Console | WebSocket / API | MCP / A2A |
 | --- | --- | --- | --- |
@@ -1144,8 +1145,8 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   and before the upload is deleted: **ruff** (pyflakes, pycodestyle errors, flake8-bugbear), **mypy**
   (type errors), **bandit** (Python security issues), **radon** (cyclomatic complexity, rank C or worse),
   **semgrep** (the local rules in `src/pentest_agent/semgrep/`: `python.yml`, and from 0.3.34 `javascript.yml`
-  for JavaScript / TypeScript / JSX / TSX and `java.yml` for Java, each run only when such files are in the
-  upload), **CodeQL** (opt-in, the
+  for JavaScript / TypeScript / JSX / TSX and `java.yml` for Java, from 0.3.35 `php.yml` for PHP, each run only
+  when such files are in the upload), **CodeQL** (opt-in, the
   `security-extended` data-flow queries for Python and, from 0.3.34, JavaScript / TypeScript and Java), **pip-audit** (known vulnerabilities in the dependency versions) and the
   built-in **pytest** check (below). The other tools need third-party packages that the code sandbox (stock
   image, no network) cannot hold, so each runs as a child process on the server: the upload is unpacked
@@ -1175,16 +1176,17 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   - **semgrep** cannot share this venv (it pins MCP 1.x): install it on its own (`uv tool install semgrep`;
     Linux, macOS and Windows, the Docker image does) or set `SEMGREP_BIN`; otherwise it is reported as
     "not installed" with a note: "Code SAST tool semgrep could not run: semgrep is not installed (uv tool
-    install semgrep, or pipx install semgrep); its 28 local rules (...) were not checked."
-  - **JavaScript / TypeScript and Java rules** (from 0.3.34): structural rules (a string or a comment that
+    install semgrep, or pipx install semgrep); its 36 local rules (...) were not checked."
+  - **JavaScript / TypeScript, Java (from 0.3.34) and PHP (from 0.3.35) rules**: structural rules (a string or a comment that
     only mentions an API never matches) for code built from variables and run (`eval`, `exec`, `Runtime.exec`),
     SQL built by concatenation, HTML sinks (`innerHTML`, `dangerouslySetInnerHTML`, unescaped servlet
     output), TLS checks turned off, weak hashes and ciphers, request values sent to redirects or file paths,
     the JWT `none` algorithm, CSRF switched off and insecure cookie flags. Built bundles (`*.min.js`,
     hashed `assets/` files, `dist/`, `vendor/`, `node_modules/`, and any JavaScript file with 1000-character
-    lines) are left out: their source is what is analysed. These languages stay marked "not Python, partial
-    coverage" unless CodeQL runs: semgrep and the line rules find patterns, CodeQL (below) adds data-flow
-    (taint) analysis for both.
+    lines) are left out: their source is what is analysed. The PHP rules (`semgrep/php.yml`) cover shell
+    commands, SQL, `unserialize`, `include` and `echo` of request input, `eval`, md5 / sha1 passwords and
+    cURL TLS verification turned off. semgrep and the line rules find patterns; CodeQL (below) adds
+    data-flow (taint) analysis for Java and JavaScript / TypeScript (CodeQL has no PHP extractor).
   - **CodeQL** is **opt-in**: add `codeql` to `CODE_TOOLS`. The CodeQL CLI is free only for open-source code
     and academic research; analysing private or commercial code needs a GitHub Advanced Security licence, so
     turn it on only for code you may analyse with it. Unpack the CodeQL bundle (CLI + query packs, from
@@ -1194,12 +1196,15 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     Maven or Gradle) and `database analyze` with that language's bundled `security-extended` suite, with no
     pack downloads. A language that fails is named in the tool's detail; the others still count. Each result
     is one `CODEQL_<query>` finding (`CODEQL_PY_...`, `CODEQL_JS_...`, `CODEQL_JAVA_...`; in a Java or
-    JavaScript file it keeps CodeQL's confidence instead of the "partial coverage" low). Checked with CodeQL
+    file of a partly covered language it keeps CodeQL's confidence instead of the "partial coverage" low). Checked with CodeQL
     2.27.7 on a small Express app and a Java servlet: every planted bug was found at its line (JS command
     injection, reflected XSS, open redirect; Java SQL injection, XSS), about 3 minutes for the three
-    languages. On Windows, CodeQL's Python extractor needs the `py` launcher (Python from python.org); without
-    it the scan note says so and the other languages still run. at its file and line, with the query's CWE and
-    a severity from its security-severity score (9+ critical, 7+ high, 4+ medium, else low). Its JVM is
+    languages. Each finding is placed at its file and line, with the query's CWE and a severity from its
+    security-severity score (9+ critical, 7+ high, 4+ medium, else low). **Python on Windows** (from
+    0.3.35): CodeQL's Python extractor starts the `py` launcher, which uv's and the Store's Pythons lack;
+    without it the step passes the extractor's own `python_executable_name=python` option and puts the
+    server's base Python first on PATH, so Python runs on Windows too (checked with CodeQL 2.27.7: a planted
+    command injection found as `py/command-line-injection`). Its JVM is
     bounded by `CODEQL_RAM_MB` (`--ram`), not by an OS memory cap; `CODEQL_TIMEOUT_SECONDS` per command.
   - Tool findings go through the same post-guardrail as the sandbox output (`code_guardrails.post_tools`)
     and land in the scan's one report, with a **Code tools** table (version, status, findings per tool)
@@ -2127,7 +2132,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.34** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.35** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2283,7 +2288,8 @@ The console and the MCP chat page have an **About** button (top bar and sign-in 
 details.
 
 **Help wanted: contributions welcome.** Python 3.15 support (once its dependencies have wheels), code
-SAST for more languages (uploads are Python only for now), more safe checks and probes, and docs and bug
+SAST for more languages (Python, Java, JavaScript / TypeScript and PHP are covered; Go, Ruby, C# and others
+are only partly), more safe checks and probes, and docs and bug
 reports. See [Contributing](#contributing-no-direct-pushes-to-main).
 
 **Need help?** Read this README and the [pip guide](docs/PIP.md), the
@@ -2318,7 +2324,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 
