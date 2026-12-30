@@ -54,7 +54,9 @@ def test_engine_and_sandbox_check_findings_on_one_line_merge():
 
 def test_engine_js_findings_carry_the_line_anchor():
     src = Path(engine.__file__).read_text(encoding="utf-8")
-    assert 'url=f"{url.split(\' \')[0]}#L{n}"' in src
+    # the script's URL without the " (inline)" label, then the line anchor (Scanner._sast_code)
+    assert 'self._sast_code(url.split(" ")[0], code)' in src
+    assert 'url=f"{url}#L{n}"' in src
 
 
 def test_console_mirrors_the_rule_key():

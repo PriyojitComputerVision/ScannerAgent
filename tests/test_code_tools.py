@@ -436,3 +436,73 @@ def test_codeql_that_fails_is_a_note_never_clean(monkeypatch, tools_on, tmp_path
     assert out["tools"]["codeql"]["status"] == "failed" and "no JVM" in out["tools"]["codeql"]["detail"]
     note = next(f for f in out["red_flags"] if "codeql" in f)
     assert note.startswith("Code SAST tool codeql could not run") and flag_levels.level(note) == "note"
+
+
+def _js_java_sarif(lang: str, uri: str) -> dict:
+    rid = {"javascript": "js/xss", "java": "java/sql-injection"}[lang]
+    return {"runs": [{"tool": {"driver": {"name": "CodeQL", "semanticVersion": "2.20.0", "rules": [
+        {"id": rid, "shortDescription": {"text": "Injection"},
+         "properties": {"security-severity": "8.8", "tags": ["security", "external/cwe/cwe-089"]}}]}},
+        "results": [{"ruleId": rid, "level": "error", "message": {"text": "user input reaches a sink"},
+                     "locations": [{"physicalLocation": {"artifactLocation": {"uri": uri},
+                                                         "region": {"startLine": 3}}}]}]}]}
+
+
+def test_codeql_builds_one_database_per_language_without_a_build(monkeypatch, tools_on, tmp_path):
+    """JavaScript / TypeScript and Java get CodeQL's data-flow queries too: one database per language
+    present, all static (--build-mode=none: no Maven / Gradle / npm runs), each with its own suite."""
+    fake_bin = tmp_path / "codeql.exe"
+    fake_bin.write_text("", encoding="utf-8")
+    monkeypatch.setattr(settings, "codeql_bin", str(fake_bin))
+    calls = []
+    real = code_tools.run_limited
+
+    def fake(cmd, **kw):
+        if cmd[0] != str(fake_bin):
+            return real(cmd, **kw)
+        calls.append(cmd)
+        if cmd[1:3] == ["database", "analyze"]:
+            lang = next(k for k, (_, suite) in code_tools.CODEQL_LANGUAGES.items() if suite in cmd)
+            if lang == "python":
+                return RunResult(2, "", "A fatal error occurred: out of memory")
+            uri = {"javascript": "web/app.js", "java": "src/Dao.java"}[lang]
+            out = next(a.split("=", 1)[1] for a in cmd if a.startswith("--output="))
+            Path(out).write_text(json.dumps(_js_java_sarif(lang, uri)), encoding="utf-8")
+        return RunResult(0, "", "")
+
+    monkeypatch.setattr(code_tools, "run_limited", fake)
+    monkeypatch.setattr(settings, "code_tools", "codeql")
+    out = code_tools.run_for_archive(_zip([("app/run.py", "x = 1\n"), ("web/app.js", "let a = 1;\n"),
+                                           ("src/Dao.java", "class Dao {}\n")]))
+    creates = [c for c in calls if c[1:3] == ["database", "create"]]
+    assert [a for c in creates for a in c if a.startswith("--language=")] == [
+        "--language=python", "--language=javascript-typescript", "--language=java"]
+    assert all("--build-mode=none" in c for c in creates)
+    run = out["tools"]["codeql"]
+    assert run["status"] == "ok"  # two languages ran; the failed one is named, never hidden
+    assert "python: database analyze" in run["detail"] and "java-security-extended, 1 issue(s)" in run["detail"]
+    assert {f["title"].split(":", 1)[0] for f in out["findings"]} == {"CODEQL_JS_XSS", "CODEQL_JAVA_SQL_INJECTION"}
+
+
+def test_codeql_skips_an_upload_without_its_languages(tools_on, tmp_path):
+    ws = code_tools.Workspace(work=tmp_path, src=tmp_path, py_files=0, dependencies={})
+    assert code_tools.codeql_languages(ws) == []
+    ws = code_tools.Workspace(work=tmp_path, src=tmp_path, py_files=0, dependencies={}, js_files=2, java_files=1)
+    assert code_tools.codeql_languages(ws) == ["javascript", "java"]
+
+
+def test_codeql_finding_in_java_keeps_its_confidence():
+    from pentest_agent import code_languages
+    base = {"title": "CODEQL_JAVA_SQL_INJECTION: x", "description": "codeql java/sql-injection",
+            "affected_url": "source/src/Dao.java#L3", "confidence": "high"}
+    assert code_languages.mark_finding(base)["confidence"] == "high"
+    assert code_languages.mark_finding(base)["description"].startswith("[Java, not Python: partial coverage]")
+    assert code_languages.mark_finding({**base, "title": "SEMGREP_JAVA_X: y"})["confidence"] == "low"
+
+
+def test_codeql_py_launcher_problem_is_named_in_plain_words():
+    raw = ("[build-stderr] The `py` launcher is required for CodeQL to work on Windows.\n"
+           "A fatal error occurred: Exit status 4 from command: [runner.exe, cmd.exe, /C, autobuild.cmd]")
+    hint = code_tools.codeql_hint(RunResult(2, "", raw))
+    assert hint and "py launcher" in hint and "other languages are not affected" in hint
+    assert code_tools.codeql_hint(RunResult(2, "", "A fatal error occurred: no JVM")) is None

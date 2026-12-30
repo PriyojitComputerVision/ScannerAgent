@@ -201,6 +201,10 @@ RULES: dict[str, tuple[str, ...]] = {
     "REDOS_NESTED_QUANTIFIER": ("V1.3.12",), "REGEX_FROM_INPUT": ("V1.3.12", "V1.2.9"),
     "LARGE_BODY_LIMIT": ("V5.2.1", "V15.2.2"), "LOOP_SIZE_FROM_INPUT": ("V15.2.2",),
     "HTTP_CALL_NO_TIMEOUT": ("V16.5.2",), "PY_TEMPFILE_MKTEMP": ("V15.4.2",),
+    # Java (JVM) specific (codecheck.BACKEND_RULES, JAVA_EXT)
+    "JAVA_RUNTIME_EXEC": _CMD, "JAVA_DESERIALIZE": ("V1.5.2",), "JAVA_SQL_CONCAT": _SQL,
+    "JAVA_XXE": ("V1.5.1",), "JAVA_WEAK_HASH": ("V11.4.1",), "JAVA_TRUST_ALL_CERTS": ("V12.3.2",),
+    "JAVA_PRINT_STACK_TRACE": ("V16.2.5",),
     # code tools
     "VULNERABLE_DEPENDENCY": ("V15.2.1",),
 }

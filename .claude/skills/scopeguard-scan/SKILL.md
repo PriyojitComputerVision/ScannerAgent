@@ -190,6 +190,21 @@ Severity: critical N · high N · medium N · low N · info N
   `get_scan.frameworks.context` has the scan-level notes (NIST RA-5, CIS 7/16, SAMM, MASVS). These ids
   name the control a finding affects; never claim compliance with any of them. Mobile apps and the
   app's own LLM features are not tested.
+- `get_scan.since_last_scan` (from the second scan of a site by the same account): `counts` of
+  `new`, `still_open` and `not_seen` findings against the last scan, up to 20 of each listed. "Not seen
+  this time" is **never "fixed"**: a different profile or scope, a failed page or a skipped sign-in sees
+  less. Say so when `comparable` is false (`why_not_comparable`), and suggest a re-test before the user
+  closes an issue. The user can clear this memory in the console profile (Scan memory) or with
+  `pentest-auth memory forget`.
+- `get_scan.log_analysis`: a summary (untrusted text) and the scan's logging issues: credentials logged by
+  the site's JavaScript, and what the sign-in window's browser saw (console leaks, a token in
+  `localStorage`, mixed content). `grounded: false` means the model added issues of its own: check them.
+- `get_scan.regression_tests`: pytest file names; the code is in report.md / report.json (`get_report`).
+  ScopeGuard never runs it. Every file passed a static safety check (GET / HEAD / OPTIONS only, allowed
+  imports, nothing run at import, the target host only); `rejected` lists files the check dropped, and
+  `llm` says whether the model wrote the part and why. Offer it as a starting point the user reviews:
+  `scopeguard-tests export <report folder> --out <folder>` copies the checked files out (`export`). Never
+  run it yourself against a target the user has not confirmed they are authorized to test.
 - Mention coverage limits from red flags, for example "login area not tested: no credentials", or
   "csp_weakness at /: the site sent no response ... (tried 5 times), so this check was not run" (the site
   was slow or throttling; a later scan may cover it). That is a coverage gap, not a vulnerability.

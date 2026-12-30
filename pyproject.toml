@@ -1,6 +1,6 @@
 [project]
 name = "pentest-agent"
-version = "0.3.33"
+version = "0.3.34"
 description = "Autonomous, guard-railed web security scanner agent (pure-Python DAST/SAST, Docker-free sandbox) orchestrated with LangGraph + Groq or OpenRouter. For use ONLY against targets you own or are explicitly authorized to test."
 # The PyPI page is README.md with its repo-relative links pointed at GitHub
 # ([tool.hatch.metadata.hooks.fancy-pypi-readme] below); the README in the repo keeps relative links.
@@ -115,6 +115,7 @@ scopeguard-mcp-client = "pentest_agent.clients.mcp_client:main"
 scopeguard-a2a-client = "pentest_agent.clients.a2a_client:main"
 scopeguard-files = "pentest_agent.bundled:main"
 scopeguard-pycheck = "scopeguard.pyversion:main"
+scopeguard-tests = "pentest_agent.regression_export:main"
 
 [project.optional-dependencies]
 postgres = [

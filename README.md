@@ -607,6 +607,12 @@ Every call to the agent server needs an access token, except `GET /healthz`,
 `POST /auth/token` and `POST /auth/refresh`. Tokens are RS256 JWTs signed with
 the key pair in `keys/` (gitignored, along with `*.pem`; never commit it).
 
+**Fail closed (from 0.3.34).** `AUTH_ENABLED=false` (local testing only) is accepted only when the
+server listens on loopback (`127.0.0.1`, `::1`, `localhost`). With any other `WS_HOST` (`0.0.0.0`,
+a LAN address, a host name) the server refuses to start, before a port is opened, because anyone on
+the network could otherwise run scans with full access. `scripts/system_check.py` reports the same
+combination as a FAIL.
+
 ```bash
 uv run python scripts/get_token.py        # no arguments: creates keys/ if missing, saves keys/token.json
 T=$(uv run python -c "import json; print(json.load(open('keys/token.json'))['access_token'])")   # load it (never printed)
@@ -1062,7 +1068,7 @@ findings marked, file names cleaned / secret-masked / withheld if they address A
 re-validated) are all printed in the report's **Guardrails** table, in MCP and in the code audit trail
 (`guardrail.pre` / `guardrail.post`, `stage: code_step`). Code refused by a pre-guardrail still gets a
 report section that says which check failed.
-**Python only for now**: the code analysis is built and tested for Python projects; other languages are only partly covered, so a clean result for them means little.
+**Python only for now**: the code analysis is built and tested for Python projects; other languages are only partly covered, so a clean result for them means little. **Java rules (from 0.3.34)**: `.java` files are also checked for OS commands built from input (`Runtime.exec` / `ProcessBuilder`), native deserialization (`ObjectInputStream.readObject`), JDBC SQL built by concatenation, XML parsers without external entities disabled (XXE), MD5/SHA-1, trust-all TLS trust managers and `printStackTrace()`. Comments are ignored, and the verifier drops an XXE or deserialization finding when the same file applies the mitigation (DOCTYPE / external entities off, an `ObjectInputFilter`; reason `mitigated`). Java files are still marked partial coverage (no Java tools such as SpotBugs run). JavaScript / TypeScript / TSX / Node code is checked by the JS rules and the `NODE_*` rules.
 
 | How you answer | Console | WebSocket / API | MCP / A2A |
 | --- | --- | --- | --- |
@@ -1137,8 +1143,10 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
 * **Code tools** in the same code SAST step (`pentest_agent/code_tools.py`), after the sandbox analysis
   and before the upload is deleted: **ruff** (pyflakes, pycodestyle errors, flake8-bugbear), **mypy**
   (type errors), **bandit** (Python security issues), **radon** (cyclomatic complexity, rank C or worse),
-  **semgrep** (the local rules in `src/pentest_agent/semgrep/python.yml`), **CodeQL** (opt-in, the
-  `python-security-extended` queries), **pip-audit** (known vulnerabilities in the dependency versions) and the
+  **semgrep** (the local rules in `src/pentest_agent/semgrep/`: `python.yml`, and from 0.3.34 `javascript.yml`
+  for JavaScript / TypeScript / JSX / TSX and `java.yml` for Java, each run only when such files are in the
+  upload), **CodeQL** (opt-in, the
+  `security-extended` data-flow queries for Python and, from 0.3.34, JavaScript / TypeScript and Java), **pip-audit** (known vulnerabilities in the dependency versions) and the
   built-in **pytest** check (below). The other tools need third-party packages that the code sandbox (stock
   image, no network) cannot hold, so each runs as a child process on the server: the upload is unpacked
   by an isolated child with the sandbox's archive checks (`scopeguard/tools_extract.py`); the Python
@@ -1167,14 +1175,30 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   - **semgrep** cannot share this venv (it pins MCP 1.x): install it on its own (`uv tool install semgrep`;
     Linux, macOS and Windows, the Docker image does) or set `SEMGREP_BIN`; otherwise it is reported as
     "not installed" with a note: "Code SAST tool semgrep could not run: semgrep is not installed (uv tool
-    install semgrep, or pipx install semgrep); its 8 local rules (...) were not checked."
+    install semgrep, or pipx install semgrep); its 28 local rules (...) were not checked."
+  - **JavaScript / TypeScript and Java rules** (from 0.3.34): structural rules (a string or a comment that
+    only mentions an API never matches) for code built from variables and run (`eval`, `exec`, `Runtime.exec`),
+    SQL built by concatenation, HTML sinks (`innerHTML`, `dangerouslySetInnerHTML`, unescaped servlet
+    output), TLS checks turned off, weak hashes and ciphers, request values sent to redirects or file paths,
+    the JWT `none` algorithm, CSRF switched off and insecure cookie flags. Built bundles (`*.min.js`,
+    hashed `assets/` files, `dist/`, `vendor/`, `node_modules/`, and any JavaScript file with 1000-character
+    lines) are left out: their source is what is analysed. These languages stay marked "not Python, partial
+    coverage" unless CodeQL runs: semgrep and the line rules find patterns, CodeQL (below) adds data-flow
+    (taint) analysis for both.
   - **CodeQL** is **opt-in**: add `codeql` to `CODE_TOOLS`. The CodeQL CLI is free only for open-source code
     and academic research; analysing private or commercial code needs a GitHub Advanced Security licence, so
     turn it on only for code you may analyse with it. Unpack the CodeQL bundle (CLI + query packs, from
     github.com/github/codeql-action/releases) and put `codeql` on PATH or set `CODEQL_BIN`. The step runs
-    `codeql database create --language=python` on the unpacked upload (static extraction: nothing is built,
-    installed or run) and `database analyze` with the bundled `python-security-extended` suite, with no pack
-    downloads. Each result is one `CODEQL_PY_<query>` finding at its file and line, with the query's CWE and
+    one `codeql database create --build-mode=none` per language in the upload (`python`,
+    `javascript-typescript`, `java`; static extraction: nothing is built, installed or run, Java without
+    Maven or Gradle) and `database analyze` with that language's bundled `security-extended` suite, with no
+    pack downloads. A language that fails is named in the tool's detail; the others still count. Each result
+    is one `CODEQL_<query>` finding (`CODEQL_PY_...`, `CODEQL_JS_...`, `CODEQL_JAVA_...`; in a Java or
+    JavaScript file it keeps CodeQL's confidence instead of the "partial coverage" low). Checked with CodeQL
+    2.27.7 on a small Express app and a Java servlet: every planted bug was found at its line (JS command
+    injection, reflected XSS, open redirect; Java SQL injection, XSS), about 3 minutes for the three
+    languages. On Windows, CodeQL's Python extractor needs the `py` launcher (Python from python.org); without
+    it the scan note says so and the other languages still run. at its file and line, with the query's CWE and
     a severity from its security-severity score (9+ critical, 7+ high, 4+ medium, else low). Its JVM is
     bounded by `CODEQL_RAM_MB` (`--ram`), not by an OS memory cap; `CODEQL_TIMEOUT_SECONDS` per command.
   - Tool findings go through the same post-guardrail as the sandbox output (`code_guardrails.post_tools`)
@@ -1605,6 +1629,120 @@ source maps, secrets and API tokens...).
 
 `quick` = passive only. `standard` = + active checks. `aggressive`/`auth_deep` = more targets + payload variants.
 
+### Third-party JavaScript libraries (from 0.3.34)
+
+jQuery, Bootstrap, React and other well-known libraries use `innerHTML`, `eval` or `document.write` inside
+their own code. A script is treated as such a library (`src/scopeguard/jslibs.py`) only when **both** its file
+name (`jquery-3.7.1.min.js`) and its opening banner (`/*! jQuery v3.7.1 ...`) say so. It then gets only the
+secret rules, in the website scan and in the sandbox's site check alike, and the scan's coverage notes name
+it. The site's own bundle, or a file merely named like a library, keeps every check. On the BenchmarkPython
+web app this removed both jQuery findings (`JS_INNERHTML`, `JS_WEAK_RANDOM` in `jquery.min.js`); the one
+`JS_INNERHTML` in the app's own `testsuiteutils.js` stays.
+
+### Finding verification: differential replay (from 0.3.34)
+
+Checked on a live site: on the OWASP BenchmarkPython web app (1244 pages, run locally), 0.3.34 reports
+exactly the findings 0.3.33 did. The new verification gate and the log checks added no false positives.
+
+An active check that sees its indicator does not report it at once. A deterministic gate
+(`src/scopeguard/verify.py`, no LLM) first runs differential requests, and the finding is kept only
+when they agree:
+
+- **replay**: the same test with a fresh random marker shows the indicator again (reproducible, caused
+  by this input, not a cached page);
+- **control**: the parameter's harmless original value does *not* show it (the payload is the cause,
+  not the page itself);
+- **context**: an XSS reflection only inside markup that never runs (an HTML comment, `<textarea>`,
+  `<title>`, `<noscript>`, `<xmp>`) is not reported.
+
+It covers reflected / script-context / `javascript:` XSS, SSTI (a second product, 7*191, must be
+computed), CRLF (a fresh header value must come back), SQL injection (error: the quote reproduces it and
+the original value does not; boolean: both conditions and a stable baseline; time: the 0 s version is
+not slow and the delay repeats), OS command injection (time), open redirect, path traversal and host
+header injection; the agent's probes (input reflection, open redirect) use the same gate. A dropped
+finding is listed with its reason (`not_reproduced`, `control_matched`, `inert_context`,
+`unstable_baseline`) in the attack coverage row "Finding verification (differential replay)", in
+`report.json` `verification`, and as a note-level red flag "Finding not confirmed: ...".
+
+### Console logs, found code and the browser (from 0.3.34)
+
+The site's own JavaScript (the scripts recon and DAST read) is checked for **logging leaks**
+(`src/scopeguard/logscan.py`): a `console.*` call that passes a credential-holding identifier
+(`password`, `accessToken`, `apiKey`, `sessionId`, `authorization`, ...; a word inside a message, a lexer
+`token` or a comment does not count) is a medium finding (CWE-532); `console.log` left in shipped code is
+an info finding. When the **sign-in window** is open, the browser also reports what only a browser
+sees: secrets, tokens, credentials or stack traces printed to the **browser console**, an **auth token in
+`localStorage` / `sessionStorage`** (names only) and **cleartext (http) requests from an https page**
+(mixed content). Values are never kept (redacted). The console shows them as a `browser_analysis`
+status event, and the findings on the site's own pages (not the identity provider's) join the scan's
+findings and report (source `browser_analysis`), whichever answer ended the sign-in pause. Only the server
+adds them: a sign-in answer carrying findings is refused.
+
+The **log-analyzer sub-agent** (`pentest_agent/subagents/log_analyzer.py`) reviews console output and
+found code with LangChain's `create_agent`, the prompt `prompts/log_analysis_system.md`, two read-only
+tools that run the detectors above (`scan_console_output`, `scan_code`) and a `SummarizationMiddleware`
+for long logs. It only analyses: it writes no code and runs nothing; the input is wrapped as untrusted
+data, and the detectors' findings are always merged in, so a prompt injection cannot hide a detected
+secret. Without an LLM it returns the detectors' findings.
+
+The **test-generator sub-agent** (`pentest_agent/subagents/test_generator.py`) turns findings into
+**pytest regression tests** as source code for you to review and run (`create_agent`, prompt
+`prompts/test_generation_system.md`, a read-only `check_python_syntax` tool, summarization middleware).
+ScopeGuard never runs the generated code; every file must parse (`ast.parse`) or it is dropped, and
+without an LLM it returns a valid skeleton with one skipped test per finding (`SCOPEGUARD_TARGET` base
+URL, GET/HEAD only, `-m integration`).
+
+Both run in every scan's report step (`pentest_agent/report_subagents.py`): the report gets a **Log
+analysis** section over the scan's logging findings and a **Regression tests (generated, not run)** section
+with the pytest files for the most severe findings (report.md, report.json; a one-line row in every other
+format). `REPORT_SUBAGENTS_LLM` decides whether they ask the scan's LLM: `auto` (default) when the scan may
+use one and the daily cap still leaves `REPORT_SUBAGENTS_RESERVE_CALLS` (20) calls for the next scans (your
+own key or an uncapped provider always qualifies), `on` whenever the scan may, `off` never (deterministic).
+Each section's `llm` entry says which it was and why. Model text goes through the same output guard as the
+summary, and a failing sub-agent leaves its section empty, never the report.
+`REPORT_REGRESSION_TESTS=false` turns the tests off.
+
+Every generated test file passes a static safety check before it reaches a report
+(`subagents/test_safety.py`, `ast` only, nothing imported or run): imports only from pytest, httpx /
+requests and a few pure-stdlib modules, `os` only for environment variables, GET / HEAD / OPTIONS only, no
+`eval` / `exec` / `open` / dunder attributes, nothing run at import, and no URL of a host other than the
+target's. A file that fails is dropped (listed in the report), and the agent's own check tool applies the
+same rules, so the model can fix a file first. ScopeGuard still never runs them; copy them out and run them
+yourself:
+
+```bash
+scopeguard-tests list   data/reports/<scan>
+scopeguard-tests export data/reports/<scan> --out tests/scopeguard   # re-checked; --force overwrites
+SCOPEGUARD_TARGET=https://your.site pytest -m integration tests/scopeguard
+```
+
+### Memory per target (from 0.3.34)
+
+ScopeGuard remembers what earlier scans of the same site found, **per account**
+(`src/pentest_agent/target_memory.py`, `TARGET_MEMORY_DIR`, the newest `TARGET_MEMORY_KEEP_SCANS` scans):
+finding titles, severities and URLs without query or fragment, and the crawled page paths. Never evidence,
+descriptions, credentials or page content; one file per account and site, named by a hash of both, so no
+account reads another's memory. Each report then has **Since the last scan of this site**: findings that
+are **new**, **still open** and **not seen this time**. "Not seen" never means fixed: a scan with another
+profile or scope, a failed page or a skipped sign-in sees less, and the report says when the two scans are
+not alike. Recon also visits up to `TARGET_MEMORY_SEED_PAGES` pages earlier scans crawled, after the
+site's own pages, within `MAX_CRAWL_PAGES` and the scope check (paths only; a hand-edited file cannot send
+recon anywhere else). A code-only scan of a git repository is remembered under its link; an uploaded zip
+is not. `TARGET_MEMORY_ENABLED=false` turns it off.
+
+- **Where you see it:** the report section, the console's results ("Since the last scan of this site",
+  next to "Log analysis" and "Regression tests"), and for agents `get_scan.since_last_scan` (counts, up to
+  20 new and not-seen findings), `get_scan.log_analysis` and `get_scan.regression_tests` (file names; the
+  code is in report.md).
+- **Age limit:** scans older than `TARGET_MEMORY_RETENTION_DAYS` (90; 0 keeps them) are never compared
+  with or seeded from, and the server's retention round deletes them.
+- **Forgetting:** the console profile's **Scan memory** lists your sites, with Forget per site and Forget
+  every site (`GET` / `DELETE /api/memory[?site=]`, your own memory only). An operator can run
+  `pentest-auth memory list|forget --owner SUB [--site SITE | --all]`. Deleting a user account deletes
+  its memory too.
+- **Several processes:** the server, `scopeguard-mcp` and the CLI share one lock for the memory folder,
+  so two scans finishing at once both stay remembered.
+
 ## Custom probes (`tools/probe_runner.py`)
 
 The LLM (or, without one, a built-in default plan) picks up to 16 checks from a fixed list. Hand-written
@@ -1981,6 +2119,7 @@ pentest-auth users create-admin            # or create an admin yourself (user n
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
+scopeguard-tests export data/reports/<scan> --out tests/scopeguard   # a report's generated tests (never run by ScopeGuard)
 ```
 
 When a newer release is on PyPI, these commands say so in the terminal (a framed box with the new
@@ -1988,7 +2127,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.33** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.34** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2179,7 +2318,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

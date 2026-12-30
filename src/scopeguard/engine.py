@@ -24,7 +24,16 @@ import uuid
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from scopeguard import bypass, challenge, contentpolicy, httpmethods, ratelimit
+from scopeguard import (
+    bypass,
+    challenge,
+    contentpolicy,
+    httpmethods,
+    jslibs,
+    logscan,
+    ratelimit,
+    verify,
+)
 from scopeguard.textsafe import strip_hyperlinks
 
 # --------------------------------------------------------------------------
@@ -81,6 +90,7 @@ def endpoint_literal(raw: str) -> str | None:
 SSTI_PAYLOAD = "sg{{7*7}}sg${7*7}sg<%= 7*7 %>sg#{7*7}sg"
 SSTI_HIT = re.compile(r"sg49sg")
 CRLF_HEADER = "x-sg-injected"
+PASSWD_RE = re.compile(r"root:[x*]:0:0:")
 SQL_SLEEP = 4  # seconds, time-based checks (aggressive/auth_deep only)
 SQL_TIME_PAYLOADS = ["' AND SLEEP({n})-- -", "' AND 1=(SELECT 1 FROM PG_SLEEP({n}))--",
                      "'; WAITFOR DELAY '0:0:{n}'--", " AND SLEEP({n})"]
@@ -644,6 +654,8 @@ class Scanner:
         self.upload_active = bool(upload_active)
         self.coverage: dict[str, dict] = {}   # attack/check -> tested, findings, notes
         self.endpoints: dict[str, str] = {}   # backend endpoints found in HTML/JS -> where
+        # Active findings pass a deterministic differential gate first (scopeguard/verify.py).
+        self.verification = verify.Verification()
 
     def _cov(self, check: str, tested: int = 0, found: int = 0, note: str | None = None) -> None:
         c = self.coverage.setdefault(check, {"tested": 0, "findings": 0, "notes": []})
@@ -651,6 +663,24 @@ class Scanner:
         c["findings"] += found
         if note and len(c["notes"]) < 25:
             c["notes"].append(note)
+
+    def _verdict(self, check: str, url: str, name: str | None, reason: str | None) -> bool:
+        """Record the verification gate's verdict; a dropped finding gets a coverage note."""
+        ok = self.verification.decide(check, url, name, reason)
+        if not ok and reason is not None:
+            self._cov(check, note=f"dropped after verification (param {name}): {verify.REASONS[reason]}")
+        return ok
+
+    def _replay(self, base, params, name, make, seen) -> str | None:
+        """The same test with a fresh random marker must show the indicator again."""
+        value = make(verify.fresh_marker())
+        r = self._safe(self.client.get, self._inject(base, params, name, value))
+        return None if r and seen(r, value) else "not_reproduced"
+
+    def _control_shows(self, base, params, name, seen) -> bool:
+        """The parameter's harmless original value shows the indicator too (the page, not the payload)."""
+        r = self._safe(self.client.get, self._inject(base, params, name, params.get(name) or "1"))
+        return bool(r and seen(r))
 
     def _timed_get(self, url):
         t = time.monotonic()
@@ -1017,7 +1047,8 @@ class Scanner:
         # Host header injection via X-Forwarded-Host (request still goes to the target)
         hh = self._safe(self.client.get, root, {"X-Forwarded-Host": TEST_HOST})
         self._cov("Host header injection", tested=1)
-        if hh and (TEST_HOST in hh.headers.get("location", "") or TEST_HOST in hh.body[:20000]):
+        if hh and self._host_reflected(hh, TEST_HOST) and self._verdict(
+                "Host header injection", root, "X-Forwarded-Host", self._host_header_reason(root)):
             self._cov("Host header injection", found=1, note="X-Forwarded-Host reflected")
             self.f.add(source="dast_native", category=A05, severity="medium",
                        title="Host header injection (X-Forwarded-Host reflected)",
@@ -1025,6 +1056,18 @@ class Scanner:
                                    "poisoning and cache poisoning.", url=root,
                        evidence=f"X-Forwarded-Host: {TEST_HOST} reflected", cwe="CWE-644", confidence="medium",
                        recommendation="Build absolute URLs from a configured host, not request headers.")
+
+    @staticmethod
+    def _host_reflected(r, host) -> bool:
+        return host in r.headers.get("location", "") or host in r.body[:20000]
+
+    def _host_header_reason(self, root) -> str | None:
+        plain = self._safe(self.client.get, root)
+        if plain and self._host_reflected(plain, TEST_HOST):
+            return "control_matched"
+        fresh = f"{verify.fresh_marker()}.{TEST_HOST}"
+        again = self._safe(self.client.get, root, {"X-Forwarded-Host": fresh})
+        return None if again and self._host_reflected(again, fresh) else "not_reproduced"
 
     def _check_api_docs(self, junk_ok, junk_body):
         # API documentation (/docs, swagger, openapi, graphql consoles): accessible or not
@@ -1132,8 +1175,8 @@ class Scanner:
             same_as_base = abs(lt - lb) <= max(50, 0.03 * lb) + len(true_v)
             differs = f.status != t.status or abs(lt - lf) > max(50, 0.10 * max(lt, 1))
             if same_as_base and differs:
-                t2 = self._safe(self.client.get, self._inject(base, params, name, true_v))
-                if t2 and abs(len(t2.body) - lt) <= 10:
+                reason = self._boolean_reason(base, params, name, base_r, (true_v, lt), (false_v, lf))
+                if self._verdict("SQL injection (boolean-based)", base, name, reason):
                     self._cov("SQL injection (boolean-based)", found=1, note=f"param {name} at {base}")
                     self.f.add(source="dast_native", category=A03, severity="high",
                                title="Possible SQL injection (boolean-based)",
@@ -1145,6 +1188,23 @@ class Scanner:
                     return True
         return False
 
+    def _boolean_reason(self, base, params, name, base_r, true_case, false_case) -> str | None:
+        """Replay both conditions and the baseline: the true page must come back the same, the false
+        page different again, and the baseline must be stable (a page that changes on its own proves
+        nothing)."""
+        (true_v, lt), (false_v, lf) = true_case, false_case
+        t2 = self._safe(self.client.get, self._inject(base, params, name, true_v))
+        if not t2 or abs(len(t2.body) - lt) > 10:
+            return "not_reproduced"
+        f2 = self._safe(self.client.get, self._inject(base, params, name, false_v))
+        if not f2 or not (f2.status == base_r.status and verify.similar_length(len(f2.body), lf)
+                          or f2.status != base_r.status):
+            return "not_reproduced"
+        b2 = self._safe(self.client.get, self._inject(base, params, name, params.get(name) or "1"))
+        if not b2 or not verify.similar_length(len(b2.body), len(base_r.body)):
+            return "unstable_baseline"
+        return None
+
     def _time_based(self, base, params, name, payloads, check, title, cwe, rec) -> bool:
         v = params.get(name) or "1"
         _, t0 = self._timed_get(self._inject(base, params, name, v))
@@ -1155,7 +1215,10 @@ class Scanner:
                 continue
             _, t_zero = self._timed_get(self._inject(base, params, name, v + tpl.format(n=0)))
             _, t_again = self._timed_get(self._inject(base, params, name, v + tpl.format(n=SQL_SLEEP)))
-            if t_zero < t0 + 1.5 and t_again >= t0 + SQL_SLEEP - 0.5:
+            # control: the 0 s version is not slow; replay: the delay comes back
+            reason = ("control_matched" if t_zero >= t0 + 1.5 else
+                      "not_reproduced" if t_again < t0 + SQL_SLEEP - 0.5 else None)
+            if self._verdict(check, base, name, reason):
                 self._cov(check, found=1, note=f"param {name} at {base}: +{t1 - t0:.1f}s")
                 self.f.add(source="dast_native", category=A03, severity="high", title=title,
                            description=f"'{name}': a {SQL_SLEEP}s delay payload delayed the response twice, "
@@ -1180,7 +1243,11 @@ class Scanner:
         # reflected XSS (unencoded reflection of dangerous chars)
         r = self._safe(self.client.get, self._inject(base, params, name, xss_payload))
         self._cov("Cross-site scripting (reflected)", tested=1)
-        if r and r.is_html and xss_payload in r.body:
+        if r and r.is_html and xss_payload in r.body and self._verdict(
+                "Cross-site scripting (reflected)", base, name,
+                "inert_context" if not verify.reflected_live(r.body, xss_payload) else self._replay(
+                    base, params, name, lambda m: m + "\"'<zq>",
+                    lambda resp, v: resp.is_html and verify.reflected_live(resp.body, v))):
             self._cov("Cross-site scripting (reflected)", found=1, note=f"param {name} at {base}")
             self.f.add(source="dast_native", category=XSS, severity="medium",
                        title="Reflected input without output encoding (possible XSS)",
@@ -1193,7 +1260,10 @@ class Scanner:
         js_marker = f"sg{uuid.uuid4().hex[:6]}';sgq//"
         r = self._safe(self.client.get, self._inject(base, params, name, js_marker))
         self._cov("Cross-site scripting (script context)", tested=1)
-        if r and r.is_html and self._in_script(r.body, js_marker):
+        if r and r.is_html and self._in_script(r.body, js_marker) and self._verdict(
+                "Cross-site scripting (script context)", base, name, self._replay(
+                    base, params, name, lambda m: m + "';sgq//",
+                    lambda resp, v: resp.is_html and self._in_script(resp.body, v))):
             self._cov("Cross-site scripting (script context)", found=1, note=f"param {name} at {base}")
             self.f.add(source="dast_native", category=XSS, severity="high",
                        title="Reflected input inside a <script> block (possible XSS)",
@@ -1205,7 +1275,10 @@ class Scanner:
             js_url = f"javascript:sg{uuid.uuid4().hex[:6]}()"
             r = self._safe(self.client.get, self._inject(base, params, name, js_url))
             self._cov("Cross-site scripting (javascript: URL)", tested=1)
-            if r and r.is_html and re.search(r"(?:href|src|action)\s*=\s*[\"']?" + re.escape(js_url), r.body):
+            if r and r.is_html and self._js_url_in_link(r.body, js_url) and self._verdict(
+                    "Cross-site scripting (javascript: URL)", base, name, self._replay(
+                        base, params, name, lambda m: f"javascript:{m}()",
+                        lambda resp, v: resp.is_html and self._js_url_in_link(resp.body, v))):
                 self._cov("Cross-site scripting (javascript: URL)", found=1, note=f"param {name} at {base}")
                 self.f.add(source="dast_native", category=XSS, severity="medium",
                            title="javascript: URL accepted in a link (possible XSS)",
@@ -1213,11 +1286,31 @@ class Scanner:
                            url=base, evidence=f"param={name}", cwe="CWE-79", confidence="medium",
                            recommendation="Allow only http(s) URLs in links.")
 
+    @staticmethod
+    def _js_url_in_link(body: str, js_url: str) -> bool:
+        return bool(re.search(r"(?:href|src|action)\s*=\s*[\"']?" + re.escape(js_url), body))
+
+    def _ssti_reason(self, base, params, name) -> str | None:
+        """Control: the harmless value's page has no 49; replay: another product (7*191) is computed."""
+        if self._control_shows(base, params, name, lambda resp: SSTI_HIT.search(resp.body)):
+            return "control_matched"
+        payload, hit = verify.ssti_second(SSTI_PAYLOAD)
+        r = self._safe(self.client.get, self._inject(base, params, name, payload))
+        return None if r and hit in r.body and payload not in r.body else "not_reproduced"
+
+    def _crlf_reason(self, base, params, name) -> str | None:
+        """Control: no injected header without CR/LF; replay: a fresh header value comes back as sent."""
+        if self._control_shows(base, params, name, lambda resp: CRLF_HEADER in resp.headers):
+            return "control_matched"
+        return self._replay(base, params, name, lambda m: f"sg\r\n{CRLF_HEADER}: {m}",
+                            lambda resp, v: resp.headers.get(CRLF_HEADER, "").strip() == v.split(": ", 1)[1])
+
     def _ssti_crlf_checks(self, base, params, name):
         # server-side template injection
         r = self._safe(self.client.get, self._inject(base, params, name, SSTI_PAYLOAD))
         self._cov("Server-side template injection", tested=1)
-        if r and SSTI_HIT.search(r.body) and SSTI_PAYLOAD not in r.body:
+        if r and SSTI_HIT.search(r.body) and SSTI_PAYLOAD not in r.body and self._verdict(
+                "Server-side template injection", base, name, self._ssti_reason(base, params, name)):
             self._cov("Server-side template injection", found=1, note=f"param {name} at {base}")
             self.f.add(source="dast_native", category=A03, severity="high",
                        title="Server-side template injection",
@@ -1227,7 +1320,8 @@ class Scanner:
         # CRLF / response header injection
         r = self._safe(self.client.get, self._inject(base, params, name, f"sg\r\n{CRLF_HEADER}: sg1"))
         self._cov("CRLF / header injection", tested=1)
-        if r and CRLF_HEADER in r.headers:
+        if r and CRLF_HEADER in r.headers and self._verdict(
+                "CRLF / header injection", base, name, self._crlf_reason(base, params, name)):
             self._cov("CRLF / header injection", found=1, note=f"param {name} at {base}")
             self.f.add(source="dast_native", category=A03, severity="high",
                        title="CRLF injection (response header injection)",
@@ -1247,7 +1341,8 @@ class Scanner:
         sqli_found = False
         if r and base_r:
             hit = next((s for s in SQL_ERRORS if s in r.body.lower() and s not in base_r.body.lower()), None)
-            if hit:
+            if hit and self._verdict("SQL injection (error-based)", base, name,
+                                     self._sqli_error_reason(base, params, name, hit)):
                 sqli_found = True
                 self._cov("SQL injection (error-based)", found=1, note=f"param {name} at {base}")
                 self.f.add(source="dast_native", category=A03, severity="high",
@@ -1269,13 +1364,42 @@ class Scanner:
                              "Never pass input to a shell; use argument lists.")
         return timed_left
 
+    def _sqli_error_reason(self, base, params, name, hit) -> str | None:
+        """Replay: the quote gives the error again; control: the original value still does not."""
+        v = params.get(name) or "1"
+        again = self._safe(self.client.get, self._inject(base, params, name, v + "'"))
+        if not (again and hit in again.body.lower()):
+            return "not_reproduced"
+        if self._control_shows(base, params, name, lambda resp: hit in resp.body.lower()):
+            return "control_matched"
+        return None
+
+    def _redirect_reason(self, base, params, name) -> str | None:
+        """Control: the original value does not redirect off-site; replay: a fresh path is followed."""
+        def off_site(resp):
+            return 300 <= resp.status < 400 and up.urlparse(
+                resp.headers.get("location", "")).hostname == TEST_HOST
+        if self._control_shows(base, params, name, off_site):
+            return "control_matched"
+        return self._replay(base, params, name, lambda m: f"{TEST_ORIGIN}/{m}",
+                            lambda resp, v: off_site(resp) and up.urlparse(
+                                resp.headers.get("location", "")).path == up.urlparse(v).path)
+
+    def _traversal_reason(self, url, base, params, name) -> str | None:
+        """Control: the original value's file is not /etc/passwd; replay: the payload reads it again."""
+        if self._control_shows(base, params, name, lambda resp: PASSWD_RE.search(resp.body)):
+            return "control_matched"
+        again = self._safe(self.client.get, url)
+        return None if again and PASSWD_RE.search(again.body) else "not_reproduced"
+
     def _redirect_traversal_checks(self, base, params, name, lname):
         # open redirect
         if lname in REDIRECT_PARAMS:
             r = self._safe(self.client.get, self._inject(base, params, name, TEST_ORIGIN + "/x"))
             self._cov("Open redirect", tested=1)
             if r and 300 <= r.status < 400 and up.urlparse(
-                    r.headers.get("location", "")).hostname == "scopeguard.invalid":
+                    r.headers.get("location", "")).hostname == TEST_HOST and self._verdict(
+                    "Open redirect", base, name, self._redirect_reason(base, params, name)):
                 self._cov("Open redirect", found=1, note=f"param {name} at {base}")
                 self.f.add(source="dast_native", category=A01, severity="medium",
                            title="Open redirect", description=f"'{name}' controls the redirect target "
@@ -1289,9 +1413,11 @@ class Scanner:
             if self.cfg["variants"]:
                 payloads += ["..%2f..%2f..%2f..%2f..%2fetc%2fpasswd", "....//....//....//....//etc/passwd"]
             for pl in payloads:
-                r = self._safe(self.client.get, base + "?" + up.urlencode({**params, name: pl}, safe="%/."))
+                url = base + "?" + up.urlencode({**params, name: pl}, safe="%/.")
+                r = self._safe(self.client.get, url)
                 self._cov("Path traversal", tested=1)
-                if r and re.search(r"root:[x*]:0:0:", r.body):
+                if r and PASSWD_RE.search(r.body) and self._verdict(
+                        "Path traversal", base, name, self._traversal_reason(url, base, params, name)):
                     self._cov("Path traversal", found=1, note=f"param {name} at {base}")
                     self.f.add(source="dast_native", category=A01, severity="high",
                                title="Path traversal (local file disclosure)",
@@ -1326,30 +1452,45 @@ class Scanner:
                     if absu.startswith(("http://", "https://")):
                         self.endpoints.setdefault(absu, url.split(" ")[0])
             for url, code in blobs:
-                sm = _SOURCE_MAP.search(code[-2000:])  # the comment sits at the end of the file
-                if sm and not sm.group(1).startswith("data:"):
-                    self.f.add(source="python_sast", category=A05, severity="low",
-                               title="JavaScript source map published",
-                               description="The script points at a source map, which (if served) hands out the "
-                                           "original, unminified source with comments and file paths.",
-                               url=url.split(" ")[0], evidence=f"sourceMappingURL={_host_path(sm.group(1))[:120]}",
-                               cwe="CWE-540", confidence="medium",
-                               recommendation="Do not deploy .map files publicly (or restrict them to your "
-                                              "error-tracking service).")
-                for n, line in enumerate(code.splitlines(), 1):
-                    for rid, rx, sev, cat, desc, cwe in JS_RULES:
-                        if rx.search(line):
-                            ev = f"Line {n}: {line.strip()[:200]}"
-                            if rid in JS_SECRET_RULES:
-                                ev = f"Line {n}: <secret pattern {rid} matched; value redacted>"
-                            # '#L<n>' like the sandbox check's findings, so the same match on the
-                            # same line merges into one finding (dedupe.url_key keeps line anchors)
-                            self.f.add(source="python_sast", category=cat, severity=sev,
-                                       title=f"{rid}: potentially unsafe JavaScript pattern",
-                                       description=desc, url=f"{url.split(' ')[0]}#L{n}", evidence=ev, cwe=cwe,
-                                       confidence="medium",
-                                       recommendation=JS_RECOMMENDATIONS.get(
-                                           rid, "Review this pattern and remediate if it handles untrusted data."))
+                self._sast_code(url.split(" ")[0], code)
+
+    def _sast_code(self, url: str, code: str) -> None:
+        """One script's checks: a published source map, logging leaks, the JS_RULES patterns."""
+        sm = _SOURCE_MAP.search(code[-2000:])  # the comment sits at the end of the file
+        if sm and not sm.group(1).startswith("data:"):
+            self.f.add(source="python_sast", category=A05, severity="low",
+                       title="JavaScript source map published",
+                       description="The script points at a source map, which (if served) hands out the "
+                                   "original, unminified source with comments and file paths.",
+                       url=url, evidence=f"sourceMappingURL={_host_path(sm.group(1))[:120]}",
+                       cwe="CWE-540", confidence="medium",
+                       recommendation="Do not deploy .map files publicly (or restrict them to your "
+                                      "error-tracking service).")
+        # Logging leaks in the found code: console.* calls that print tokens/credentials,
+        # and debug logging left in production (scopeguard.logscan).
+        lib = jslibs.known_library(url, code)
+        if lib:  # a third-party library: its own internals are not the site's sinks; secrets still checked
+            self._cov("JavaScript libraries", tested=1, note=jslibs.note(url, lib))
+        for lf in () if lib else logscan.code_console_findings(code, url):
+            self.f.add(source=lf["source"], category=lf["category"], severity=lf["severity"],
+                       title=lf["title"], description=lf["description"], url=lf["url"],
+                       evidence=lf["evidence"], cwe=lf["cwe"], confidence=lf["confidence"],
+                       recommendation=lf["recommendation"])
+        for n, line in enumerate(code.splitlines(), 1):
+            for rid, rx, sev, cat, desc, cwe in JS_RULES:
+                if (lib and rid not in JS_SECRET_RULES) or not rx.search(line):
+                    continue
+                ev = f"Line {n}: {line.strip()[:200]}"
+                if rid in JS_SECRET_RULES:
+                    ev = f"Line {n}: <secret pattern {rid} matched; value redacted>"
+                # '#L<n>' like the sandbox check's findings, so the same match on the
+                # same line merges into one finding (dedupe.url_key keeps line anchors)
+                self.f.add(source="python_sast", category=cat, severity=sev,
+                           title=f"{rid}: potentially unsafe JavaScript pattern",
+                           description=desc, url=f"{url}#L{n}", evidence=ev, cwe=cwe,
+                           confidence="medium",
+                           recommendation=JS_RECOMMENDATIONS.get(
+                               rid, "Review this pattern and remediate if it handles untrusted data."))
 
     def _upload_forms(self):
         """Forms with a file input: (action_url, file_field, other_fields, accept, max_declared, status).
@@ -1566,6 +1707,11 @@ class Scanner:
         flag = self.client.rate_limit.red_flag()
         if flag:
             self.red_flags.append(flag)
+        v = self.verification
+        if v.checked:
+            self.coverage[verify.COVERAGE_CHECK] = {"tested": v.checked, "findings": v.confirmed,
+                                                    "notes": v.coverage_notes()[:25]}
+            self.red_flags.extend(v.red_flags())
         if self.client.dropped:
             self._cov("File downloads refused (body discarded unread)", tested=len(self.client.dropped))
             for url, why in self.client.dropped[:10]:
@@ -1586,6 +1732,7 @@ class Scanner:
             "started_at": getattr(self, "started_at", ""),
             "ended_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
             "attack_summary": self.coverage,
+            "verification": self.verification.as_dict(),
             "endpoints": sorted(self.endpoints),
             "profile": self.profile,
         }

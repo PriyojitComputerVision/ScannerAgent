@@ -34,6 +34,8 @@ from typing import Any, ClassVar
 # codestyle: PEP 8 coding standard (stdlib; imported here, so before the sandbox audit hook)
 from scopeguard import codestyle, gitignore
 from scopeguard.engine import A01, A02, A03, A05, A07, JS_RECOMMENDATIONS, JS_RULES, XSS
+from scopeguard.jslibs import known_library
+from scopeguard.jslibs import note as jslibs_note
 from scopeguard.limits import OOM_EXIT_CODE
 from scopeguard.textsafe import strip_hyperlinks
 
@@ -89,6 +91,7 @@ TEXT_NAMES = {"dockerfile", ".env", "makefile", "procfile", ".htaccess", ".npmrc
 PY_EXT = {".py", ".pyw"}
 JS_EXT = {".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".vue", ".svelte"}
 PHP_EXT = {".php", ".phtml"}
+JAVA_EXT = {".java"}
 TEMPLATE_EXT = {".html", ".htm", ".jinja", ".j2", ".twig", ".ejs", ".hbs", ".vue", ".svelte", ".php"}
 CODE_EXT = PY_EXT | JS_EXT | PHP_EXT | {".rb", ".go", ".java", ".kt", ".cs", ".scala", ".rs"}
 
@@ -161,6 +164,35 @@ BACKEND_RULES = [
         r"""(?:\bjwt\.(?:sign|encode)\s*\([^)\n]*,\s*['"](?P<v>[^'"\n]{4,})['"]|\b(?:SECRET_KEY|JWT_SECRET(?:_KEY)?)\s*=\s*['"](?P<v2>[^'"\n]{4,})['"])"""),
      "high", A02, "Hardcoded signing secret (JWT / session key).", "CWE-798",
      "Load the signing key from a secret store, make it long and random, and rotate it now.", None),
+
+    # ---- Java (JVM) specific
+    ("JAVA_RUNTIME_EXEC", re.compile(
+        r"""\b(?:Runtime\.getRuntime\(\)\.exec|new\s+ProcessBuilder)\s*\([^)\n]*(?:"\s*\+|\+\s*\w|getParameter)"""),
+     "high", A03, "OS command built from input and run (Runtime.exec / ProcessBuilder).", "CWE-78",
+     "Pass a fixed command and an argument list; never concatenate request input into a command.", JAVA_EXT),
+    ("JAVA_DESERIALIZE", re.compile(r"\bnew\s+ObjectInputStream\s*\(|\.readObject\s*\(\s*\)"), "high", A08,
+     "Java native deserialization (ObjectInputStream.readObject) can execute code.", "CWE-502",
+     "Do not deserialize untrusted data; use JSON with a schema, or an allow-list ObjectInputFilter.", JAVA_EXT),
+    ("JAVA_SQL_CONCAT", re.compile(
+        r"""\.(?:executeQuery|executeUpdate|execute|prepareStatement)\s*\(\s*(?:"[^"\n]*"\s*\+|\w+\s*\+\s*")"""),
+     "high", A03, "SQL built by string concatenation (JDBC) allows SQL injection.", "CWE-89",
+     "Use PreparedStatement with ? placeholders and bind parameters.", JAVA_EXT),
+    ("JAVA_XXE", re.compile(
+        r"""\b(?:DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXReader)\b[^;]*"""
+        r"""\.newInstance\s*\(|\bnew\s+SAXReader\s*\("""),
+     "medium", A05, "XML parser created without disabling external entities (possible XXE).", "CWE-611",
+     "Disable DOCTYPE/external entities (setFeature disallow-doctype-decl true, external entities false).",
+     JAVA_EXT),
+    ("JAVA_WEAK_HASH", re.compile(r"""MessageDigest\.getInstance\s*\(\s*"(?:MD5|SHA-?1)"""), "low", A02,
+     "MD5/SHA-1 are weak hashes.", "CWE-328",
+     "Use SHA-256+ for integrity and bcrypt/argon2/scrypt (or PBKDF2) for passwords.", JAVA_EXT),
+    ("JAVA_TRUST_ALL_CERTS", re.compile(
+        r"""checkServerTrusted\s*\([^)]*\)\s*(?:throws\s+[\w.]+\s*)?\{\s*\}|ALLOW_ALL_HOSTNAME_VERIFIER"""),
+     "high", A02, "TLS trust manager accepts every certificate (or hostname verification disabled).", "CWE-295",
+     "Validate the certificate chain and hostname; trust a private CA explicitly instead.", JAVA_EXT),
+    ("JAVA_PRINT_STACK_TRACE", re.compile(r"\.printStackTrace\s*\(\s*\)"), "low", A09,
+     "printStackTrace() can leak a stack trace to output/logs reachable by users.", "CWE-209",
+     "Log through the logging framework at the right level; return generic errors to clients.", JAVA_EXT),
 
     # ---- Cross-site scripting (server-rendered and framework escape hatches)
     ("XSS_REFLECTED_RESPONSE", re.compile(
@@ -750,7 +782,58 @@ FP_REASONS = {
     "string": "only inside a string, docstring or comment",
     "prose": "Markdown prose, not code",
     "placeholder": "placeholder value, not a real secret",
+    "mitigated": "the same file applies the documented mitigation (XXE features off, an ObjectInputFilter)",
 }
+
+# Java rules whose risk a mitigation elsewhere in the same file removes: a factory with external
+# entities / DOCTYPE turned off is not XXE; a stream with an ObjectInputFilter is filtered.
+_JAVA_MITIGATIONS = {
+    "JAVA_XXE": re.compile(r"disallow-doctype-decl|FEATURE_SECURE_PROCESSING|ACCESS_EXTERNAL_DTD|"
+                           r"external-general-entities|setExpandEntityReferences\s*\(\s*false|SUPPORT_DTD"),
+    "JAVA_DESERIALIZE": re.compile(r"ObjectInputFilter|setObjectInputFilter|ValidatingObjectInputStream|"
+                                   r"resolveClass\s*\("),
+}
+_JAVA_RULE_IDS = frozenset(r[0] for r in BACKEND_RULES if r[7] == JAVA_EXT)
+
+
+def _java_code_step(c: str, nxt: str) -> tuple[str, str, int]:
+    """(next state, text kept, characters used) for a character outside comments and literals."""
+    if c == "/" and nxt in "/*" and nxt:
+        return ("line" if nxt == "/" else "block"), "  ", 2
+    return {'"': "str", "'": "chr"}.get(c, "code"), c, 1
+
+
+def _java_literal_step(state: str, c: str, nxt: str) -> tuple[str, str, int]:
+    if c == "\\" and nxt:
+        return state, c + nxt, 2
+    ends = (state == "str" and c == '"') or (state == "chr" and c == "'") or c == "\n"
+    return ("code" if ends else state), c, 1
+
+
+def _java_comment_step(state: str, c: str, nxt: str) -> tuple[str, str, int]:
+    if state == "line":
+        return ("code", c, 1) if c == "\n" else (state, " ", 1)
+    if c == "*" and nxt == "/":
+        return "code", "  ", 2
+    return state, ("\n" if c == "\n" else " "), 1
+
+
+def java_code_view(text: str) -> list[str]:
+    """The lines of a Java (C-like) file with ``//`` and ``/* */`` comments blanked; string and char
+    literals are kept (rules such as JAVA_WEAK_HASH read them). Same line count and lengths."""
+    buf: list[str] = []
+    state, i, n = "code", 0, len(text)  # state: code | line | block | str | chr
+    while i < n:
+        c, nxt = text[i], text[i + 1] if i + 1 < n else ""
+        if state == "code":
+            state, kept, used = _java_code_step(c, nxt)
+        elif state in ("str", "chr"):
+            state, kept, used = _java_literal_step(state, c, nxt)
+        else:
+            state, kept, used = _java_comment_step(state, c, nxt)
+        buf.append(kept)
+        i += used
+    return "".join(buf).split("\n")
 
 
 def _line_rule_patterns() -> dict[str, list[re.Pattern]]:
@@ -764,12 +847,15 @@ def _line_rule_patterns() -> dict[str, list[re.Pattern]]:
 
 
 def _false_positive(f: dict, lines: list[str], view: list[str] | None, fenced: set[int] | None,
-                    literal: list[list[tuple[int, int]]] | None = None) -> str | None:
+                    literal: list[list[tuple[int, int]]] | None = None, whole: str = "") -> str | None:
     """Why a line-rule finding does not hold up against the source, or None when it does."""
     _, no = split_location(f.get("affected_url"))
     if not no or no > len(lines):
         return "line"
     rid = str(f.get("title", "")).split(":", 1)[0]
+    mitigation = _JAVA_MITIGATIONS.get(rid)
+    if mitigation is not None and mitigation.search(whole):
+        return "mitigated"
     raw = lines[no - 1][:5000]
     if fenced is not None and no not in fenced and rid not in _SECRET_RULE_IDS:
         return "prose"
@@ -796,8 +882,8 @@ def _only_placeholders(rid: str, patterns: list, raw: str) -> bool:
 def _rule_target(rid: str, line: str, code_view: list[str] | None, no: int) -> str:
     """The text a rule is matched on: Python call rules on the code view (strings / comments
     blanked), value rules without quoted text, every other rule on the line itself."""
-    if code_view is not None and rid in _PY_CODE_ONLY_RULES:
-        return code_view[no - 1][:5000]
+    if code_view is not None and (rid in _PY_CODE_ONLY_RULES or rid in _JAVA_RULE_IDS):
+        return code_view[no - 1][:5000] if no - 1 < len(code_view) else line
     if rid in _VALUE_RULES:
         return _without_quoted(line)
     return line
@@ -812,7 +898,7 @@ def verify_findings(res: Results, start: int, text: str, ext: str) -> None:
     if not any(id(f) in res._line_rule for f in new):
         return
     lines = text.splitlines()
-    view = python_code_view(text) if ext in PY_EXT else None
+    view = python_code_view(text) if ext in PY_EXT else java_code_view(text) if ext in JAVA_EXT else None
     literal = python_literal_spans(text) if ext in PY_EXT else None
     fenced = _fenced_lines(text) if ext in DOC_EXT else None
     kept = []
@@ -821,7 +907,7 @@ def verify_findings(res: Results, start: int, text: str, ext: str) -> None:
             kept.append(f)
             continue
         res.verification["checked"] += 1
-        reason = _false_positive(f, lines, view, fenced, literal)
+        reason = _false_positive(f, lines, view, fenced, literal, text)
         if reason is None:
             res.verification["verified"] += 1
             kept.append(f)
@@ -1258,7 +1344,10 @@ def _scan_site_file(res: Results, path: str, rel: str, url: str, kind: str, allo
     res.stats["site_files"] += 1
     where = url or f"site/{rel}"
     if kind == "js":
-        _scan_lines(res, text, source="sandbox_site", where=where, ext=".js", js=True, backend=False)
+        lib = known_library(url or rel, text)
+        if lib:  # third-party library (name + banner): only the secret rules, like the engine
+            res.notice("library", jslibs_note(url or rel, lib))
+        _scan_lines(res, text, source="sandbox_site", where=where, ext=".js", js=lib is None, backend=False)
         for m in _URL_IN_JS.finditer(text):
             _record_ref(res, "fetch", m.group(1), url, allowed)
         return
