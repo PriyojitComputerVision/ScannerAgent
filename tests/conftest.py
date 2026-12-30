@@ -99,7 +99,7 @@ if not os.environ.get("GOLDEN_LIVE"):
     _PROMPTS = _TMP_ROOT / "prompts"
     _PROMPTS.mkdir()
     for _name in ("run_summary", "executive_summary", "probe_plan_system", "golden_judge", "probe_context_summary",
-                  "sources_digest"):
+                  "sources_digest", "log_analysis_system"):
         (_PROMPTS / f"{_name}.md").write_text(f"stub {_name} prompt", encoding="utf-8")
     (_PROMPTS / "content_injection_reminder.md").write_text(
         "stub reminder {{start}} {{end}}", encoding="utf-8")

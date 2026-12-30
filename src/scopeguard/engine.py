@@ -24,7 +24,15 @@ import uuid
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 
-from scopeguard import bypass, challenge, contentpolicy, httpmethods, ratelimit, verify
+from scopeguard import (
+    bypass,
+    challenge,
+    contentpolicy,
+    httpmethods,
+    logscan,
+    ratelimit,
+    verify,
+)
 from scopeguard.textsafe import strip_hyperlinks
 
 # --------------------------------------------------------------------------
@@ -1453,6 +1461,13 @@ class Scanner:
                                cwe="CWE-540", confidence="medium",
                                recommendation="Do not deploy .map files publicly (or restrict them to your "
                                               "error-tracking service).")
+                # Logging leaks in the found code: console.* calls that print tokens/credentials,
+                # and debug logging left in production (scopeguard.logscan).
+                for lf in logscan.code_console_findings(code, url.split(" ")[0]):
+                    self.f.add(source=lf["source"], category=lf["category"], severity=lf["severity"],
+                               title=lf["title"], description=lf["description"], url=lf["url"],
+                               evidence=lf["evidence"], cwe=lf["cwe"], confidence=lf["confidence"],
+                               recommendation=lf["recommendation"])
                 for n, line in enumerate(code.splitlines(), 1):
                     for rid, rx, sev, cat, desc, cwe in JS_RULES:
                         if rx.search(line):
