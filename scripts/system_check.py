@@ -137,10 +137,14 @@ def check_prompts():
 @guarded("configuration", "API auth (JWT)")
 def check_auth():
     from pentest_agent import api_auth
-    from pentest_agent.config import settings
+    from pentest_agent.config import settings, unauthenticated_bind_problem
 
-    if not settings.auth_enabled:
-        record("configuration", "API auth (JWT)", WARN, "AUTH_ENABLED=false: the API accepts unauthenticated calls")
+    problem = unauthenticated_bind_problem(settings.auth_enabled, settings.ws_host)
+    if problem:
+        record("configuration", "API auth (JWT)", FAIL, problem)
+    elif not settings.auth_enabled:
+        record("configuration", "API auth (JWT)", WARN,
+               "AUTH_ENABLED=false: the API accepts unauthenticated calls (loopback only)")
     elif api_auth.keys_present():
         record("configuration", "API auth (JWT)", PASS, "enabled, signing keys present")
     else:
