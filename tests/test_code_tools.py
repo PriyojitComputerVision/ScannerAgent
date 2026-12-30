@@ -498,3 +498,11 @@ def test_codeql_finding_in_java_keeps_its_confidence():
     assert code_languages.mark_finding(base)["confidence"] == "high"
     assert code_languages.mark_finding(base)["description"].startswith("[Java, not Python: partial coverage]")
     assert code_languages.mark_finding({**base, "title": "SEMGREP_JAVA_X: y"})["confidence"] == "low"
+
+
+def test_codeql_py_launcher_problem_is_named_in_plain_words():
+    raw = ("[build-stderr] The `py` launcher is required for CodeQL to work on Windows.\n"
+           "A fatal error occurred: Exit status 4 from command: [runner.exe, cmd.exe, /C, autobuild.cmd]")
+    hint = code_tools.codeql_hint(RunResult(2, "", raw))
+    assert hint and "py launcher" in hint and "other languages are not affected" in hint
+    assert code_tools.codeql_hint(RunResult(2, "", "A fatal error occurred: no JVM")) is None

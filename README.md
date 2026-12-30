@@ -1194,7 +1194,11 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     Maven or Gradle) and `database analyze` with that language's bundled `security-extended` suite, with no
     pack downloads. A language that fails is named in the tool's detail; the others still count. Each result
     is one `CODEQL_<query>` finding (`CODEQL_PY_...`, `CODEQL_JS_...`, `CODEQL_JAVA_...`; in a Java or
-    JavaScript file it keeps CodeQL's confidence instead of the "partial coverage" low) at its file and line, with the query's CWE and
+    JavaScript file it keeps CodeQL's confidence instead of the "partial coverage" low). Checked with CodeQL
+    2.27.7 on a small Express app and a Java servlet: every planted bug was found at its line (JS command
+    injection, reflected XSS, open redirect; Java SQL injection, XSS), about 3 minutes for the three
+    languages. On Windows, CodeQL's Python extractor needs the `py` launcher (Python from python.org); without
+    it the scan note says so and the other languages still run. at its file and line, with the query's CWE and
     a severity from its security-severity score (9+ critical, 7+ high, 4+ medium, else low). Its JVM is
     bounded by `CODEQL_RAM_MB` (`--ram`), not by an OS memory cap; `CODEQL_TIMEOUT_SECONDS` per command.
   - Tool findings go through the same post-guardrail as the sandbox output (`code_guardrails.post_tools`)
@@ -1631,7 +1635,9 @@ jQuery, Bootstrap, React and other well-known libraries use `innerHTML`, `eval` 
 their own code. A script is treated as such a library (`src/scopeguard/jslibs.py`) only when **both** its file
 name (`jquery-3.7.1.min.js`) and its opening banner (`/*! jQuery v3.7.1 ...`) say so. It then gets only the
 secret rules, in the website scan and in the sandbox's site check alike, and the scan's coverage notes name
-it. The site's own bundle, or a file merely named like a library, keeps every check.
+it. The site's own bundle, or a file merely named like a library, keeps every check. On the BenchmarkPython
+web app this removed both jQuery findings (`JS_INNERHTML`, `JS_WEAK_RANDOM` in `jquery.min.js`); the one
+`JS_INNERHTML` in the app's own `testsuiteutils.js` stays.
 
 ### Finding verification: differential replay (from 0.3.34)
 

@@ -210,3 +210,17 @@ def test_each_part_records_the_decision_and_the_report_says_so(monkeypatch):
         assert part["llm"] == {"used": False, "why": "REPORT_SUBAGENTS_LLM=off"}
     assert "written without the model (REPORT_SUBAGENTS_LLM=off)" in "\n".join(
         report_tool.log_analysis_markdown(out["log_analysis"]))
+
+
+def test_get_scan_says_who_wrote_the_parts_and_what_the_safety_check_dropped():
+    from pentest_agent import scan_service
+    tests = {"files": [{"name": "test_ok.py", "content": "x = 1\n"}], "covers": 1, "summary": "s",
+             "rejected": ["test_bad.py: line 1: import of subprocess is not allowed", 7],
+             "llm": {"used": False, "why": "REPORT_SUBAGENTS_LLM=off"}}
+    view = scan_service.regression_tests_view(tests)
+    assert view["rejected"] == ["test_bad.py: line 1: import of subprocess is not allowed"]
+    assert view["llm"] == {"used": False, "why": "REPORT_SUBAGENTS_LLM=off"}
+    assert view["export"].startswith("scopeguard-tests export") and "content" not in str(view["files"])
+    logs = scan_service.log_analysis_view({"summary": "x", "issues": [], "llm": {"used": True, "why": "w"}})
+    assert logs["llm"] == {"used": True, "why": "w"}
+    assert scan_service.log_analysis_view({"summary": "x"})["llm"] == {"used": False, "why": None}
