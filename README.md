@@ -1682,6 +1682,19 @@ site's own pages, within `MAX_CRAWL_PAGES` and the scope check (paths only; a ha
 recon anywhere else). A code-only scan of a git repository is remembered under its link; an uploaded zip
 is not. `TARGET_MEMORY_ENABLED=false` turns it off.
 
+- **Where you see it:** the report section, the console's results ("Since the last scan of this site",
+  next to "Log analysis" and "Regression tests"), and for agents `get_scan.since_last_scan` (counts, up to
+  20 new and not-seen findings), `get_scan.log_analysis` and `get_scan.regression_tests` (file names; the
+  code is in report.md).
+- **Age limit:** scans older than `TARGET_MEMORY_RETENTION_DAYS` (90; 0 keeps them) are never compared
+  with or seeded from, and the server's retention round deletes them.
+- **Forgetting:** the console profile's **Scan memory** lists your sites, with Forget per site and Forget
+  every site (`GET` / `DELETE /api/memory[?site=]`, your own memory only). An operator can run
+  `pentest-auth memory list|forget --owner SUB [--site SITE | --all]`. Deleting a user account deletes
+  its memory too.
+- **Several processes:** the server, `scopeguard-mcp` and the CLI share one lock for the memory folder,
+  so two scans finishing at once both stay remembered.
+
 ## Custom probes (`tools/probe_runner.py`)
 
 The LLM (or, without one, a built-in default plan) picks up to 16 checks from a fixed list. Hand-written

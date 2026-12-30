@@ -9,6 +9,7 @@ from pentest_agent import target_memory as tm
 from pentest_agent.schemas import Finding
 from pentest_agent.tools import recon
 from tests.test_js_paths import site  # noqa: F401 - the local test site fixture
+from tests.test_web_ui import auth_on, bearer  # noqa: F401 - auth fixture and token helper
 
 
 def _state(url="https://www.shop.test/app", sub="user:alice", pages=()):
@@ -109,3 +110,97 @@ def test_remembered_pages_are_crawled_after_the_sites_own(site, monkeypatch):  #
     assert hits.index("/old-page.html") > hits.index("/help.html")  # after the site's own pages
     assert sum(h.count("other.test") for h in hits) == 0   # never out of scope
     assert update["memory_seeds"] == {"queued": 1, "crawled": 0}  # /help.html was already found; old page 404s
+
+
+# --------------------------------------------------------------------------- manage: list, forget, age, lock
+def test_sites_listed_and_forgotten_per_account():
+    tm.remember_scan(_state(sub="user:alice"), _report("s1", []))
+    tm.remember_scan(_state("https://blog.test/", sub="user:alice"), _report("s2", []))
+    tm.remember_scan(_state(sub="user:bob"), _report("s3", []))
+    assert {s["site"] for s in tm.sites_of("user:alice")} == {"https://shop.test", "https://blog.test"}
+    assert tm.forget("user:alice", "https://blog.test") is True
+    assert tm.forget("user:alice", "https://blog.test") is False
+    assert tm.forget_owner("user:alice") == 1
+    assert tm.sites_of("user:alice") == [] and len(tm.sites_of("user:bob")) == 1
+
+
+def test_old_scans_are_dropped_on_read_and_by_the_retention_round(monkeypatch):
+    monkeypatch.setattr(tm.settings, "target_memory_retention_days", 30)
+    state = _state()
+    old = json.loads(_report("old", []))
+    old["finished_at"] = "2020-01-01T00:00:00+00:00"
+    tm.remember_scan(state, json.dumps(old))
+    owner, key = tm.owner_of(state), tm.site_of(state)
+    assert tm.load(owner, key) == []                    # never compared with or seeded from
+    assert tm.prune_old() == {"files_removed": 1, "scans_removed": 1}
+    assert tm.sites_of(owner) == []
+
+
+def test_retention_zero_keeps_old_scans(monkeypatch):
+    monkeypatch.setattr(tm.settings, "target_memory_retention_days", 0)
+    state = _state()
+    old = json.loads(_report("old", []))
+    old["finished_at"] = "2020-01-01T00:00:00+00:00"
+    tm.remember_scan(state, json.dumps(old))
+    assert len(tm.load(tm.owner_of(state), tm.site_of(state))) == 1
+    assert tm.prune_old() == {"files_removed": 0, "scans_removed": 0}
+
+
+_WRITER = """
+import json, sys
+from pentest_agent import target_memory as tm
+for i in range(int(sys.argv[2])):
+    tm.remember("user:alice", "https://shop.test", {"session_id": f"{sys.argv[1]}-{i}",
+        "finished_at": "2099-01-01T00:00:00+00:00", "findings": [], "pages": []})
+"""
+
+
+def test_two_processes_writing_lose_no_scan(monkeypatch, tmp_path):
+    """The server and scopeguard-mcp may remember scans of one site at once: the file lock keeps every one."""
+    import os
+    import subprocess
+    import sys
+
+    monkeypatch.setattr(tm.settings, "target_memory_keep_scans", 100)
+    env = {**os.environ, "TARGET_MEMORY_DIR": str(tm.settings.target_memory_path()),
+           "TARGET_MEMORY_KEEP_SCANS": "100"}
+    procs = [subprocess.Popen([sys.executable, "-c", _WRITER, name, "15"], env=env) for name in ("a", "b")]
+    assert all(p.wait(timeout=120) == 0 for p in procs)
+    ids = {s["session_id"] for s in tm.load("user:alice", "https://shop.test")}
+    assert len(ids) == 30
+
+
+def test_deleting_an_account_forgets_its_memory(monkeypatch):
+    from pentest_agent import accounts
+
+    calls = []
+    monkeypatch.setattr(tm, "forget_owner", lambda owner: calls.append(owner) or 0)
+    accounts.create_user("carol", "a-long-Passw0rd!", roles=["scanner"], actor="cli")
+    accounts.delete_user("carol", actor="cli")
+    assert calls == ["user:carol"]
+
+
+def test_cli_lists_and_forgets(capsys):
+    from types import SimpleNamespace
+
+    tm.remember_scan(_state(sub="mcp"), _report("s1", []))
+    assert tm.cli(SimpleNamespace(memory_cmd="list", owner="mcp")) == 0
+    assert "https://shop.test  scans=1" in capsys.readouterr().out
+    assert tm.cli(SimpleNamespace(memory_cmd="forget", owner="mcp", site=None, all=False)) == 2
+    assert tm.cli(SimpleNamespace(memory_cmd="forget", owner="mcp", site="https://shop.test", all=False)) == 0
+    assert tm.sites_of("mcp") == []
+
+
+def test_api_lists_and_forgets_only_the_callers_memory(auth_on):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from pentest_agent.websocket_server import app
+
+    tm.remember_scan(_state(sub="alice"), _report("s1", []))
+    tm.remember_scan(_state(sub="bob"), _report("s2", []))
+    c = TestClient(app)
+    assert c.get("/api/memory").status_code == 401
+    r = c.get("/api/memory", headers=bearer(("viewer",)))
+    assert r.status_code == 200 and [s["site"] for s in r.json()["sites"]] == ["https://shop.test"]
+    assert c.delete("/api/memory?site=https://shop.test", headers=bearer(("viewer",))).json() == {"removed": 1}
+    assert tm.sites_of("alice") == [] and tm.sites_of("bob")  # bob's memory untouched
