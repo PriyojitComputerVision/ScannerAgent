@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.35-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.36-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -425,7 +425,7 @@ the version is bumped automatically:
    | Order | Step | What it checks |
    |---|---|---|
    | 1 | **Tests** (`tests.yml`, called) | ruff, the full pytest suite and `scopeguard --simulate` on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL, the golden dataset |
-   | 2 | **Docker image** (`docker.yml`, called) | builds the image (pytest runs inside it; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
+   | 2 | **Docker image** (`docker.yml`, called) | builds the image (no pytest inside it: the Tests job already ran the suite; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
    | 3 | **Release** (the jobs of `publish.yml`) | the release jobs below |
 
    A failed step stops the chain: no PyPI upload without passed tests and a working image, and the tests
