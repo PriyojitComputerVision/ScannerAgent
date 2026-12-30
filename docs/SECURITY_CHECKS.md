@@ -684,6 +684,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_k8s_shutdown.py` | Server exit closes the Kubernetes sandbox at once: running kubectl / kind / docker commands end, this server's Jobs and pods are deleted, a half-made kind cluster is removed, and the kind node is stopped when no other ScopeGuard server on this host uses it (no real cluster: commands are faked). |
 | `tests/test_live_feed.py` | Live follow: another tab (same account, or an admin) watches a console scan as it runs. |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
+| `tests/test_llm_key_pool.py` | LLM key pool: several keys per provider (KEY=key1,key2,... in .env + keys an admin added), used in order, the daily cap per key; a key's daily limit hands over to the next key. scopeguard.keypool is the standard-library core, usable on its own. |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
 | `tests/test_local_tls.py` | HTTPS for the local server (pentest_agent/local_tls.py): local CA, localhost certificate, clients. |

@@ -26,7 +26,9 @@ in the repository.
 **First start of the server** (`pentest-agent`, also after `pip install`): with no settings file in
 the folder, a terminal guide offers to create `.env` (or use / rename another file:
 `pentest-agent --env-file prod.env`, or `SCOPEGUARD_ENV_FILE`) and asks the LLM provider, its key
-(hidden) and the hosts agents may scan (`MCP_ALLOWED_TARGETS` / `A2A_ALLOWED_TARGETS`).
+(hidden) and the hosts agents may scan (`MCP_ALLOWED_TARGETS` / `A2A_ALLOWED_TARGETS`). Several keys
+of one provider go on one line (`OPENROUTER_API_KEY=key1,key2,key3`) and are used one after the other, the
+daily cap per key; an admin can add more in the console (Admin › LLM keys).
 `pentest-agent --setup` asks again; `--no-setup` never asks. The user runs these in their own terminal:
 never type an API key into the chat for them.
 

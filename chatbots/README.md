@@ -65,6 +65,10 @@ Copy `mcp_chatbot/.env.example` to `mcp_chatbot/.env` (gitignored).
   Every Groq / OpenRouter request (SDK retries too) counts against the scanner's daily caps
   `GROQ_DAILY_MAX_CALLS` (100) / `OPENROUTER_DAILY_MAX_CALLS` (50) (same SQLite counter,
   `mcp_chatbot/llm_quota.py`); past a cap the chat shows "call cap used up" until 00:00 UTC.
+  Several keys on one line of the main `.env` (`OPENROUTER_API_KEY=key1,key2,key3`, the same for
+  `GROQ_API_KEY`) are used one after the other, the cap per key (3 × 50 = 150 calls a day; a key listed
+  twice counts once): each request goes out with the first key that has calls left, and a key the
+  provider refused with its daily limit hands over to the next one on the SDK's retry.
 - **Groq | OpenRouter switch:** the page header has the same switch as the console, with the active
   provider's calls left today. One click switches the chat model (rebuilt on the other provider; the
   conversation is kept) and the scanner the UI started (its `/api/llm/provider`, with a short admin token

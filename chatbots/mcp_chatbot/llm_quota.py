@@ -18,6 +18,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import logging
+import re
 import sqlite3
 import threading
 import time
@@ -290,19 +291,97 @@ def used(path: Path, provider: str, kid: str = "") -> int:
     return _with_db(path, False, lambda con: _calls(con, provider, kid))
 
 
-def http_clients(path: Path, provider: str, cap: int, api_key: str = "") -> tuple:
-    """A sync and an async httpx client that count every request before sending it."""
+# --------------------------------------------------------------------------- key pool
+# Several keys per provider (the scanner's pentest_agent/llm_keys.py; the same order and ids):
+# OPENROUTER_API_KEY=key1,key2,... / GROQ_API_KEY=key1,key2,... in the repo's main .env. The cap is per key; each
+# request is counted on, and sent with, the first key with calls left; a key the provider refused with
+# its daily limit is spent for the rest of the day (with a cap: in the shared counter; without one: here).
+_PLACEHOLDER = re.compile(r"^(test-key.*|your_.*|changeme|xxx+|<.*>)$", re.IGNORECASE)
+_SPENT: set[tuple[str, str, str]] = set()
+
+
+def pool_from(env: dict, provider: str) -> list[str]:
+    """The keys of ``GROQ_API_KEY`` / ``OPENROUTER_API_KEY`` (``key1,key2,...``), in order, each once."""
+    keys: list[str] = []
+    for key in re.split(r"[,;\s]+", str(env.get(f"{provider.upper()}_API_KEY") or "")):
+        if key and not _PLACEHOLDER.match(key) and key not in keys:
+            keys.append(key)
+    return keys
+
+
+def reserve_pool(path: Path, provider: str, cap: int, kids: list[str]) -> int:
+    """Count one request on the first key of ``kids`` with calls left; returns its index."""
+    today = _today()
+
+    def take(con: _Conn) -> int:
+        calls = [_calls(con, provider, k) for k in kids]
+        for i, (n, kid) in enumerate(zip(calls, kids, strict=True)):
+            if (today, provider, kid) not in _SPENT and (cap <= 0 or n < cap):
+                con.run("drop_old_keys", (today,))
+                con.run("store", (today, provider, kid, n + 1))
+                con.run("count_via", (today, provider, VIA))
+                return i
+        raise QuotaExhausted(f"{LABELS[provider]} daily cap reached: {sum(calls)}/{cap * len(kids)} calls today "
+                             f"({len(kids)} key(s), {SETTING[provider]} = {cap} each, in the repo's .env); resets "
+                             "at 00:00 UTC" if cap > 0 else
+                             f"every {LABELS[provider]} key reported its daily limit today; resets at 00:00 UTC")
+
+    return _with_db(path, True, take)
+
+
+def mark_spent(path: Path, provider: str, cap: int, kid: str) -> None:
+    today = _today()
+    _SPENT.add((today, provider, kid))
+    if cap > 0:
+        _with_db(path, True, lambda con: con.run("store", (today, provider, kid, max(_calls(con, provider, kid), cap))))
+
+
+def used_pool(path: Path, provider: str, kids: list[str]) -> int:
+    return _with_db(path, False, lambda con: sum(_calls(con, provider, k) for k in kids))
+
+
+def _daily_limit_text(text: str) -> bool:
+    return "(TPD)" in text or "(RPD)" in text or "per-day" in text.lower()
+
+
+def http_clients(path: Path, provider: str, cap: int, api_key: str | list[str] = "") -> tuple:
+    """A sync and an async httpx client that count every request before sending it and send it with the
+    pool's chosen key (``api_key``: one key or the pool, in order)."""
     import httpx
 
-    kid = key_id(api_key)
+    keys = [api_key] if isinstance(api_key, str) else list(api_key)
+    kids = [key_id(k) for k in keys] or [""]
+
+    def pick(request) -> None:
+        index = reserve_pool(path, provider, cap, kids)
+        if keys:
+            request.headers["Authorization"] = f"Bearer {keys[index]}"
+        request.extensions["sg_key_index"] = index
+
+    def spent(response, body: bytes) -> None:
+        index = response.request.extensions.get("sg_key_index")
+        if response.status_code == 429 and index is not None and _daily_limit_text(body[:4000].decode("utf-8", "replace")):
+            mark_spent(path, provider, cap, kids[index])
+            log.warning("%s key %d reached its daily limit; the next key of the pool takes over.", LABELS[provider],
+                        index + 1)
 
     def hook(request) -> None:
-        reserve(path, provider, cap, kid)
+        pick(request)
+
+    def rhook(response) -> None:
+        if response.status_code == 429:
+            spent(response, response.read())
 
     async def ahook(request) -> None:
         import asyncio
 
-        await asyncio.to_thread(reserve, path, provider, cap, kid)  # a database round trip: off the event loop
+        await asyncio.to_thread(pick, request)  # a database round trip: off the event loop
 
-    return (httpx.Client(event_hooks={"request": [hook]}),
-            httpx.AsyncClient(event_hooks={"request": [ahook]}))
+    async def arhook(response) -> None:
+        import asyncio
+
+        if response.status_code == 429:
+            await asyncio.to_thread(spent, response, await response.aread())
+
+    return (httpx.Client(event_hooks={"request": [hook], "response": [rhook]}),
+            httpx.AsyncClient(event_hooks={"request": [ahook], "response": [arhook]}))

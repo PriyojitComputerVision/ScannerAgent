@@ -45,3 +45,13 @@ def _fresh_tenancy():
     sc.reset_tenancy()
     yield
     sc.reset_tenancy()
+
+
+@pytest.fixture(autouse=True)
+def _no_spent_keys():
+    """Keys marked spent (a provider's daily limit) are forgotten between tests."""
+    import llm_quota
+
+    llm_quota._SPENT.clear()
+    yield
+    llm_quota._SPENT.clear()

@@ -241,6 +241,10 @@ def _clear_ttl_caches():
     from pentest_agent import llm_quota
 
     llm_quota.reset()
+    from pentest_agent import llm_keys
+
+    llm_keys.invalidate()
+    llm_keys.clear()
     from pentest_agent import llm as _llm
 
     _llm.reset_summary_spacing()

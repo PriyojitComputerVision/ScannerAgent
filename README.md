@@ -375,6 +375,45 @@ counted, also for a provider without a cap, and once more per entry point (`ws` 
 `chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
 `scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
 
+**Several API keys per provider (key pool, from 0.3.36)**: put them on one line, separated by commas:
+
+```
+OPENROUTER_API_KEY=key1,key2,key3
+GROQ_API_KEY=key1,key2
+```
+
+The keys are used one after the other: key 1 serves every request until its daily cap (the
+`*_DAILY_MAX_CALLS` value is **per key**) or the provider's own daily limit, then key 2 picks up from there, and
+so on, so 3 OpenRouter keys at 50 give 150 calls a day. When the provider answers a request with its daily limit
+("free-models-per-day", Groq TPD/RPD), that key is marked spent and the same request is sent again at once with
+the next key; the daily cooldown starts only when every key is spent. One `.env` holds both providers' keys:
+switching the provider (console switch, `LLM_PROVIDER`) switches the pool. Admins can add more keys in the
+console (**Admin › LLM keys**): each key is checked with a real call first, stored encrypted in the account
+store (`sg_server_llm_keys`, closed to the Data API roles) and used after the `.env` keys; the tab shows every
+key's hint, today's calls, the limit and which key is in use now. Keys are never shown, logged or returned,
+only hints such as `sk-...wxyz`. The chatbot reads the same line from the main `.env` and uses its keys the same
+way. Users' own keys (Account › My LLM key) stay single keys and are not part of the pool.
+
+**`scopeguard.keypool` as a library** (standard library only; ships with `pip install pentest-agent`):
+
+```python
+# .env:  OPENROUTER_API_KEY=key1,key2,key3
+from scopeguard.keypool import KeyPool
+
+pool = KeyPool.from_env("OPENROUTER", daily_cap=50, path="llm-calls.db")   # 150 calls a day
+
+answer = pool.call(lambda key: send_request(key),                    # your own request code
+                   is_daily_limit=lambda exc: "per-day" in str(exc)) # next key on a daily-limit error
+
+key = pool.acquire()        # or by hand: the next key, one call counted on it
+pool.mark_spent(key)        # the provider said this key is used up today
+print(pool.status())        # hints and counts per key, never a key
+```
+
+`KeyPool(keys, daily_cap=0, path=None, name="default")` takes any list of keys; the counts live per key
+fingerprint and UTC day in the SQLite file `path` (shared by every process that opens it) or in memory.
+`python -m scopeguard.keypool OPENROUTER --cap 50 --db llm-calls.db` prints today's use per key.
+
 **Automatic OpenRouter model switching** (`OPENROUTER_FALLBACK_MODELS`, comma-separated, each optionally
 `model=max_tokens`): when the main model fails on the provider's side (an upstream error such as NVIDIA's
 "DEGRADED function cannot be invoked", a removed model, an upstream rate limit, 502/503/504), the same request
