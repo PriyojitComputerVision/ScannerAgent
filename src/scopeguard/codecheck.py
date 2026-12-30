@@ -34,6 +34,8 @@ from typing import Any, ClassVar
 # codestyle: PEP 8 coding standard (stdlib; imported here, so before the sandbox audit hook)
 from scopeguard import codestyle, gitignore
 from scopeguard.engine import A01, A02, A03, A05, A07, JS_RECOMMENDATIONS, JS_RULES, XSS
+from scopeguard.jslibs import known_library
+from scopeguard.jslibs import note as jslibs_note
 from scopeguard.limits import OOM_EXIT_CODE
 from scopeguard.textsafe import strip_hyperlinks
 
@@ -1342,7 +1344,10 @@ def _scan_site_file(res: Results, path: str, rel: str, url: str, kind: str, allo
     res.stats["site_files"] += 1
     where = url or f"site/{rel}"
     if kind == "js":
-        _scan_lines(res, text, source="sandbox_site", where=where, ext=".js", js=True, backend=False)
+        lib = known_library(url or rel, text)
+        if lib:  # third-party library (name + banner): only the secret rules, like the engine
+            res.notice("library", jslibs_note(url or rel, lib))
+        _scan_lines(res, text, source="sandbox_site", where=where, ext=".js", js=lib is None, backend=False)
         for m in _URL_IN_JS.finditer(text):
             _record_ref(res, "fetch", m.group(1), url, allowed)
         return

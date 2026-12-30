@@ -7,6 +7,7 @@ import datetime as dt
 import json
 
 from pentest_agent import browser_analysis, report_subagents
+from pentest_agent.config import settings
 from pentest_agent.schemas import FinalReport, Finding
 from pentest_agent.tools import report_tool
 from scopeguard import logscan
@@ -158,3 +159,54 @@ def test_get_scan_shows_the_comparison_log_analysis_and_tests_bounded_and_clean(
     assert extras["log_analysis"]["summary"].startswith("<<<UNTRUSTED")  # model text over site data
     tests = extras["regression_tests"]
     assert tests["files"] == ["test_scan.py"] and tests["never_run"] is True and "content" not in tests
+
+
+# ---------------------------------------------------------------- REPORT_SUBAGENTS_LLM (auto | on | off)
+def _llm_on(monkeypatch, *, left, own=False, off_reason=None):
+    from pentest_agent import llm, llm_quota
+    monkeypatch.setattr(llm, "llm_off_reason", lambda: off_reason)
+    monkeypatch.setattr(llm, "using_own_key", lambda: own)
+    monkeypatch.setattr(llm_quota, "remaining", lambda provider=None: left)
+
+
+def test_auto_uses_the_model_only_while_the_daily_cap_keeps_a_reserve(monkeypatch):
+    from pentest_agent import report_subagents as rs
+    monkeypatch.setattr(settings, "report_subagents_llm", "auto")
+    monkeypatch.setattr(settings, "report_subagents_reserve_calls", 20)
+    _llm_on(monkeypatch, left=100)
+    assert rs.llm_decision(2)[0] is True
+    _llm_on(monkeypatch, left=27)  # 20 kept + 2 parts x 4 = 28 needed
+    use, why = rs.llm_decision(2)
+    assert use is False and "27 call(s) left" in why and "REPORT_SUBAGENTS_RESERVE_CALLS" in why
+    _llm_on(monkeypatch, left=None)  # an uncapped provider
+    assert rs.llm_decision(2)[0] is True
+    _llm_on(monkeypatch, left=0, own=True)  # a user's own key is not the server's cap
+    assert rs.llm_decision(2) == (True, "the scan's LLM (your own key)")
+
+
+def test_no_llm_scan_and_off_never_use_the_model(monkeypatch):
+    from pentest_agent import report_subagents as rs
+    for mode in ("auto", "on"):
+        monkeypatch.setattr(settings, "report_subagents_llm", mode)
+        _llm_on(monkeypatch, left=1000, off_reason="this scan asked for no LLM")
+        assert rs.llm_decision(2) == (False, "no LLM for this scan (this scan asked for no LLM)")
+    monkeypatch.setattr(settings, "report_subagents_llm", "off")
+    _llm_on(monkeypatch, left=1000)
+    assert rs.llm_decision(2) == (False, "REPORT_SUBAGENTS_LLM=off")
+    monkeypatch.setattr(settings, "report_subagents_llm", "on")
+    _llm_on(monkeypatch, left=0)  # on ignores the reserve (the cap itself still stops calls)
+    assert rs.llm_decision(2)[0] is True
+
+
+def test_each_part_records_the_decision_and_the_report_says_so(monkeypatch):
+    from pentest_agent import report_subagents as rs
+    from pentest_agent.tools import report_tool
+    monkeypatch.setattr(settings, "report_subagents_llm", "off")
+    f = Finding.model_validate({"source": "log_analysis", "category": "A09:2021-Security Logging and Monitoring Failures",
+                                "severity": "medium", "title": next(iter(logscan.TITLES)),
+                                "description": "d", "affected_url": "https://shop.test/app.js#L3"})
+    out = rs.run([f], "https://shop.test/")
+    for part in out.values():
+        assert part["llm"] == {"used": False, "why": "REPORT_SUBAGENTS_LLM=off"}
+    assert "written without the model (REPORT_SUBAGENTS_LLM=off)" in "\n".join(
+        report_tool.log_analysis_markdown(out["log_analysis"]))

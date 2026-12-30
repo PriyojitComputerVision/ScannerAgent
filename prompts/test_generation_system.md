@@ -15,8 +15,13 @@ Rules:
 - Use `httpx` or `requests` with GET/HEAD only, mark network tests `@pytest.mark.integration`, and
   read the target base URL from an environment variable so no host is hard-coded.
 - Never put a real secret, token or credential in a test. Use obvious placeholders.
-- Call the `check_python_syntax` tool on each file you write and fix it until it parses. Do not claim
-  a file is valid without checking it.
+- Imports: only `pytest`, `httpx` or `requests`, `os` (for `os.environ` / `os.getenv` only), `re`,
+  `json`, `urllib.parse`, `typing`, `base64`, `html`, `http.cookies`, `datetime`. No `eval`, `exec`,
+  `open`, `getattr`, no dunder attributes, no code that runs at import (only definitions and constants
+  at module level), and no URL of any host other than the target's.
+- Call the `check_python_syntax` tool on each file you write and fix it until it reports ok: it checks
+  the syntax and the rules above. A file that fails the check is dropped. Do not claim a file is valid
+  without checking it.
 
 Return the structured result: a short `summary` and one or more `files`, each with a `name`
 (ending in `.py`, starting with `test_`) and valid Python `content`.

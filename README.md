@@ -1146,7 +1146,7 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
   **semgrep** (the local rules in `src/pentest_agent/semgrep/`: `python.yml`, and from 0.3.34 `javascript.yml`
   for JavaScript / TypeScript / JSX / TSX and `java.yml` for Java, each run only when such files are in the
   upload), **CodeQL** (opt-in, the
-  `python-security-extended` queries), **pip-audit** (known vulnerabilities in the dependency versions) and the
+  `security-extended` data-flow queries for Python and, from 0.3.34, JavaScript / TypeScript and Java), **pip-audit** (known vulnerabilities in the dependency versions) and the
   built-in **pytest** check (below). The other tools need third-party packages that the code sandbox (stock
   image, no network) cannot hold, so each runs as a child process on the server: the upload is unpacked
   by an isolated child with the sandbox's archive checks (`scopeguard/tools_extract.py`); the Python
@@ -1183,14 +1183,18 @@ reported as a note. A cluster that is reachable but unsafe (NetworkPolicy not en
     the JWT `none` algorithm, CSRF switched off and insecure cookie flags. Built bundles (`*.min.js`,
     hashed `assets/` files, `dist/`, `vendor/`, `node_modules/`, and any JavaScript file with 1000-character
     lines) are left out: their source is what is analysed. These languages stay marked "not Python, partial
-    coverage": there is still no taint or type analysis for them.
+    coverage" unless CodeQL runs: semgrep and the line rules find patterns, CodeQL (below) adds data-flow
+    (taint) analysis for both.
   - **CodeQL** is **opt-in**: add `codeql` to `CODE_TOOLS`. The CodeQL CLI is free only for open-source code
     and academic research; analysing private or commercial code needs a GitHub Advanced Security licence, so
     turn it on only for code you may analyse with it. Unpack the CodeQL bundle (CLI + query packs, from
     github.com/github/codeql-action/releases) and put `codeql` on PATH or set `CODEQL_BIN`. The step runs
-    `codeql database create --language=python` on the unpacked upload (static extraction: nothing is built,
-    installed or run) and `database analyze` with the bundled `python-security-extended` suite, with no pack
-    downloads. Each result is one `CODEQL_PY_<query>` finding at its file and line, with the query's CWE and
+    one `codeql database create --build-mode=none` per language in the upload (`python`,
+    `javascript-typescript`, `java`; static extraction: nothing is built, installed or run, Java without
+    Maven or Gradle) and `database analyze` with that language's bundled `security-extended` suite, with no
+    pack downloads. A language that fails is named in the tool's detail; the others still count. Each result
+    is one `CODEQL_<query>` finding (`CODEQL_PY_...`, `CODEQL_JS_...`, `CODEQL_JAVA_...`; in a Java or
+    JavaScript file it keeps CodeQL's confidence instead of the "partial coverage" low) at its file and line, with the query's CWE and
     a severity from its security-severity score (9+ critical, 7+ high, 4+ medium, else low). Its JVM is
     bounded by `CODEQL_RAM_MB` (`--ram`), not by an OS memory cap; `CODEQL_TIMEOUT_SECONDS` per command.
   - Tool findings go through the same post-guardrail as the sandbox output (`code_guardrails.post_tools`)
@@ -1621,6 +1625,14 @@ source maps, secrets and API tokens...).
 
 `quick` = passive only. `standard` = + active checks. `aggressive`/`auth_deep` = more targets + payload variants.
 
+### Third-party JavaScript libraries (from 0.3.34)
+
+jQuery, Bootstrap, React and other well-known libraries use `innerHTML`, `eval` or `document.write` inside
+their own code. A script is treated as such a library (`src/scopeguard/jslibs.py`) only when **both** its file
+name (`jquery-3.7.1.min.js`) and its opening banner (`/*! jQuery v3.7.1 ...`) say so. It then gets only the
+secret rules, in the website scan and in the sandbox's site check alike, and the scan's coverage notes name
+it. The site's own bundle, or a file merely named like a library, keeps every check.
+
 ### Finding verification: differential replay (from 0.3.34)
 
 Checked on a live site: on the OWASP BenchmarkPython web app (1244 pages, run locally), 0.3.34 reports
@@ -1677,9 +1689,26 @@ URL, GET/HEAD only, `-m integration`).
 Both run in every scan's report step (`pentest_agent/report_subagents.py`): the report gets a **Log
 analysis** section over the scan's logging findings and a **Regression tests (generated, not run)** section
 with the pytest files for the most severe findings (report.md, report.json; a one-line row in every other
-format). They are deterministic unless `REPORT_SUBAGENTS_USE_LLM=true`; model text goes through the same
-output guard as the summary, and a failing sub-agent leaves its section empty, never the report.
+format). `REPORT_SUBAGENTS_LLM` decides whether they ask the scan's LLM: `auto` (default) when the scan may
+use one and the daily cap still leaves `REPORT_SUBAGENTS_RESERVE_CALLS` (20) calls for the next scans (your
+own key or an uncapped provider always qualifies), `on` whenever the scan may, `off` never (deterministic).
+Each section's `llm` entry says which it was and why. Model text goes through the same output guard as the
+summary, and a failing sub-agent leaves its section empty, never the report.
 `REPORT_REGRESSION_TESTS=false` turns the tests off.
+
+Every generated test file passes a static safety check before it reaches a report
+(`subagents/test_safety.py`, `ast` only, nothing imported or run): imports only from pytest, httpx /
+requests and a few pure-stdlib modules, `os` only for environment variables, GET / HEAD / OPTIONS only, no
+`eval` / `exec` / `open` / dunder attributes, nothing run at import, and no URL of a host other than the
+target's. A file that fails is dropped (listed in the report), and the agent's own check tool applies the
+same rules, so the model can fix a file first. ScopeGuard still never runs them; copy them out and run them
+yourself:
+
+```bash
+scopeguard-tests list   data/reports/<scan>
+scopeguard-tests export data/reports/<scan> --out tests/scopeguard   # re-checked; --force overwrites
+SCOPEGUARD_TARGET=https://your.site pytest -m integration tests/scopeguard
+```
 
 ### Memory per target (from 0.3.34)
 
@@ -2084,6 +2113,7 @@ pentest-auth users create-admin            # or create an admin yourself (user n
 scopeguard-mcp --print-config              # MCP client config for this install
 scopeguard-files list                      # the bundled prompts, k8s manifests and golden dataset
 scopeguard-pycheck                         # is this Python supported? (exit 1 = not)
+scopeguard-tests export data/reports/<scan> --out tests/scopeguard   # a report's generated tests (never run by ScopeGuard)
 ```
 
 When a newer release is on PyPI, these commands say so in the terminal (a framed box with the new

@@ -656,6 +656,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_hitl_auth.py` | SSO / MFA sign-in with a human in the loop (LangGraph interrupt). |
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
 | `tests/test_java_rules.py` | Java (JVM) source rules in the code SAST (scopeguard.codecheck BACKEND_RULES, JAVA_EXT). |
+| `tests/test_js_libraries.py` | Third-party JavaScript libraries served by a site (scopeguard/jslibs.py). |
 | `tests/test_js_paths.py` | Pages named only inside the site's own JavaScript are crawled too (scopeguard.jspaths + recon). Local server only; scripts are read, never executed, and never counted as pages. |
 | `tests/test_js_secret_precision.py` | A client-side secret is reported once and only when it looks like one: an event table entry such as access_token: "access_token" (Supabase realtime) is a name, not a secret; the DAST engine's JS check and the sandbox check name the same rule on the same line, which dedupe merges into one finding. |
 | `tests/test_k8s_sandbox.py` | Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally. |
@@ -685,6 +686,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_quiet_errors.py` | Expected failures are reported in plain words, not as tracebacks or cut-off tool output. |
 | `tests/test_rate_limit.py` | HTTP 429 handling: target links (engine + httpx transport), LLM retries, backend limits. |
 | `tests/test_recon_helpers.py` | Recon / crawl helpers: link extraction, scope filtering, discovery. |
+| `tests/test_regression_export.py` | scopeguard-tests: copies a report's generated tests out for the operator; never runs them. |
 | `tests/test_report_access.py` | Who may read a saved report (pentest_agent/report_access.py). |
 | `tests/test_report_downloads.py` | Report downloads are named after the session id / report folder, not report.*. |
 | `tests/test_report_retention.py` | Old and checkpoint-less report folders are deleted with the checkpoint cleanup, and audited. |
@@ -703,6 +705,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_system_trust_store.py` | SYSTEM_TRUST_STORE: TLS client verification against the OS trust store (truststore), for company laptops whose SSL-inspection root certificate is only in the operating system's store. Server-side TLS (uvicorn's HTTPS) must keep working: only client contexts change. |
 | `tests/test_target_memory.py` | Memory per target (pentest_agent/target_memory.py): kept per account and site, compared with the next scan (new / still open / not seen, never "fixed"), and the pages it remembers seed recon after the site's own pages, within the scope check and the page budget. |
 | `tests/test_test_generator.py` | Test-generator sub-agent (create_agent + prompt + read-only syntax tool). Nothing is executed. |
+| `tests/test_test_safety.py` | Generated pytest files pass a static safety check before they reach a report (ast only, never run). |
 | `tests/test_textsafe.py` | Hyperlinks are removed from all text read from scanned websites. |
 | `tests/test_tool_authz.py` | RBAC + ABAC at every tool invocation (pentest_agent/tool_authz.py): graph tools, MCP tools, A2A. |
 | `tests/test_tracing.py` | LangSmith tracing: enable/disable logic and secret redaction of uploaded runs. |

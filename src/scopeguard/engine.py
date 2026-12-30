@@ -29,6 +29,7 @@ from scopeguard import (
     challenge,
     contentpolicy,
     httpmethods,
+    jslibs,
     logscan,
     ratelimit,
     verify,
@@ -1467,14 +1468,17 @@ class Scanner:
                                       "error-tracking service).")
         # Logging leaks in the found code: console.* calls that print tokens/credentials,
         # and debug logging left in production (scopeguard.logscan).
-        for lf in logscan.code_console_findings(code, url):
+        lib = jslibs.known_library(url, code)
+        if lib:  # a third-party library: its own internals are not the site's sinks; secrets still checked
+            self._cov("JavaScript libraries", tested=1, note=jslibs.note(url, lib))
+        for lf in () if lib else logscan.code_console_findings(code, url):
             self.f.add(source=lf["source"], category=lf["category"], severity=lf["severity"],
                        title=lf["title"], description=lf["description"], url=lf["url"],
                        evidence=lf["evidence"], cwe=lf["cwe"], confidence=lf["confidence"],
                        recommendation=lf["recommendation"])
         for n, line in enumerate(code.splitlines(), 1):
             for rid, rx, sev, cat, desc, cwe in JS_RULES:
-                if not rx.search(line):
+                if (lib and rid not in JS_SECRET_RULES) or not rx.search(line):
                     continue
                 ev = f"Line {n}: {line.strip()[:200]}"
                 if rid in JS_SECRET_RULES:
