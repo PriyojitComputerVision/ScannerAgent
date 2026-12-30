@@ -5,3 +5,5 @@ Dockerfile text eol=lf
 # files GitHub serves byte for byte (the code SAST compares bundles with their source by SHA-256).
 .claude/skills/** text eol=lf
 skills/*.skill binary
+# Git hooks run under sh: LF endings, or "#!/bin/sh\r" breaks them.
+.githooks/* text eol=lf

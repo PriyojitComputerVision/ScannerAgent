@@ -2309,7 +2309,7 @@ repository lists every funding link, from `.github/FUNDING.yml`).
 request:
 
 ```bash
-git config core.hooksPath .githooks          # once per clone: enables .githooks/pre-push
+git config core.hooksPath .githooks          # once per clone: enables pre-commit, commit-msg, pre-push
 git switch -c fix/something
 git push -u origin fix/something             # then open the pull request on GitHub
 ```
@@ -2320,6 +2320,21 @@ Python 3.12, 3.13 and 3.14, plus the MCP chatbot's tests); a release uploads to 
 The `pre-push` hook refuses `git push origin main`. A push the owner has approved (for example a release)
 is allowed once with `ALLOW_MAIN_PUSH=1 git push origin main`. On GitHub, a branch ruleset on `main`
 enforces the same rule for everyone: pull request required, no force pushes, no deletion.
+
+The `pre-commit` hook checks each commit before it is made (the same rules CI and the tests enforce, caught
+earlier):
+
+- no commit on `main` (`ALLOW_MAIN_COMMIT=1` once, for an approved one);
+- author and committer are a person, never Claude / Anthropic; a note when `user.email` is not a GitHub
+  noreply address;
+- no secrets or local data: `.env` files (`.env.example` is fine), `keys/`, `*.pem`, `*.key`, `*.p12`,
+  `*.pfx`, `*.secret`, databases, `data/` and `checkpoints/`; no private key and no merge-conflict marker in
+  the staged lines;
+- staged Python files: `ruff check` and no radon rank D or worse function; a change under `src/` also runs
+  `mypy src` (needs `uv`).
+
+The `commit-msg` hook refuses an empty message and AI attribution lines (a `Co-Authored-By: Claude` trailer,
+"Generated with Claude Code"). Tests: `tests/test_git_hooks.py`.
 
 ## License and legal
 

@@ -1,0 +1,17 @@
+#!/bin/sh
+# Checks the commit message. Enabled per clone with:  git config core.hooksPath .githooks
+# The only author of this project is a person: no AI co-author trailer or "generated with" line.
+
+msg_file="$1"
+body=$(grep -v '^#' "$msg_file")
+
+if [ -z "$(printf '%s' "$body" | tr -d '[:space:]')" ]; then
+  echo "commit-msg: the commit message is empty." >&2
+  exit 1
+fi
+if printf '%s\n' "$body" | grep -Eiq '^co-authored-by:.*(claude|anthropic)|generated with .*claude|noreply@anthropic\.com'; then
+  echo "commit-msg: remove the Claude / Anthropic attribution line(s) from the message:" >&2
+  printf '%s\n' "$body" | grep -Ein '^co-authored-by:.*(claude|anthropic)|generated with .*claude|noreply@anthropic\.com' | sed 's/^/    /' >&2
+  exit 1
+fi
+exit 0

@@ -1,0 +1,92 @@
+#!/bin/sh
+# Checks a commit before it is made. Enabled per clone with:  git config core.hooksPath .githooks
+#
+#   1. no commit on main (changes reach main through a pull request); ALLOW_MAIN_COMMIT=1 for one
+#   2. author and committer are a person, never Claude / Anthropic
+#   3. no secrets: .env, keys/, certificates and private keys, data/ and checkpoints/ stay local
+#   4. no merge-conflict markers in the staged lines
+#   5. staged Python files: ruff, radon (no rank D or worse); a change under src/: mypy src
+#
+# The same rules run in CI and in the tests; this hook only catches them before the commit.
+
+fail=0
+problem() { echo "pre-commit: $*" >&2; fail=1; }
+
+# 1. main is protected
+branch=$(git symbolic-ref --short -q HEAD)
+if [ "$branch" = "main" ] && [ "${ALLOW_MAIN_COMMIT:-}" != "1" ]; then
+  echo "pre-commit: commits on main are blocked. Commit on a branch and open a pull request:" >&2
+  echo "  git switch -c <branch>        (approved by the owner?  ALLOW_MAIN_COMMIT=1 git commit ...)" >&2
+  exit 1
+fi
+
+# 2. who is committing
+for who in "$(git var GIT_AUTHOR_IDENT)" "$(git var GIT_COMMITTER_IDENT)"; do
+  if printf '%s\n' "$who" | grep -Eiq 'claude|anthropic'; then
+    problem "author / committer must be a person, not '$(printf '%s' "$who" | sed 's/>.*/>/')'"
+  fi
+done
+email=$(git config user.email)
+case "$email" in
+  *@users.noreply.github.com) ;;
+  *) echo "pre-commit: note: user.email is not a GitHub noreply address; GitHub links commits to an account only through an e-mail registered on it." >&2 ;;
+esac
+
+staged=$(git diff --cached --name-only --diff-filter=ACMR)
+[ -z "$staged" ] && exit $fail
+
+# 3. files that never belong in the repository
+printf '%s\n' "$staged" | while IFS= read -r f; do
+  base=${f##*/}
+  case "$f" in
+    keys/*|*/keys/*|data/*|checkpoints/*) echo "$f" ;;
+  esac
+  case "$base" in
+    .env.example) ;;
+    .env|.env.*|*.pem|*.key|*.p12|*.pfx|*.secret|*.sqlite|*.db) echo "$f" ;;
+  esac
+done > "${TMPDIR:-/tmp}/sg-precommit-$$"
+if [ -s "${TMPDIR:-/tmp}/sg-precommit-$$" ]; then
+  problem "these files hold secrets or local data and must not be committed:"
+  sed 's/^/    /' "${TMPDIR:-/tmp}/sg-precommit-$$" >&2
+  echo "  unstage them:  git restore --staged <file>" >&2
+fi
+rm -f "${TMPDIR:-/tmp}/sg-precommit-$$"
+
+# 3 + 4. staged lines: private keys and conflict markers
+added=$(git diff --cached -U0 --diff-filter=ACMR -- . ':(exclude).githooks/*' | grep '^+' | grep -v '^+++')
+if printf '%s\n' "$added" | grep -Eq -- '-----BEGIN ([A-Z]+ )*PRIVATE KEY-----'; then
+  problem "a private key is in the staged changes"
+fi
+if printf '%s\n' "$added" | grep -Eq '^\+(<<<<<<< |=======$|>>>>>>> )'; then
+  problem "merge-conflict markers are in the staged changes"
+fi
+
+# 5. Python
+py=$(printf '%s\n' "$staged" | grep -E '\.py$' | grep -Ev '^chatbots/' )
+chat=$(printf '%s\n' "$staged" | grep -E '^chatbots/.*\.py$')
+if [ -n "$py$chat" ]; then
+  if ! command -v uv >/dev/null 2>&1; then
+    problem "uv is not on PATH: the Python checks need it (https://docs.astral.sh/uv/)"
+  else
+    files=$(printf '%s\n%s\n' "$py" "$chat" | grep -v '^$')
+    if ! printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 uv run --quiet ruff check; then
+      problem "ruff found problems (uv run ruff check --fix <file> fixes most)"
+    fi
+    complex=$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 uv run --quiet radon cc -s -n D)
+    if [ -n "$complex" ]; then
+      problem "functions of radon rank D or worse; split them into helpers:"
+      printf '%s\n' "$complex" | sed 's/^/    /' >&2
+    fi
+    if printf '%s\n' "$py" | grep -q '^src/'; then
+      if ! uv run --quiet mypy src >&2; then
+        problem "mypy src found problems"
+      fi
+    fi
+  fi
+fi
+
+if [ $fail -ne 0 ]; then
+  echo "pre-commit: commit refused; fix the above and commit again." >&2
+fi
+exit $fail
