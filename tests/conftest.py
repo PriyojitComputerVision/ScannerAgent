@@ -71,6 +71,7 @@ os.environ.setdefault("JWT_PRIVATE_KEY_PATH", str(_TMP_ROOT / "keys" / "jwt_priv
 os.environ.setdefault("JWT_PUBLIC_KEY_PATH", str(_TMP_ROOT / "keys" / "jwt_public.pem"))
 os.environ.setdefault("AUTH_CLIENTS_FILE", str(_TMP_ROOT / "keys" / "clients.json"))
 os.environ["ABAC_SUBJECTS_FILE"] = str(_TMP_ROOT / "keys" / "abac_subjects.json")  # never the real one
+os.environ["TARGET_MEMORY_DIR"] = str(_TMP_ROOT / "target_memory")  # memory per target: emptied per test
 os.environ["BOT_BYPASS_FILE"] = str(_TMP_ROOT / "keys" / "bot_bypass.json")  # never the real one
 os.environ["AUTH_CLIENT_SECRET"] = ""
 # User accounts: a temp SQLite store and key file, never the real (Neon) store; no Neon Auth.
@@ -221,6 +222,13 @@ def _reset_backend_rate_limits():
 
     k8s._STOPPING.clear()  # a TestClient lifespan's shutdown marks the k8s helpers as stopping
     k8s._CREATING.clear()
+    import shutil
+
+    from pentest_agent import browser_analysis
+    from pentest_agent.config import settings as _settings
+
+    shutil.rmtree(_settings.target_memory_path(), ignore_errors=True)  # no scan remembers an earlier test's
+    browser_analysis._held.clear()
 
 
 @pytest.fixture(autouse=True)

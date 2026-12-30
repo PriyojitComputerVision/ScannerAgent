@@ -19,6 +19,16 @@ A02 = "A02:2021-Cryptographic Failures"
 A05 = "A05:2021-Security Misconfiguration"
 A09 = "A09:2021-Security Logging and Monitoring Failures"
 
+# Every title this module reports (the log analyzer picks the scan's log findings by them, whatever
+# step found them: the engine's JS check, the sandbox check, the sign-in window).
+TITLES = frozenset({
+    "Secret or token written to the browser console",
+    "Credential value logged to the browser console",
+    "Stack trace or internal path exposed in the browser console",
+    "Code logs a credential or token to the console",
+    "Debug console logging left in client code",
+})
+
 # A JWT (three base64url segments) printed or stored anywhere.
 JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 BEARER_RE = re.compile(r"(?i)\bauthorization\b\s*[:=]\s*['\"]?\s*(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{8,}")

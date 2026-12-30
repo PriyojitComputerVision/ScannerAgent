@@ -794,55 +794,44 @@ _JAVA_MITIGATIONS = {
 _JAVA_RULE_IDS = frozenset(r[0] for r in BACKEND_RULES if r[7] == JAVA_EXT)
 
 
+def _java_code_step(c: str, nxt: str) -> tuple[str, str, int]:
+    """(next state, text kept, characters used) for a character outside comments and literals."""
+    if c == "/" and nxt in "/*" and nxt:
+        return ("line" if nxt == "/" else "block"), "  ", 2
+    return {'"': "str", "'": "chr"}.get(c, "code"), c, 1
+
+
+def _java_literal_step(state: str, c: str, nxt: str) -> tuple[str, str, int]:
+    if c == "\\" and nxt:
+        return state, c + nxt, 2
+    ends = (state == "str" and c == '"') or (state == "chr" and c == "'") or c == "\n"
+    return ("code" if ends else state), c, 1
+
+
+def _java_comment_step(state: str, c: str, nxt: str) -> tuple[str, str, int]:
+    if state == "line":
+        return ("code", c, 1) if c == "\n" else (state, " ", 1)
+    if c == "*" and nxt == "/":
+        return "code", "  ", 2
+    return state, ("\n" if c == "\n" else " "), 1
+
+
 def java_code_view(text: str) -> list[str]:
     """The lines of a Java (C-like) file with ``//`` and ``/* */`` comments blanked; string and char
     literals are kept (rules such as JAVA_WEAK_HASH read them). Same line count and lengths."""
-    out, i, n = [], 0, len(text)
     buf: list[str] = []
-    state = "code"  # code | line | block | str | chr
+    state, i, n = "code", 0, len(text)  # state: code | line | block | str | chr
     while i < n:
-        c = text[i]
-        nxt = text[i + 1] if i + 1 < n else ""
+        c, nxt = text[i], text[i + 1] if i + 1 < n else ""
         if state == "code":
-            if c == "/" and nxt == "/":
-                state = "line"
-                buf.append("  ")
-                i += 2
-                continue
-            if c == "/" and nxt == "*":
-                state = "block"
-                buf.append("  ")
-                i += 2
-                continue
-            if c == '"':
-                state = "str"
-            elif c == "'":
-                state = "chr"
-            buf.append(c)
+            state, kept, used = _java_code_step(c, nxt)
         elif state in ("str", "chr"):
-            buf.append(c)
-            if c == "\\" and nxt:
-                buf.append(nxt)
-                i += 2
-                continue
-            if (state == "str" and c == '"') or (state == "chr" and c == "'") or c == "\n":
-                state = "code"
-        elif state == "line":
-            if c == "\n":
-                state = "code"
-                buf.append(c)
-            else:
-                buf.append(" ")
-        else:  # block comment
-            if c == "*" and nxt == "/":
-                state = "code"
-                buf.append("  ")
-                i += 2
-                continue
-            buf.append("\n" if c == "\n" else " ")
-        i += 1
-    out = "".join(buf).split("\n")
-    return out
+            state, kept, used = _java_literal_step(state, c, nxt)
+        else:
+            state, kept, used = _java_comment_step(state, c, nxt)
+        buf.append(kept)
+        i += used
+    return "".join(buf).split("\n")
 
 
 def _line_rule_patterns() -> dict[str, list[re.Pattern]]:

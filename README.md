@@ -1643,7 +1643,9 @@ an info finding. When the **sign-in window** is open, the browser also reports w
 sees: secrets, tokens, credentials or stack traces printed to the **browser console**, an **auth token in
 `localStorage` / `sessionStorage`** (names only) and **cleartext (http) requests from an https page**
 (mixed content). Values are never kept (redacted). The console shows them as a `browser_analysis`
-status event.
+status event, and the findings on the site's own pages (not the identity provider's) join the scan's
+findings and report (source `browser_analysis`), whichever answer ended the sign-in pause. Only the server
+adds them: a sign-in answer carrying findings is refused.
 
 The **log-analyzer sub-agent** (`pentest_agent/subagents/log_analyzer.py`) reviews console output and
 found code with LangChain's `create_agent`, the prompt `prompts/log_analysis_system.md`, two read-only
@@ -1658,6 +1660,27 @@ The **test-generator sub-agent** (`pentest_agent/subagents/test_generator.py`) t
 ScopeGuard never runs the generated code; every file must parse (`ast.parse`) or it is dropped, and
 without an LLM it returns a valid skeleton with one skipped test per finding (`SCOPEGUARD_TARGET` base
 URL, GET/HEAD only, `-m integration`).
+
+Both run in every scan's report step (`pentest_agent/report_subagents.py`): the report gets a **Log
+analysis** section over the scan's logging findings and a **Regression tests (generated, not run)** section
+with the pytest files for the most severe findings (report.md, report.json; a one-line row in every other
+format). They are deterministic unless `REPORT_SUBAGENTS_USE_LLM=true`; model text goes through the same
+output guard as the summary, and a failing sub-agent leaves its section empty, never the report.
+`REPORT_REGRESSION_TESTS=false` turns the tests off.
+
+### Memory per target (from 0.3.34)
+
+ScopeGuard remembers what earlier scans of the same site found, **per account**
+(`src/pentest_agent/target_memory.py`, `TARGET_MEMORY_DIR`, the newest `TARGET_MEMORY_KEEP_SCANS` scans):
+finding titles, severities and URLs without query or fragment, and the crawled page paths. Never evidence,
+descriptions, credentials or page content; one file per account and site, named by a hash of both, so no
+account reads another's memory. Each report then has **Since the last scan of this site**: findings that
+are **new**, **still open** and **not seen this time**. "Not seen" never means fixed: a scan with another
+profile or scope, a failed page or a skipped sign-in sees less, and the report says when the two scans are
+not alike. Recon also visits up to `TARGET_MEMORY_SEED_PAGES` pages earlier scans crawled, after the
+site's own pages, within `MAX_CRAWL_PAGES` and the scope check (paths only; a hand-edited file cannot send
+recon anywhere else). A code-only scan of a git repository is remembered under its link; an uploaded zip
+is not. `TARGET_MEMORY_ENABLED=false` turns it off.
 
 ## Custom probes (`tools/probe_runner.py`)
 

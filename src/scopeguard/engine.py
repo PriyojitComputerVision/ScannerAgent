@@ -1451,37 +1451,42 @@ class Scanner:
                     if absu.startswith(("http://", "https://")):
                         self.endpoints.setdefault(absu, url.split(" ")[0])
             for url, code in blobs:
-                sm = _SOURCE_MAP.search(code[-2000:])  # the comment sits at the end of the file
-                if sm and not sm.group(1).startswith("data:"):
-                    self.f.add(source="python_sast", category=A05, severity="low",
-                               title="JavaScript source map published",
-                               description="The script points at a source map, which (if served) hands out the "
-                                           "original, unminified source with comments and file paths.",
-                               url=url.split(" ")[0], evidence=f"sourceMappingURL={_host_path(sm.group(1))[:120]}",
-                               cwe="CWE-540", confidence="medium",
-                               recommendation="Do not deploy .map files publicly (or restrict them to your "
-                                              "error-tracking service).")
-                # Logging leaks in the found code: console.* calls that print tokens/credentials,
-                # and debug logging left in production (scopeguard.logscan).
-                for lf in logscan.code_console_findings(code, url.split(" ")[0]):
-                    self.f.add(source=lf["source"], category=lf["category"], severity=lf["severity"],
-                               title=lf["title"], description=lf["description"], url=lf["url"],
-                               evidence=lf["evidence"], cwe=lf["cwe"], confidence=lf["confidence"],
-                               recommendation=lf["recommendation"])
-                for n, line in enumerate(code.splitlines(), 1):
-                    for rid, rx, sev, cat, desc, cwe in JS_RULES:
-                        if rx.search(line):
-                            ev = f"Line {n}: {line.strip()[:200]}"
-                            if rid in JS_SECRET_RULES:
-                                ev = f"Line {n}: <secret pattern {rid} matched; value redacted>"
-                            # '#L<n>' like the sandbox check's findings, so the same match on the
-                            # same line merges into one finding (dedupe.url_key keeps line anchors)
-                            self.f.add(source="python_sast", category=cat, severity=sev,
-                                       title=f"{rid}: potentially unsafe JavaScript pattern",
-                                       description=desc, url=f"{url.split(' ')[0]}#L{n}", evidence=ev, cwe=cwe,
-                                       confidence="medium",
-                                       recommendation=JS_RECOMMENDATIONS.get(
-                                           rid, "Review this pattern and remediate if it handles untrusted data."))
+                self._sast_code(url.split(" ")[0], code)
+
+    def _sast_code(self, url: str, code: str) -> None:
+        """One script's checks: a published source map, logging leaks, the JS_RULES patterns."""
+        sm = _SOURCE_MAP.search(code[-2000:])  # the comment sits at the end of the file
+        if sm and not sm.group(1).startswith("data:"):
+            self.f.add(source="python_sast", category=A05, severity="low",
+                       title="JavaScript source map published",
+                       description="The script points at a source map, which (if served) hands out the "
+                                   "original, unminified source with comments and file paths.",
+                       url=url, evidence=f"sourceMappingURL={_host_path(sm.group(1))[:120]}",
+                       cwe="CWE-540", confidence="medium",
+                       recommendation="Do not deploy .map files publicly (or restrict them to your "
+                                      "error-tracking service).")
+        # Logging leaks in the found code: console.* calls that print tokens/credentials,
+        # and debug logging left in production (scopeguard.logscan).
+        for lf in logscan.code_console_findings(code, url):
+            self.f.add(source=lf["source"], category=lf["category"], severity=lf["severity"],
+                       title=lf["title"], description=lf["description"], url=lf["url"],
+                       evidence=lf["evidence"], cwe=lf["cwe"], confidence=lf["confidence"],
+                       recommendation=lf["recommendation"])
+        for n, line in enumerate(code.splitlines(), 1):
+            for rid, rx, sev, cat, desc, cwe in JS_RULES:
+                if not rx.search(line):
+                    continue
+                ev = f"Line {n}: {line.strip()[:200]}"
+                if rid in JS_SECRET_RULES:
+                    ev = f"Line {n}: <secret pattern {rid} matched; value redacted>"
+                # '#L<n>' like the sandbox check's findings, so the same match on the
+                # same line merges into one finding (dedupe.url_key keeps line anchors)
+                self.f.add(source="python_sast", category=cat, severity=sev,
+                           title=f"{rid}: potentially unsafe JavaScript pattern",
+                           description=desc, url=f"{url}#L{n}", evidence=ev, cwe=cwe,
+                           confidence="medium",
+                           recommendation=JS_RECOMMENDATIONS.get(
+                               rid, "Review this pattern and remediate if it handles untrusted data."))
 
     def _upload_forms(self):
         """Forms with a file input: (action_url, file_field, other_fields, accept, max_declared, status).

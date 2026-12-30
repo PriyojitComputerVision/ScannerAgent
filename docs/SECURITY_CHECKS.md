@@ -688,6 +688,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_report_access.py` | Who may read a saved report (pentest_agent/report_access.py). |
 | `tests/test_report_downloads.py` | Report downloads are named after the session id / report folder, not report.*. |
 | `tests/test_report_retention.py` | Old and checkpoint-less report folders are deleted with the checkpoint cleanup, and audited. |
+| `tests/test_report_subagents.py` | The rest of the wiring: the sign-in window's findings reach the scan (browser_analysis), and the report carries the log analysis, the generated regression tests (never run) and the comparison with the last scan. |
 | `tests/test_report_tables.py` | Excel + CSV reports, the report logo and the "About the author" section (every format). |
 | `tests/test_report_tool.py` | Report rendering: Markdown, HTML, JSON and DOCX from the same structured data. |
 | `tests/test_sandbox_check.py` | Code check of backend code + website content (Kubernetes Job sandbox or process sandbox), egress flagging, and the per-node iteration cap. No Docker is used. |
@@ -699,6 +700,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_sign_in_views.py` | Sign-in pause: the detected way in (window / user name + password / session or JWT), the operator's typed password filled into the site's own form, the timeout that nobody chose, and the window's browser + countdown. |
 | `tests/test_sso_auto_login.py` | Automatic SSO sign-in: through a form-based identity provider with stored credentials (tools/sso_login.py), and in a browser window the server opens for the operator, with the session captured afterwards (tools/browser_signin.py, websocket_server._ask_sign_in). No real network, no real browser. |
 | `tests/test_system_trust_store.py` | SYSTEM_TRUST_STORE: TLS client verification against the OS trust store (truststore), for company laptops whose SSL-inspection root certificate is only in the operating system's store. Server-side TLS (uvicorn's HTTPS) must keep working: only client contexts change. |
+| `tests/test_target_memory.py` | Memory per target (pentest_agent/target_memory.py): kept per account and site, compared with the next scan (new / still open / not seen, never "fixed"), and the pages it remembers seed recon after the site's own pages, within the scope check and the page budget. |
 | `tests/test_test_generator.py` | Test-generator sub-agent (create_agent + prompt + read-only syntax tool). Nothing is executed. |
 | `tests/test_textsafe.py` | Hyperlinks are removed from all text read from scanned websites. |
 | `tests/test_tool_authz.py` | RBAC + ABAC at every tool invocation (pentest_agent/tool_authz.py): graph tools, MCP tools, A2A. |
