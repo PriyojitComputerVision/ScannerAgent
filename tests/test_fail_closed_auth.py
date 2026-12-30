@@ -43,6 +43,8 @@ def test_launcher_refuses_before_opening_anything(monkeypatch, capsys):
     monkeypatch.setattr(settings, "auth_enabled", False)
     opened = []
     monkeypatch.setattr(demo, "_port_free", lambda *a: opened.append(a) or True)
-    assert demo.launch(host="0.0.0.0", port=8765, open_browser=False, start_target=False) == 2
+    # A LAN address (TEST-NET-1, documentation only) is enough to prove the order; the bind-all address
+    # itself is covered by the rule tests above, and never reaches a socket call here (CodeQL py/bind-...).
+    assert demo.launch(host="192.0.2.10", port=8765, open_browser=False, start_target=False) == 2
     assert opened == []  # refused before the port check, no target, no server
     assert "refused" in capsys.readouterr().err

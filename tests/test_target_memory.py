@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import json
 
+from test_js_paths import site  # noqa: F401 - the local test site fixture
+from test_web_ui import auth_on, bearer  # noqa: F401 - auth fixture and token helper
+
 from pentest_agent import target_memory as tm
 from pentest_agent.schemas import Finding
 from pentest_agent.tools import recon
-from tests.test_js_paths import site  # noqa: F401 - the local test site fixture
-from tests.test_web_ui import auth_on, bearer  # noqa: F401 - auth fixture and token helper
 
 
 def _state(url="https://www.shop.test/app", sub="user:alice", pages=()):

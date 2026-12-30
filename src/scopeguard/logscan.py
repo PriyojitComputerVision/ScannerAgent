@@ -62,7 +62,10 @@ _SENSITIVE_IDENT_RE = re.compile(
     r"""credentials?|session_?id|private_?key|secret_?key)(?![\w$])""", re.IGNORECASE)
 _CONSOLE_ANY_RE = re.compile(r"\bconsole\s*\.\s*(?:log|info|debug|dir|trace)\s*\(")
 # String literals (text blanked, ${...} interpolations kept: they are code) and comments.
-_STRING_RE = re.compile(r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|\$\{[^}]*\}|[^`\\])*`""")
+# In a template literal a "$" either opens a complete ${...} (no backtick inside) or is a plain "$": the
+# branches never overlap, so a run of "${}" has one parse (no exponential backtracking, CodeQL py/redos).
+_STRING_RE = re.compile(r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|"""
+                        r"""`(?:\\.|\$\{[^}`]*\}|\$(?!\{[^}`]*\})|[^`\\$])*`""")
 _COMMENT_RE = re.compile(r"/\*.*?\*/|(?<![:\\])//[^\n]*", re.DOTALL)
 _INTERP_RE = re.compile(r"\$\{([^}]*)\}")
 

@@ -84,3 +84,16 @@ def test_findings_have_engine_shape():
     assert set(f) >= {"source", "category", "severity", "title", "description", "url",
                       "evidence", "cwe", "confidence", "recommendation"}
     assert f["source"] == "log_analysis"
+
+
+def test_template_literal_regex_has_no_exponential_backtracking():
+    """CodeQL py/redos: a run of "${}" once had two parses per "$" (interpolation or plain text)."""
+    import time
+
+    from scopeguard import logscan
+    start = time.perf_counter()
+    assert logscan._STRING_RE.search("`" + "${}" * 50 + "x") is None  # unterminated: must fail fast
+    assert logscan._STRING_RE.search("`" + "${}" * 5000 + "`")
+    assert time.perf_counter() - start < 1.0
+    assert logscan._STRING_RE.fullmatch("`a ${b} $c ${d.e}`")
+    assert logscan._STRING_RE.fullmatch("`unclosed ${x`")  # a "$" without its "}" is plain text
