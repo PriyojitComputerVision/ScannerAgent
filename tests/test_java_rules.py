@@ -46,3 +46,53 @@ def test_safe_java_code_has_no_java_findings(code):
 
 def test_java_is_a_known_code_extension():
     assert ".java" in codecheck.CODE_EXT and ".java" in codecheck.TEXT_EXT
+
+
+SAFE_JAVA = {
+    "SafeXml.java": (
+        "class SafeXml { Object f() throws Exception {\n"
+        "  DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();\n"
+        '  dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);\n'
+        "  return dbf; } }\n"),
+    "SafeDeser.java": (
+        "class SafeDeser { Object r(InputStream s) throws Exception {\n"
+        "  ObjectInputStream in = new ObjectInputStream(s);\n"
+        '  in.setObjectInputFilter(ObjectInputFilter.Config.createFilter("com.example.Dto;!*"));\n'
+        "  return in.readObject(); } }\n"),
+    "Comments.java": (
+        "class C { void run() {\n"
+        "  // old code: e.printStackTrace();\n"
+        '  /* Runtime.getRuntime().exec("rm " + path); removed */\n'
+        "} }\n"),
+}
+
+
+def _java_findings(tmp_path, files):
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    res = codecheck.Results()
+    codecheck.scan_source(res, str(tmp_path))
+    return [f for f in res.findings if f["title"].startswith("JAVA_")], res.verification
+
+
+def test_mitigated_and_commented_java_is_not_reported(tmp_path):
+    found, verification = _java_findings(tmp_path, SAFE_JAVA)
+    assert found == []
+    assert verification["reasons"].get("mitigated", 0) == 3  # XXE + 2 deserialization lines
+    assert verification["reasons"].get("string", 0) == 2     # the two commented-out lines
+
+
+def test_unmitigated_java_is_still_reported(tmp_path):
+    found, _ = _java_findings(tmp_path, {"U.java": (
+        "class U { void a(InputStream s) throws Exception {\n"
+        "  Object o = new ObjectInputStream(s).readObject();\n"
+        "  DocumentBuilderFactory d = DocumentBuilderFactory.newInstance();\n"
+        "  try { x(); } catch (Exception e) { e.printStackTrace(); } } }\n")})
+    assert {f["title"].split(":")[0] for f in found} == {"JAVA_DESERIALIZE", "JAVA_XXE", "JAVA_PRINT_STACK_TRACE"}
+
+
+def test_java_comment_view_keeps_lines_and_strings():
+    view = codecheck.java_code_view('a(); // x\n"//not a comment"; /* b\nc */ d();')
+    assert len(view) == 3 and view[0].startswith("a();") and "x" not in view[0]
+    assert '"//not a comment"' in view[1] and "b" not in view[1]
+    assert view[2].rstrip().endswith("d();") and "c" not in view[2]

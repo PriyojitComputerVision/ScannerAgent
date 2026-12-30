@@ -9,7 +9,7 @@ None of them is under a strong copyleft license (GPL, LGPL or AGPL). `certifi`, 
 Mozilla Public License 2.0, a file-level license that only applies to changes made to their own files; ScopeGuard
 uses them unmodified.
 
-Runtime dependencies of `pentest-agent` 0.3.33 (123 packages, generated from the installed package metadata;
+Runtime dependencies of `pentest-agent` 0.3.34 (123 packages, generated from the installed package metadata;
 versions are those resolved in `uv.lock`, an installation may resolve others). The MCP chatbot in `chatbots/` is a
 separate project with its own dependencies and is not part of the PyPI package.
 
@@ -60,7 +60,7 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | cyclonedx-python-lib | 11.13.0 | Apache-2.0 |
 | defusedxml | 0.7.1 | PSF-2.0 |
 | distro | 1.9.0 | Apache-2.0 |
-| fastapi | 0.168.0 | MIT |
+| fastapi | 0.168.5 | MIT |
 | google-api-core | 2.44.0 | Apache-2.0 |
 | google-auth | 2.63.1 | Apache-2.0 |
 | googleapis-common-protos | 1.76.0 | Apache-2.0 |
@@ -77,30 +77,30 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | jsonpointer | 3.12 | BSD-3-Clause |
 | jsonschema | 4.26.0 | MIT |
 | jsonschema-specifications | 2025.9.1 | MIT |
-| langchain | 1.6.0 | MIT |
+| langchain | 1.7.1 | MIT |
 | langchain-core | 1.9.5 | MIT |
 | langchain-groq | 1.2.1 | MIT |
-| langchain-openrouter | 0.3.0 | MIT |
+| langchain-openrouter | 0.3.1 | MIT |
 | langchain-protocol | 0.0.22 | MIT |
 | langchain-text-splitters | 1.2.0 | MIT |
-| langgraph | 1.3.3 | MIT |
-| langgraph-checkpoint | 4.3.2 | MIT |
+| langgraph | 1.3.6 | MIT |
+| langgraph-checkpoint | 4.4.2 | MIT |
 | langgraph-checkpoint-sqlite | 3.2.0 | MIT |
-| langgraph-prebuilt | 1.1.3 | MIT |
+| langgraph-prebuilt | 1.2.0 | MIT |
 | langgraph-sdk | 0.4.17 | MIT |
-| langsmith | 0.16.12 | MIT |
+| langsmith | 0.18.3 | MIT |
 | librt | 0.17.0 | MIT |
 | license-expression | 30.4.4 | Apache-2.0 |
 | lxml | 6.2.1 | BSD-3-Clause |
 | mando | 0.7.1 | MIT |
-| Markdown | 3.11.4 | BSD-3-Clause |
+| Markdown | 3.11.5 | BSD-3-Clause |
 | markdown-it-py | 4.3.0 | MIT |
-| mcp | 2.3.0 | MIT |
-| mcp-types | 2.3.0 | MIT |
+| mcp | 2.4.1 | MIT |
+| mcp-types | 2.4.1 | MIT |
 | mdurl | 0.1.2 | MIT |
 | meteorjson | 3.13.0 | MPL-2.0 AND (Apache-2.0 OR MIT) |
 | msgpack | 1.2.4 | Apache-2.0 |
-| mypy | 2.4.1 | MIT |
+| mypy | 2.5.0 | MIT |
 | mypy_extensions | 1.2.0 | MIT |
 | openrouter | 1.3.213 | Apache-2.0 |
 | opentelemetry-api | 1.45.2 | Apache-2.0 |
@@ -119,7 +119,7 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | pyasn1 | 0.6.5 | BSD-2-Clause |
 | pyasn1_modules | 0.4.2 | BSD |
 | pycparser | 3.12 | BSD-3-Clause |
-| pycryptodome | 4.7.0 | BSD-2-Clause AND Unlicense AND MIT |
+| pycryptodome | 4.8.0 | BSD-2-Clause AND Unlicense AND MIT |
 | pydantic | 2.14.4 | MIT |
 | pydantic-settings | 2.16.4 | MIT |
 | pydantic_core | 2.50.5 | MIT |
@@ -137,7 +137,7 @@ which does not endorse ScopeGuard). The mapping between them is ScopeGuard's own
 | requests-toolbelt | 1.0.0 | Apache-2.0 |
 | rich | 15.0.0 | MIT |
 | rpds-py | 2026.9.1 | MIT |
-| ruff | 0.17.7 | MIT |
+| ruff | 0.17.8 | MIT |
 | segno | 1.6.6 | BSD-3-Clause |
 | six | 1.17.0 | MIT |
 | sniffio | 1.3.1 | MIT; Apache-2.0 |

@@ -15,7 +15,7 @@ def test_detector_tools_run_the_deterministic_rules():
 
 def test_detect_merges_console_and_code():
     findings = la.detect([("password=\"secretlongvalue\"", "https://x.test/")],
-                         [("console.log('auth token', token)", "app.js")])
+                         [("console.log('auth token', accessToken)", "app.js")])
     titles = {f["title"] for f in findings}
     assert any("Credential value logged" in t for t in titles)
     assert any("Code logs a credential" in t for t in titles)

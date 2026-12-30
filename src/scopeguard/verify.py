@@ -67,6 +67,11 @@ def similar_length(a: int, b: int) -> bool:
     return abs(a - b) <= max(50, 0.03 * max(a, b))
 
 
+def not_confirmed(check: str, url: str, param: str | None, reason: str) -> str:
+    """The red-flag sentence for a finding the gate dropped (a note, never an error)."""
+    return f"Finding not confirmed: {check} (parameter {param} at {url}) was dropped: {REASONS[reason]}"
+
+
 class Verification:
     """Counts of the gate: findings checked, confirmed, dropped (with reasons)."""
 
@@ -94,6 +99,10 @@ class Verification:
         return {"checked": self.checked, "confirmed": self.confirmed,
                 "dropped": self.checked - self.confirmed, "reasons": reasons,
                 "dropped_findings": list(self.dropped)}
+
+    def red_flags(self) -> list[str]:
+        """One note-level red flag per dropped finding (``flag_levels``: "Finding not confirmed")."""
+        return [not_confirmed(d["check"], d["url"], d["param"], d["reason"]) for d in self.dropped]
 
     def coverage_notes(self) -> list[str]:
         return [f"dropped {d['check']} (param {d['param']} at {d['url']}): {REASONS[d['reason']]}"

@@ -780,7 +780,69 @@ FP_REASONS = {
     "string": "only inside a string, docstring or comment",
     "prose": "Markdown prose, not code",
     "placeholder": "placeholder value, not a real secret",
+    "mitigated": "the same file applies the documented mitigation (XXE features off, an ObjectInputFilter)",
 }
+
+# Java rules whose risk a mitigation elsewhere in the same file removes: a factory with external
+# entities / DOCTYPE turned off is not XXE; a stream with an ObjectInputFilter is filtered.
+_JAVA_MITIGATIONS = {
+    "JAVA_XXE": re.compile(r"disallow-doctype-decl|FEATURE_SECURE_PROCESSING|ACCESS_EXTERNAL_DTD|"
+                           r"external-general-entities|setExpandEntityReferences\s*\(\s*false|SUPPORT_DTD"),
+    "JAVA_DESERIALIZE": re.compile(r"ObjectInputFilter|setObjectInputFilter|ValidatingObjectInputStream|"
+                                   r"resolveClass\s*\("),
+}
+_JAVA_RULE_IDS = frozenset(r[0] for r in BACKEND_RULES if r[7] == JAVA_EXT)
+
+
+def java_code_view(text: str) -> list[str]:
+    """The lines of a Java (C-like) file with ``//`` and ``/* */`` comments blanked; string and char
+    literals are kept (rules such as JAVA_WEAK_HASH read them). Same line count and lengths."""
+    out, i, n = [], 0, len(text)
+    buf: list[str] = []
+    state = "code"  # code | line | block | str | chr
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if state == "code":
+            if c == "/" and nxt == "/":
+                state = "line"
+                buf.append("  ")
+                i += 2
+                continue
+            if c == "/" and nxt == "*":
+                state = "block"
+                buf.append("  ")
+                i += 2
+                continue
+            if c == '"':
+                state = "str"
+            elif c == "'":
+                state = "chr"
+            buf.append(c)
+        elif state in ("str", "chr"):
+            buf.append(c)
+            if c == "\\" and nxt:
+                buf.append(nxt)
+                i += 2
+                continue
+            if (state == "str" and c == '"') or (state == "chr" and c == "'") or c == "\n":
+                state = "code"
+        elif state == "line":
+            if c == "\n":
+                state = "code"
+                buf.append(c)
+            else:
+                buf.append(" ")
+        else:  # block comment
+            if c == "*" and nxt == "/":
+                state = "code"
+                buf.append("  ")
+                i += 2
+                continue
+            buf.append("\n" if c == "\n" else " ")
+        i += 1
+    out = "".join(buf).split("\n")
+    return out
 
 
 def _line_rule_patterns() -> dict[str, list[re.Pattern]]:
@@ -794,12 +856,15 @@ def _line_rule_patterns() -> dict[str, list[re.Pattern]]:
 
 
 def _false_positive(f: dict, lines: list[str], view: list[str] | None, fenced: set[int] | None,
-                    literal: list[list[tuple[int, int]]] | None = None) -> str | None:
+                    literal: list[list[tuple[int, int]]] | None = None, whole: str = "") -> str | None:
     """Why a line-rule finding does not hold up against the source, or None when it does."""
     _, no = split_location(f.get("affected_url"))
     if not no or no > len(lines):
         return "line"
     rid = str(f.get("title", "")).split(":", 1)[0]
+    mitigation = _JAVA_MITIGATIONS.get(rid)
+    if mitigation is not None and mitigation.search(whole):
+        return "mitigated"
     raw = lines[no - 1][:5000]
     if fenced is not None and no not in fenced and rid not in _SECRET_RULE_IDS:
         return "prose"
@@ -826,8 +891,8 @@ def _only_placeholders(rid: str, patterns: list, raw: str) -> bool:
 def _rule_target(rid: str, line: str, code_view: list[str] | None, no: int) -> str:
     """The text a rule is matched on: Python call rules on the code view (strings / comments
     blanked), value rules without quoted text, every other rule on the line itself."""
-    if code_view is not None and rid in _PY_CODE_ONLY_RULES:
-        return code_view[no - 1][:5000]
+    if code_view is not None and (rid in _PY_CODE_ONLY_RULES or rid in _JAVA_RULE_IDS):
+        return code_view[no - 1][:5000] if no - 1 < len(code_view) else line
     if rid in _VALUE_RULES:
         return _without_quoted(line)
     return line
@@ -842,7 +907,7 @@ def verify_findings(res: Results, start: int, text: str, ext: str) -> None:
     if not any(id(f) in res._line_rule for f in new):
         return
     lines = text.splitlines()
-    view = python_code_view(text) if ext in PY_EXT else None
+    view = python_code_view(text) if ext in PY_EXT else java_code_view(text) if ext in JAVA_EXT else None
     literal = python_literal_spans(text) if ext in PY_EXT else None
     fenced = _fenced_lines(text) if ext in DOC_EXT else None
     kept = []
@@ -851,7 +916,7 @@ def verify_findings(res: Results, start: int, text: str, ext: str) -> None:
             kept.append(f)
             continue
         res.verification["checked"] += 1
-        reason = _false_positive(f, lines, view, fenced, literal)
+        reason = _false_positive(f, lines, view, fenced, literal, text)
         if reason is None:
             res.verification["verified"] += 1
             kept.append(f)

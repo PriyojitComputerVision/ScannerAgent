@@ -1702,6 +1702,7 @@ class Scanner:
         if v.checked:
             self.coverage[verify.COVERAGE_CHECK] = {"tested": v.checked, "findings": v.confirmed,
                                                     "notes": v.coverage_notes()[:25]}
+            self.red_flags.extend(v.red_flags())
         if self.client.dropped:
             self._cov("File downloads refused (body discarded unread)", tested=len(self.client.dropped))
             for url, why in self.client.dropped[:10]:

@@ -38,9 +38,35 @@ def test_each_signal_reported_once_across_lines():
 
 
 def test_code_logging_a_token_is_a_medium_finding():
-    out = logscan.code_console_findings("function f(t){ console.log('auth token', token); }", where="app.js")
+    out = logscan.code_console_findings("function f(){ console.log('auth', accessToken); }", where="app.js")
     assert "Code logs a credential or token to the console" in _titles(out)
-    assert out[0]["severity"] == "medium"
+    assert out[0]["severity"] == "medium" and "accessToken" in out[0]["description"]
+
+
+SENSITIVE = ['console.log("login", password)', "console.log(`token: ${accessToken}`)",
+             "console.debug(user.apiKey)", 'console.info("hdr", req.headers.authorization)',
+             "console.log({jwt})", "console.log(sessionId)", 'console.log("x", creds.client_secret)']
+# False positives found by the sweep over real code (Playwright's Node bundles) and their kin.
+NOT_SENSITIVE = ["console.error(`Session closed`)", "console.dir(token)", 'console.log("enter your password")',
+                 "// console.log(password)", "/* console.log(apiKey) */", "console.log(tokenizer.next())",
+                 'console.log("apiKey missing")', "console.warn(session.id)",
+                 "console.error(`Error: session ${name} not found`)"]
+
+
+def test_every_sensitive_identifier_is_caught():
+    for code in SENSITIVE:
+        out = logscan.code_console_findings(code, where="a.js")
+        assert out and out[0]["severity"] == "medium", code
+
+
+def test_words_in_messages_lexer_tokens_and_comments_are_not_credentials():
+    for code in NOT_SENSITIVE:
+        out = logscan.code_console_findings(code, where="a.js")
+        assert all(f["severity"] != "medium" for f in out), code
+
+
+def test_type_declaration_files_are_skipped():
+    assert logscan.code_console_findings("/** console.log(x) */ declare const a: string;", "types.d.ts") == []
 
 
 def test_plain_debug_logging_is_info():

@@ -607,6 +607,12 @@ Every call to the agent server needs an access token, except `GET /healthz`,
 `POST /auth/token` and `POST /auth/refresh`. Tokens are RS256 JWTs signed with
 the key pair in `keys/` (gitignored, along with `*.pem`; never commit it).
 
+**Fail closed (from 0.3.34).** `AUTH_ENABLED=false` (local testing only) is accepted only when the
+server listens on loopback (`127.0.0.1`, `::1`, `localhost`). With any other `WS_HOST` (`0.0.0.0`,
+a LAN address, a host name) the server refuses to start, before a port is opened, because anyone on
+the network could otherwise run scans with full access. `scripts/system_check.py` reports the same
+combination as a FAIL.
+
 ```bash
 uv run python scripts/get_token.py        # no arguments: creates keys/ if missing, saves keys/token.json
 T=$(uv run python -c "import json; print(json.load(open('keys/token.json'))['access_token'])")   # load it (never printed)
@@ -1062,7 +1068,7 @@ findings marked, file names cleaned / secret-masked / withheld if they address A
 re-validated) are all printed in the report's **Guardrails** table, in MCP and in the code audit trail
 (`guardrail.pre` / `guardrail.post`, `stage: code_step`). Code refused by a pre-guardrail still gets a
 report section that says which check failed.
-**Python only for now**: the code analysis is built and tested for Python projects; other languages are only partly covered, so a clean result for them means little.
+**Python only for now**: the code analysis is built and tested for Python projects; other languages are only partly covered, so a clean result for them means little. **Java rules (from 0.3.34)**: `.java` files are also checked for OS commands built from input (`Runtime.exec` / `ProcessBuilder`), native deserialization (`ObjectInputStream.readObject`), JDBC SQL built by concatenation, XML parsers without external entities disabled (XXE), MD5/SHA-1, trust-all TLS trust managers and `printStackTrace()`. Comments are ignored, and the verifier drops an XXE or deserialization finding when the same file applies the mitigation (DOCTYPE / external entities off, an `ObjectInputFilter`; reason `mitigated`). Java files are still marked partial coverage (no Java tools such as SpotBugs run). JavaScript / TypeScript / TSX / Node code is checked by the JS rules and the `NODE_*` rules.
 
 | How you answer | Console | WebSocket / API | MCP / A2A |
 | --- | --- | --- | --- |
@@ -1605,6 +1611,54 @@ source maps, secrets and API tokens...).
 
 `quick` = passive only. `standard` = + active checks. `aggressive`/`auth_deep` = more targets + payload variants.
 
+### Finding verification: differential replay (from 0.3.34)
+
+An active check that sees its indicator does not report it at once. A deterministic gate
+(`src/scopeguard/verify.py`, no LLM) first runs differential requests, and the finding is kept only
+when they agree:
+
+- **replay**: the same test with a fresh random marker shows the indicator again (reproducible, caused
+  by this input, not a cached page);
+- **control**: the parameter's harmless original value does *not* show it (the payload is the cause,
+  not the page itself);
+- **context**: an XSS reflection only inside markup that never runs (an HTML comment, `<textarea>`,
+  `<title>`, `<noscript>`, `<xmp>`) is not reported.
+
+It covers reflected / script-context / `javascript:` XSS, SSTI (a second product, 7*191, must be
+computed), CRLF (a fresh header value must come back), SQL injection (error: the quote reproduces it and
+the original value does not; boolean: both conditions and a stable baseline; time: the 0 s version is
+not slow and the delay repeats), OS command injection (time), open redirect, path traversal and host
+header injection; the agent's probes (input reflection, open redirect) use the same gate. A dropped
+finding is listed with its reason (`not_reproduced`, `control_matched`, `inert_context`,
+`unstable_baseline`) in the attack coverage row "Finding verification (differential replay)", in
+`report.json` `verification`, and as a note-level red flag "Finding not confirmed: ...".
+
+### Console logs, found code and the browser (from 0.3.34)
+
+The site's own JavaScript (the scripts recon and DAST read) is checked for **logging leaks**
+(`src/scopeguard/logscan.py`): a `console.*` call that passes a credential-holding identifier
+(`password`, `accessToken`, `apiKey`, `sessionId`, `authorization`, ...; a word inside a message, a lexer
+`token` or a comment does not count) is a medium finding (CWE-532); `console.log` left in shipped code is
+an info finding. When the **sign-in window** is open, the browser also reports what only a browser
+sees: secrets, tokens, credentials or stack traces printed to the **browser console**, an **auth token in
+`localStorage` / `sessionStorage`** (names only) and **cleartext (http) requests from an https page**
+(mixed content). Values are never kept (redacted). The console shows them as a `browser_analysis`
+status event.
+
+The **log-analyzer sub-agent** (`pentest_agent/subagents/log_analyzer.py`) reviews console output and
+found code with LangChain's `create_agent`, the prompt `prompts/log_analysis_system.md`, two read-only
+tools that run the detectors above (`scan_console_output`, `scan_code`) and a `SummarizationMiddleware`
+for long logs. It only analyses: it writes no code and runs nothing; the input is wrapped as untrusted
+data, and the detectors' findings are always merged in, so a prompt injection cannot hide a detected
+secret. Without an LLM it returns the detectors' findings.
+
+The **test-generator sub-agent** (`pentest_agent/subagents/test_generator.py`) turns findings into
+**pytest regression tests** as source code for you to review and run (`create_agent`, prompt
+`prompts/test_generation_system.md`, a read-only `check_python_syntax` tool, summarization middleware).
+ScopeGuard never runs the generated code; every file must parse (`ast.parse`) or it is dropped, and
+without an LLM it returns a valid skeleton with one skipped test per finding (`SCOPEGUARD_TARGET` base
+URL, GET/HEAD only, `-m integration`).
+
 ## Custom probes (`tools/probe_runner.py`)
 
 The LLM (or, without one, a built-in default plan) picks up to 16 checks from a fixed list. Hand-written
@@ -1988,7 +2042,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.33** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.34** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2179,7 +2233,7 @@ enforces the same rule for everyone: pull request required, no force pushes, no 
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

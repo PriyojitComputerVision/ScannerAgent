@@ -41,10 +41,20 @@ _STACKTRACE_RE = re.compile(r"(?i)\b(?:traceback \(most recent call last\)|excep
                             r"java\.lang\.|org\.springframework\.|werkzeug|django\.|node_modules[/\\])")
 _INTERNAL_PATH_RE = re.compile(r"(?:/(?:home|var|usr|opt|app|srv|root)/[\w./-]{2,}|[A-Za-z]:\\\\?[\w\\./-]{3,})")
 # A console.* call in code whose argument mentions a credential/token: a logging leak in the source.
-_CONSOLE_SENSITIVE_RE = re.compile(
-    r"""(?i)\bconsole\s*\.\s*(?:log|info|debug|warn|error|trace|dir)\s*\([^;\n]{0,200}?"""
-    r"""\b(?:password|passwd|pwd|token|jwt|secret|api[_-]?key|authorization|bearer|credential|session)\b""")
+# A console.* call; its argument list is read up to the closing parenthesis on the same line.
+_CONSOLE_CALL_RE = re.compile(r"\bconsole\s*\.\s*(?:log|info|debug|warn|error|trace|dir)\s*\(([^;\n]{0,300})")
+# A sensitive *identifier* passed as an argument (after string text and comments are blanked):
+# camelCase / snake_case names that hold a credential. Bare "token" / "session" are not on the list:
+# a lexer token, a "Session closed" message or a session object are not credentials.
+_SENSITIVE_IDENT_RE = re.compile(
+    r"""(?<![\w$])(?:password|passwd|pwd|passphrase|secret|client_?secret|api_?key|apikey|"""
+    r"""access_?token|refresh_?token|id_?token|auth_?token|bearer_?token|jwt|bearer|authorization|"""
+    r"""credentials?|session_?id|private_?key|secret_?key)(?![\w$])""", re.IGNORECASE)
 _CONSOLE_ANY_RE = re.compile(r"\bconsole\s*\.\s*(?:log|info|debug|dir|trace)\s*\(")
+# String literals (text blanked, ${...} interpolations kept: they are code) and comments.
+_STRING_RE = re.compile(r"""'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|\$\{[^}]*\}|[^`\\])*`""")
+_COMMENT_RE = re.compile(r"/\*.*?\*/|(?<![:\\])//[^\n]*", re.DOTALL)
+_INTERP_RE = re.compile(r"\$\{([^}]*)\}")
 
 MAX_FINDINGS = 0  # no cap (consistent with the code step; ordering only)
 
@@ -107,17 +117,45 @@ def console_log_findings(lines, url: str = "") -> list[dict]:
     return out
 
 
+def _code_only(args: str) -> str:
+    """The argument text with string contents blanked (``${...}`` interpolations kept: they are code)."""
+    def blank(m: re.Match) -> str:
+        s = m.group(0)
+        if s.startswith("`"):
+            return " ".join(_INTERP_RE.findall(s)) or '""'
+        return '""'
+    return _STRING_RE.sub(blank, args)
+
+
+def _sensitive_console_call(code: str) -> tuple[str, str] | None:
+    """(the console call text, the sensitive identifier) of the first console.* call that passes a
+    credential-holding identifier as an argument; None if there is none."""
+    for m in _CONSOLE_CALL_RE.finditer(code):
+        hit = _SENSITIVE_IDENT_RE.search(_code_only(m.group(1)))
+        if hit:
+            return m.group(0), hit.group(0)
+    return None
+
+
 def code_console_findings(code: str, where: str = "") -> list[dict]:
-    """Findings from ``console.*`` logging statements in a piece of JavaScript ``code``."""
+    """Findings from ``console.*`` logging statements in a piece of JavaScript ``code``.
+
+    Comments are ignored, and only an *identifier* that holds a credential counts (a word inside a
+    log message, a lexer token or a session object does not). Type declaration files (``.d.ts``)
+    hold no runtime code and are skipped."""
+    if str(where).split("#", 1)[0].lower().endswith(".d.ts"):
+        return []
+    code = _COMMENT_RE.sub(" ", code)
     out: list[dict] = []
-    if _CONSOLE_SENSITIVE_RE.search(code):
-        m = _CONSOLE_SENSITIVE_RE.search(code)
+    sensitive = _sensitive_console_call(code)
+    if sensitive:
+        call, ident = sensitive
         out.append(_f(
             severity="medium", category=A09, cwe="CWE-532",
             title="Code logs a credential or token to the console",
-            description=("A console logging statement includes a password, token, secret or "
-                         "Authorization value; it will leak at runtime."),
-            url=where, evidence=_redact(m.group(0)),
+            description=(f"A console logging statement passes `{ident}` (a password, token, secret or "
+                         "Authorization value); it will leak at runtime."),
+            url=where, evidence=_redact(call)[:200],
             recommendation="Remove sensitive data from console.* calls; never log secrets."))
     elif _CONSOLE_ANY_RE.search(code):
         out.append(_f(

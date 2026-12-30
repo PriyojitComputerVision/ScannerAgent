@@ -151,6 +151,13 @@ Python projects are the supported language (other files are marked "partial cove
 | `PASSWORD_LITERAL` | high | CWE-798 | Hardcoded password. | all |
 | `GENERIC_TOKEN` | high | CWE-798 | Hardcoded API token. | all |
 | `HARDCODED_JWT_SECRET` | high | CWE-798 | Hardcoded signing secret (JWT / session key). | all |
+| `JAVA_RUNTIME_EXEC` | high | CWE-78 | OS command built from input and run (Runtime.exec / ProcessBuilder). | .java |
+| `JAVA_DESERIALIZE` | high | CWE-502 | Java native deserialization (ObjectInputStream.readObject) can execute code. | .java |
+| `JAVA_SQL_CONCAT` | high | CWE-89 | SQL built by string concatenation (JDBC) allows SQL injection. | .java |
+| `JAVA_XXE` | medium | CWE-611 | XML parser created without disabling external entities (possible XXE). | .java |
+| `JAVA_WEAK_HASH` | low | CWE-328 | MD5/SHA-1 are weak hashes. | .java |
+| `JAVA_TRUST_ALL_CERTS` | high | CWE-295 | TLS trust manager accepts every certificate (or hostname verification disabled). | .java |
+| `JAVA_PRINT_STACK_TRACE` | low | CWE-209 | printStackTrace() can leak a stack trace to output/logs reachable by users. | .java |
 | `XSS_REFLECTED_RESPONSE` | high | CWE-79 | Request input is written straight into the HTTP response (reflected XSS). | all |
 | `XSS_FSTRING_RESPONSE` | high | CWE-79 | HTML built with an f-string from request data (reflected XSS). | .py, .pyw |
 | `XSS_MARK_SAFE` | medium | CWE-79 | mark_safe()/Markup() disables escaping for a dynamic value. | .py, .pyw |
@@ -288,6 +295,13 @@ Every finding carries the ASVS requirement ids it fails (`asvs` in report.json, 
 | `IDOR_ROUTE_NO_OWNERSHIP_CHECK` | V8.2.2 (L1) Data-level access is checked per object (no IDOR) |
 | `INSECURE_COOKIE` | V3.3.1 (L1) Cookies have the Secure attribute, V3.3.2 (L2) Cookies set SameSite according to their purpose, V3.3.4 (L2) Session cookies have the HttpOnly attribute |
 | `INSECURE_DESERIALIZATION` | V1.5.2 (L2) Untrusted data is deserialized only with safe, restricted types |
+| `JAVA_DESERIALIZE` | V1.5.2 (L2) Untrusted data is deserialized only with safe, restricted types |
+| `JAVA_PRINT_STACK_TRACE` | V16.2.5 (L2) Sensitive data is not written to logs |
+| `JAVA_RUNTIME_EXEC` | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `JAVA_SQL_CONCAT` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `JAVA_TRUST_ALL_CERTS` | V12.3.2 (L2) TLS clients validate server certificates |
+| `JAVA_WEAK_HASH` | V11.4.1 (L1) Only approved hash functions (no MD5 / SHA-1) |
+| `JAVA_XXE` | V1.5.1 (L1) XML parsers do not resolve external entities (XXE) |
 | `JS_API_TOKEN` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
 | `JS_DOCUMENT_WRITE` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
 | `JS_DOM_XSS` | V3.2.2 (L1) Text is rendered with safe functions (textContent), not as HTML, V1.2.1 (L1) Output is encoded for its context (HTML, HTTP response, XML) |
@@ -604,6 +618,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_benchmark.py` | Benchmark harness (scripts/benchmark.py): OWASP scoring, CWE families, published-result loaders, the planted-issue matcher for the website benchmark, ranking and the Excel scorecard. The real run is ``uv run pytest tests/test_benchmark.py --benchmark`` (OWASP BenchmarkPython, fetched into data/benchmarks/). |
 | `tests/test_bot_bypass.py` | Owner bypass headers for bot-protected sites: sent only to that host, only over https, never shown. |
 | `tests/test_bot_challenge.py` | A site behind a bot-protection challenge (Vercel Security Checkpoint, Cloudflare managed challenge) is reported as such: the challenge page is not crawled as the app, gives no findings, and a red flag (error level) says why and how the owner can let the scanner in. Nothing tries to get around it. Local server only. |
+| `tests/test_browser_findings.py` | Browser-window security observations (scopeguard logscan + token-storage + mixed-content). |
 | `tests/test_checkpointer.py` | LangGraph checkpoints in SQLite, async only: connection setup for several concurrent writers, the separate sub-agent database, encryption at rest. |
 | `tests/test_checkpointer_backends.py` | Checkpoint stores: Postgres, SQLite or memory, with "auto" falling back in that order, never leaking the database password. A real Postgres round trip runs when SCOPEGUARD_TEST_POSTGRES_URL is set (CI). |
 | `tests/test_citations.py` | Source citations ([Sn]) — grounding of LLM prose and safe link rendering. |
@@ -628,6 +643,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
 | `tests/test_docker_stamp.py` | The Docker image runs pytest once, at build time, for exactly the code it ships (docker/code_hash.py); a start with the same code skips the tests, other code stops the container. The image keeps no tests, no pytest and no uv download cache, and its health check probes quickly while it starts. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
+| `tests/test_fail_closed_auth.py` | AUTH_ENABLED=false is accepted only on loopback: the server refuses to start otherwise (fail closed). |
 | `tests/test_finding_accuracy.py` | Findings state only what was observed: upload forms (accept), HTTP methods (WSTG-CONF-06), endpoints. |
 | `tests/test_flag_levels.py` | Red-flag levels (scopeguard/flag_levels.py): errors, warnings and scope notes, the same in the reports, get_scan and the browser console (its FLAG_RULES mirror). |
 | `tests/test_frameworks.py` | Security framework crosswalk (scopeguard.frameworks): OWASP Top 10:2025, WSTG 4.2, Proactive Controls 2024, Cheat Sheets, NIST SP 800-53 / CSF 2.0, CIS v8.1, LLM Top 10 / AISVS per finding, SAMM / MASVS context per scan, and the crosswalk in findings, reports, get_scan and the console. |
@@ -639,6 +655,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_guardrails.py` | Pre-run guardrail: authorization, scope (host + www + extra domains), untrusted-content wrapping. |
 | `tests/test_hitl_auth.py` | SSO / MFA sign-in with a human in the loop (LangGraph interrupt). |
 | `tests/test_input_validation.py` | Strict input handling: unknown keys and wrong values are rejected with a clear error, and the session id can never leave the reports folder. |
+| `tests/test_java_rules.py` | Java (JVM) source rules in the code SAST (scopeguard.codecheck BACKEND_RULES, JAVA_EXT). |
 | `tests/test_js_paths.py` | Pages named only inside the site's own JavaScript are crawled too (scopeguard.jspaths + recon). Local server only; scripts are read, never executed, and never counted as pages. |
 | `tests/test_js_secret_precision.py` | A client-side secret is reported once and only when it looks like one: an event table entry such as access_token: "access_token" (Supabase realtime) is a name, not a secret; the DAST engine's JS check and the sandbox check name the same rule on the same line, which dedupe merges into one finding. |
 | `tests/test_k8s_sandbox.py` | Kubernetes sandbox: the network-isolation probe (k8s._PROBE) run locally. |
@@ -648,6 +665,8 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
 | `tests/test_local_tls.py` | HTTPS for the local server (pentest_agent/local_tls.py): local CA, localhost certificate, clients. |
+| `tests/test_log_analyzer.py` | Log-analyzer sub-agent (create_agent + prompt + read-only tools + summarizer middleware). |
+| `tests/test_logscan.py` | Deterministic console-log / code logging analysis (scopeguard/logscan.py). |
 | `tests/test_mcp_server.py` | MCP server + shared scan service: guardrails, run lifecycle, untrusted output. |
 | `tests/test_network_policy.py` | Network policy (scopeguard/netpolicy.py): metadata/link-local blocking, DNS rebinding protection at connect time, and enforcement in every layer. |
 | `tests/test_new_checks.py` | The extra SAST and DAST checks: code rules (archives, temp files, assert, ciphers, IVs, password hashing, timing-safe compare, SQLAlchemy text(), Django hosts, debug server), website JavaScript rules (DOM XSS, string timers, API tokens), and DAST checks (Subresource Integrity, weak HSTS, forms posting to HTTP, GraphQL introspection, more exposed files). Positive and safe variants; no network. |
@@ -680,6 +699,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_sign_in_views.py` | Sign-in pause: the detected way in (window / user name + password / session or JWT), the operator's typed password filled into the site's own form, the timeout that nobody chose, and the window's browser + countdown. |
 | `tests/test_sso_auto_login.py` | Automatic SSO sign-in: through a form-based identity provider with stored credentials (tools/sso_login.py), and in a browser window the server opens for the operator, with the session captured afterwards (tools/browser_signin.py, websocket_server._ask_sign_in). No real network, no real browser. |
 | `tests/test_system_trust_store.py` | SYSTEM_TRUST_STORE: TLS client verification against the OS trust store (truststore), for company laptops whose SSL-inspection root certificate is only in the operating system's store. Server-side TLS (uvicorn's HTTPS) must keep working: only client contexts change. |
+| `tests/test_test_generator.py` | Test-generator sub-agent (create_agent + prompt + read-only syntax tool). Nothing is executed. |
 | `tests/test_textsafe.py` | Hyperlinks are removed from all text read from scanned websites. |
 | `tests/test_tool_authz.py` | RBAC + ABAC at every tool invocation (pentest_agent/tool_authz.py): graph tools, MCP tools, A2A. |
 | `tests/test_tracing.py` | LangSmith tracing: enable/disable logic and secret redaction of uploaded runs. |
@@ -687,5 +707,6 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_ttl_cache.py` | TTL caching of LLM calls and whole scans (5-minute default). |
 | `tests/test_update_check.py` | The once-a-day "new version available" check (scopeguard/update_check.py): no real request to PyPI. |
 | `tests/test_upload_and_injection.py` | Active file-upload testing (benign disguised payloads) and prompt-injection/ jailbreak detection in page content. |
+| `tests/test_verify_gate.py` | Deterministic differential verification gate for active DAST findings (scopeguard/verify.py). |
 | `tests/test_web_ui.py` | Browser console (pentest_agent/web_ui.py): static files, demo login, JSON routes, origin check. |
 | `tests/test_websocket_server.py` | These tests only exercise the WebSocket endpoint's *rejection* paths (missing session_id, malformed JSON, schema validation errors, the authorization gate). They deliberately never send a valid+authorized payload, because that would kick off `graph.astream(...)`, which fans out into real recon/DAST/LLM calls -- out of scope for a unit test. The graph's own node logic (e.g. the authorization gate) is covered directly in `test_graph_validate_node.py`. |
