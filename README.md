@@ -375,6 +375,45 @@ counted, also for a provider without a cap, and once more per entry point (`ws` 
 `chatbot`, `other` = CLI / golden check; kept `LLM_CALLS_KEEP_DAYS`, default 30): the console header, MCP
 `scan_policy.llm.calls_today`, the A2A `policy` action and `GET /api/llm/usage?days=N` all show the same numbers.
 
+**Several API keys per provider (key pool, from 0.3.36)**: put them on one line, separated by commas:
+
+```
+OPENROUTER_API_KEY=key1,key2,key3
+GROQ_API_KEY=key1,key2
+```
+
+The keys are used one after the other: key 1 serves every request until its daily cap (the
+`*_DAILY_MAX_CALLS` value is **per key**) or the provider's own daily limit, then key 2 picks up from there, and
+so on, so 3 OpenRouter keys at 50 give 150 calls a day. When the provider answers a request with its daily limit
+("free-models-per-day", Groq TPD/RPD), that key is marked spent and the same request is sent again at once with
+the next key; the daily cooldown starts only when every key is spent. One `.env` holds both providers' keys:
+switching the provider (console switch, `LLM_PROVIDER`) switches the pool. Admins can add more keys in the
+console (**Admin › LLM keys**): each key is checked with a real call first, stored encrypted in the account
+store (`sg_server_llm_keys`, closed to the Data API roles) and used after the `.env` keys; the tab shows every
+key's hint, today's calls, the limit and which key is in use now. Keys are never shown, logged or returned,
+only hints such as `sk-...wxyz`. The chatbot reads the same line from the main `.env` and uses its keys the same
+way. Users' own keys (Account › My LLM key) stay single keys and are not part of the pool.
+
+**`scopeguard.keypool` as a library** (standard library only; ships with `pip install pentest-agent`):
+
+```python
+# .env:  OPENROUTER_API_KEY=key1,key2,key3
+from scopeguard.keypool import KeyPool
+
+pool = KeyPool.from_env("OPENROUTER", daily_cap=50, path="llm-calls.db")   # 150 calls a day
+
+answer = pool.call(lambda key: send_request(key),                    # your own request code
+                   is_daily_limit=lambda exc: "per-day" in str(exc)) # next key on a daily-limit error
+
+key = pool.acquire()        # or by hand: the next key, one call counted on it
+pool.mark_spent(key)        # the provider said this key is used up today
+print(pool.status())        # hints and counts per key, never a key
+```
+
+`KeyPool(keys, daily_cap=0, path=None, name="default")` takes any list of keys; the counts live per key
+fingerprint and UTC day in the SQLite file `path` (shared by every process that opens it) or in memory.
+`python -m scopeguard.keypool OPENROUTER --cap 50 --db llm-calls.db` prints today's use per key.
+
 **Automatic OpenRouter model switching** (`OPENROUTER_FALLBACK_MODELS`, comma-separated, each optionally
 `model=max_tokens`): when the main model fails on the provider's side (an upstream error such as NVIDIA's
 "DEGRADED function cannot be invoked", a removed model, an upstream rate limit, 502/503/504), the same request
@@ -2132,7 +2171,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.35** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.36** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2152,30 +2191,25 @@ docker run --rm -p 8765:8765 --env-file .env \
   -v "$PWD/golden/results:/app/golden/results" pentest-agent
 ```
 
-**pytest runs once, when the image is built** (a `test` stage, offline, keys masked; 4 pytest workers, `--build-arg PYTEST_WORKERS=N` to change; live `[ 42%]` progress with `docker build --progress=plain`), not on every start.
-The build stamps a SHA-256 of the code it tested (`docker/code_hash.py`), and Docker reuses that layer
-while `src/`, `tests/`, `prompts/`, the lock file and the golden dataset are unchanged, so rebuilding the
-same code skips pytest. Each start then checks the stamp (same code = tests skipped; other code, e.g. a
-folder mounted over `/app/src` = exit 3: rebuild), runs the **golden-dataset drift check** (needs
-`GROQ_API_KEY`) and starts the **server** on `0.0.0.0:8765`, stopping at the first failure with that
-step's exit code. `-e GOLDEN_ARGS=--allow-no-llm` skips the model part. `.env` is never copied into the image.
+**No pytest in the image**: the test suite runs in the Tests workflow (every pull request, and on `main`
+before the image is built) and on your machine (`uv run pytest`). Each start runs the **golden-dataset
+drift check** (needs `GROQ_API_KEY`) and starts the **server** on `0.0.0.0:8765`, stopping at the first
+failure with that step's exit code. `-e GOLDEN_ARGS=--allow-no-llm` skips the model part. `.env` is never copied into the image.
 
-The final image is smaller: no `tests/`, no pytest and its plugins (`uv sync --no-dev --extra all`), and
+The image is small: no `tests/`, no pytest and its plugins (`uv sync --no-dev --extra all`), and
 no uv download cache (BuildKit cache mounts; Docker 23+ builds with BuildKit by default). The health
 check probes `/healthz` every 5 s while the container starts (`--start-interval`, Docker 25+), so it is
 healthy as soon as the server answers.
 
-Building needs memory: on a PC with little free RAM, use `--build-arg PYTEST_WORKERS=2`. GitHub builds
+GitHub builds
 the image for you: the **Docker image** workflow (`.github/workflows/docker.yml`) runs on pull requests
 that change `Dockerfile`, `docker/`, `pyproject.toml` or `uv.lock`, on every merge to `main` as the
 second step of the release workflow (`publish.yml`: Tests -> Docker image -> PyPI, one workflow, all shown
-on the merge commit's checks), and by hand from the Actions tab. It builds the image with its in-image tests, starts it once with
+on the merge commit's checks), and by hand from the Actions tab. It builds the image, starts it once with
 `GOLDEN_ARGS=--no-llm` and waits until it is healthy. Layers are kept in the GitHub Actions cache (made on
 `main`, read by every pull request). A release's version bump keeps the dependency and Chromium layers:
 they are keyed on `pyproject.toml` / `uv.lock` with the project's own version blanked (stage
-`lockfiles`), so only a real dependency change rebuilds them. The in-image tests skip the few marked
-`repo_files` (they read `docs/`, `chatbots/`, `Dockerfile` or `.github/`, which the image does not hold);
-the Tests workflow runs them.
+`lockfiles`), so only a real dependency change rebuilds them.
 
 **SSO sign-in window from the container** (Linux desktop host, X11): the image includes Playwright's
 Chromium. Allow local clients on your X server, forward the display and declare it yours:
@@ -2309,7 +2343,7 @@ repository lists every funding link, from `.github/FUNDING.yml`).
 request:
 
 ```bash
-git config core.hooksPath .githooks          # once per clone: enables .githooks/pre-push
+git config core.hooksPath .githooks          # once per clone: enables pre-commit, commit-msg, pre-push
 git switch -c fix/something
 git push -u origin fix/something             # then open the pull request on GitHub
 ```
@@ -2321,10 +2355,25 @@ The `pre-push` hook refuses `git push origin main`. A push the owner has approve
 is allowed once with `ALLOW_MAIN_PUSH=1 git push origin main`. On GitHub, a branch ruleset on `main`
 enforces the same rule for everyone: pull request required, no force pushes, no deletion.
 
+The `pre-commit` hook checks each commit before it is made (the same rules CI and the tests enforce, caught
+earlier):
+
+- no commit on `main` (`ALLOW_MAIN_COMMIT=1` once, for an approved one);
+- author and committer are a person, never Claude / Anthropic; a note when `user.email` is not a GitHub
+  noreply address;
+- no secrets or local data: `.env` files (`.env.example` is fine), `keys/`, `*.pem`, `*.key`, `*.p12`,
+  `*.pfx`, `*.secret`, databases, `data/` and `checkpoints/`; no private key and no merge-conflict marker in
+  the staged lines;
+- staged Python files: `ruff check` and no radon rank D or worse function; a change under `src/` also runs
+  `mypy src` (needs `uv`).
+
+The `commit-msg` hook refuses an empty message and AI attribution lines (a `Co-Authored-By: Claude` trailer,
+"Generated with Claude Code"). Tests: `tests/test_git_hooks.py`.
+
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35, 0.3.36) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

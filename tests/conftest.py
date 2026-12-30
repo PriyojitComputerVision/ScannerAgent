@@ -110,9 +110,6 @@ import pytest
 
 
 def pytest_configure(config) -> None:
-    # Tests that read repository files outside the Docker image (docs/, chatbots/, Dockerfile, docker/,
-    # .github/): the image build runs pytest -m "not repo_files"; the Tests workflow runs them all.
-    config.addinivalue_line("markers", "repo_files: reads repository files that the Docker image does not contain")
     # The real benchmark run (OWASP BenchmarkPython, scripts/benchmark.py): only with --benchmark.
     config.addinivalue_line("markers", "benchmark: runs a real benchmark suite (needs --benchmark)")
 
@@ -244,6 +241,10 @@ def _clear_ttl_caches():
     from pentest_agent import llm_quota
 
     llm_quota.reset()
+    from pentest_agent import llm_keys
+
+    llm_keys.invalidate()
+    llm_keys.clear()
     from pentest_agent import llm as _llm
 
     _llm.reset_summary_spacing()

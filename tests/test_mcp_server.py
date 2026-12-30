@@ -260,13 +260,20 @@ async def test_credential_profile_is_used_but_never_returned(cred_file, fake_gra
     started = await _call("start_scan", {"target_url": "https://app.example.com/",
                                          "authorization_confirmed": True, "credentials": "app"})
     res = await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
+    for _ in range(12):  # a busy machine (pytest -n auto) can take longer; the audit record is written at the end
+        if res["status"] not in ("queued", "running"):
+            break
+        res = await _call("get_scan", {"scan_id": started["scan_id"], "wait_seconds": 5})
+    assert res["status"] not in ("queued", "running")
     assert res["credentials"] == "profile:app"
     # The secret goes into the encrypted in-memory vault, never into the graph state (checkpoint).
     assert fake_graph.inputs["credentials_held"]["login"] is True
     assert "S3cret-pw!" not in json.dumps(fake_graph.inputs)
     everything = json.dumps([started, res, await _call("scan_policy"), await _call("list_scans")])
     assert "S3cret-pw!" not in everything and "eyJhbGciOi" not in everything
-    assert "S3cret-pw!" not in Path(settings.audit_log_path).read_text(encoding="utf-8")
+    # The fake graph writes no audit record; the file exists only when another test of this worker wrote one.
+    audit = Path(settings.audit_log_path)
+    assert "S3cret-pw!" not in (audit.read_text(encoding="utf-8") if audit.exists() else "")
 
 
 async def test_credential_profile_is_bound_to_its_hosts(cred_file, monkeypatch):

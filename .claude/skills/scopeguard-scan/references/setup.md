@@ -26,7 +26,9 @@ in the repository.
 **First start of the server** (`pentest-agent`, also after `pip install`): with no settings file in
 the folder, a terminal guide offers to create `.env` (or use / rename another file:
 `pentest-agent --env-file prod.env`, or `SCOPEGUARD_ENV_FILE`) and asks the LLM provider, its key
-(hidden) and the hosts agents may scan (`MCP_ALLOWED_TARGETS` / `A2A_ALLOWED_TARGETS`).
+(hidden) and the hosts agents may scan (`MCP_ALLOWED_TARGETS` / `A2A_ALLOWED_TARGETS`). Several keys
+of one provider go on one line (`OPENROUTER_API_KEY=key1,key2,key3`) and are used one after the other, the
+daily cap per key; an admin can add more in the console (Admin › LLM keys).
 `pentest-agent --setup` asks again; `--no-setup` never asks. The user runs these in their own terminal:
 never type an API key into the chat for them.
 
@@ -36,11 +38,9 @@ PostgreSQL). An installed Edge or Chrome is used as is; with no usable browser t
 download Playwright's Chromium, or `pentest-agent --install-browsers [chromium|firefox|webkit|all]`
 downloads it. Without a browser the scan still offers the session / token hand-over.
 
-**Docker** (optional; the agent runs without it): the image runs the test suite once, when it is
-built, and stamps the code it tested. A start with the same code skips the tests and serves at once
-(`docker logs` says "pytest already passed for this code at build time"); a start that stops with
-exit 3 and "rebuild the image" means the code changed since the build. Build on a low-memory PC with
-`--build-arg PYTEST_WORKERS=2`; the health check turns healthy within seconds of the server answering.
+**Docker** (optional; the agent runs without it): the image holds no tests and runs no pytest (the
+project's CI tests the code before the image is built). A start runs the golden check and then the
+server; the health check turns healthy within seconds of the server answering.
 
 **New version notice**: the commands print a framed box in the terminal when PyPI has a newer
 release (its version, the Python versions it runs on, `pip install -U pentest-agent`), and agents

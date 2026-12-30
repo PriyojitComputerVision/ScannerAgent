@@ -192,6 +192,9 @@ class Settings:
     openrouter_max_retries: int = 1
     groq_daily_max_calls: int = llm_quota.DEFAULT_LIMITS["groq"]
     openrouter_daily_max_calls: int = llm_quota.DEFAULT_LIMITS["openrouter"]
+    # The key pools (PREFIX_API_KEY, PREFIX_API_KEY_1, ...; used in order, the cap per key).
+    groq_api_keys: list[str] = field(default_factory=list, repr=False)
+    openrouter_api_keys: list[str] = field(default_factory=list, repr=False)
     llm_calls_db: Path = field(default_factory=lambda: REPO / "data" / "llm" / "llm_calls.sqlite")
 
     @property
@@ -285,7 +288,8 @@ def load_settings() -> Settings:
 
 def _groq_fields(env: dict[str, str]) -> dict[str, Any]:
     return {
-        "groq_api_key": env.get("GROQ_API_KEY", ""),
+        "groq_api_key": (llm_quota.pool_from(env, "groq") or [env.get("GROQ_API_KEY", "")])[0],
+        "groq_api_keys": llm_quota.pool_from(env, "groq"),
         "groq_model": env.get("GROQ_MODEL") or "openai/gpt-oss-20b",
         # reply budget for the chat model; Groq counts it against the per-request limit
         "groq_max_tokens": int(env.get("CHATBOT_MAX_TOKENS") or 3000),
@@ -298,7 +302,8 @@ def _groq_fields(env: dict[str, str]) -> dict[str, Any]:
 
 def _openrouter_fields(env: dict[str, str]) -> dict[str, Any]:
     return {
-        "openrouter_api_key": env.get("OPENROUTER_API_KEY", ""),
+        "openrouter_api_key": (llm_quota.pool_from(env, "openrouter") or [env.get("OPENROUTER_API_KEY", "")])[0],
+        "openrouter_api_keys": llm_quota.pool_from(env, "openrouter"),
         "openrouter_model": env.get("OPENROUTER_MODEL") or "nvidia/nemotron-3-ultra-550b-a55b:free",
         "openrouter_provider_only": env.get("OPENROUTER_PROVIDER_ONLY", "nvidia"),
         "openrouter_allow_fallbacks": (env.get("OPENROUTER_ALLOW_FALLBACKS") or "false").strip().lower()
@@ -404,7 +409,7 @@ def _openrouter_llm(s: Settings, max_tokens: int | None):
     routing: dict[str, Any] = {"allow_fallbacks": s.openrouter_allow_fallbacks, **({"only": only} if only else {})}
     # Every request (SDK retries too) is counted against OPENROUTER_DAILY_MAX_CALLS before it is sent.
     sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "openrouter",
-                                                       s.openrouter_daily_max_calls, key)
+                                                       s.openrouter_daily_max_calls, s.openrouter_api_keys or key)
     client = openrouter.OpenRouter(api_key=key, client=sync_client, async_client=async_client)
     # reasoning_details of earlier answers are passed back unmodified by ChatOpenRouter.
     return ChatOpenRouter(model=s.openrouter_model, api_key=key, client=client, temperature=0.0,
@@ -418,14 +423,16 @@ def llm_view(s: Settings | None = None) -> dict:
     s = s or load_settings()
     models = {"groq": s.groq_model, "openrouter": s.openrouter_model}
     keys = {"groq": s.groq_api_key, "openrouter": s.openrouter_api_key}
+    pools = {"groq": s.groq_api_keys or [s.groq_api_key], "openrouter": s.openrouter_api_keys or [s.openrouter_api_key]}
     caps = {"groq": s.groq_daily_max_calls, "openrouter": s.openrouter_daily_max_calls}
     providers = []
     for p in PROVIDERS:
         key = (keys[p] or "").strip()
         try:
-            used = llm_quota.used(s.llm_calls_db, p, llm_quota.key_id(key))
-            quota = ({"capped": True, "limit": caps[p], "used": used, "remaining": max(0, caps[p] - used),
-                      "setting": llm_quota.SETTING[p]} if caps[p] > 0 else {"capped": False})
+            n = max(1, len(pools[p]))
+            used = llm_quota.used_pool(s.llm_calls_db, p, [llm_quota.key_id(k) for k in pools[p]])
+            quota = ({"capped": True, "limit": caps[p] * n, "used": used, "remaining": max(0, caps[p] * n - used),
+                      "keys": n, "setting": llm_quota.SETTING[p]} if caps[p] > 0 else {"capped": False, "keys": n})
         except (OSError, ValueError) as exc:
             log.warning("LLM call counter unreadable: %s", exc)
             quota = {"capped": caps[p] > 0, "error": "counter unreadable"}
@@ -475,7 +482,8 @@ def make_llm(s: Settings, max_tokens: int | None = None):
     # Few retries: a per-minute limit clears quickly, and a daily limit will not clear by retrying;
     # the UI shows the wait instead (describe_error). Every request (SDK retries too) is counted
     # against GROQ_DAILY_MAX_CALLS before it is sent.
-    sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "groq", s.groq_daily_max_calls, key)
+    sync_client, async_client = llm_quota.http_clients(s.llm_calls_db, "groq", s.groq_daily_max_calls,
+                                                       s.groq_api_keys or key)
     return ChatGroq(model=s.groq_model, api_key=key, temperature=0.0, max_retries=s.groq_max_retries,
                     http_client=sync_client, http_async_client=async_client, **kwargs)
 

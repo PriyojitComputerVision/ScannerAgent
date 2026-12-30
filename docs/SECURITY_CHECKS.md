@@ -661,12 +661,13 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_dedupe.py` | Findings from recon, DAST and probes that describe the same issue are merged. |
 | `tests/test_dependency_files_and_tool_cap.py` | Code tool findings are all kept, most severe first (there is no per-tool cap any more), and lock files reach pip-audit also when the code comes as a git link or as single files (once only a .zip kept them). |
 | `tests/test_dns_pinning.py` | DNS is resolved once per scan and each host keeps one endpoint: a rebind (in-scope name moved to an internal address) has no effect, and the scan never moves to another address mid-run. |
-| `tests/test_docker_stamp.py` | The Docker image runs pytest once, at build time, for exactly the code it ships (docker/code_hash.py); a start with the same code skips the tests, other code stops the container. The image keeps no tests, no pytest and no uv download cache, and its health check probes quickly while it starts. |
+| `tests/test_docker_image.py` | The Docker image holds no tests and runs no pytest (the Tests workflow tests the code before the image is built): its start is the golden check and then the server. It keeps no uv download cache, keeps the dependency and Chromium layers across version bumps and docs edits, and probes its health quickly. |
 | `tests/test_engine_read_timeout.py` | A page whose body stalls after the headers must not abort the whole scan. |
 | `tests/test_fail_closed_auth.py` | AUTH_ENABLED=false is accepted only on loopback: the server refuses to start otherwise (fail closed). |
 | `tests/test_finding_accuracy.py` | Findings state only what was observed: upload forms (accept), HTTP methods (WSTG-CONF-06), endpoints. |
 | `tests/test_flag_levels.py` | Red-flag levels (scopeguard/flag_levels.py): errors, warnings and scope notes, the same in the reports, get_scan and the browser console (its FLAG_RULES mirror). |
 | `tests/test_frameworks.py` | Security framework crosswalk (scopeguard.frameworks): OWASP Top 10:2025, WSTG 4.2, Proactive Controls 2024, Cheat Sheets, NIST SP 800-53 / CSF 2.0, CIS v8.1, LLM Top 10 / AISVS per finding, SAMM / MASVS context per scan, and the crosswalk in findings, reports, get_scan and the console. |
+| `tests/test_git_hooks.py` | The repository's git hooks (.githooks/pre-commit, .githooks/commit-msg), run in a throwaway repo. |
 | `tests/test_git_link_target.py` | A git clone link is source code, not a website: it is refused as a website scan target everywhere. |
 | `tests/test_gitignore.py` | The project's .gitignore decides what the code SAST leaves out (scopeguard/gitignore.py). |
 | `tests/test_golden_dataset.py` | Golden dataset: schema, deterministic data checks, model checks, judge gate, drift verdict. |
@@ -683,6 +684,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_k8s_shutdown.py` | Server exit closes the Kubernetes sandbox at once: running kubectl / kind / docker commands end, this server's Jobs and pods are deleted, a half-made kind cluster is removed, and the kind node is stopped when no other ScopeGuard server on this host uses it (no real cluster: commands are faked). |
 | `tests/test_live_feed.py` | Live follow: another tab (same account, or an admin) watches a console scan as it runs. |
 | `tests/test_llm_budget.py` | Every LLM call fits the model: chunk, summarize, extract; a 413 shrinks the request (tenacity). |
+| `tests/test_llm_key_pool.py` | LLM key pool: several keys per provider (KEY=key1,key2,... in .env + keys an admin added), used in order, the daily cap per key; a key's daily limit hands over to the next key. scopeguard.keypool is the standard-library core, usable on its own. |
 | `tests/test_llm_pacer.py` | LLM calls are paced to the provider's rate limits; a 429 waits exactly what it asks (no network). |
 | `tests/test_llm_quota.py` | GROQ_DAILY_MAX_CALLS / OPENROUTER_DAILY_MAX_CALLS: one SQLite counter per UTC day and provider for every process, retries included; the provider switch. |
 | `tests/test_local_tls.py` | HTTPS for the local server (pentest_agent/local_tls.py): local CA, localhost certificate, clients. |

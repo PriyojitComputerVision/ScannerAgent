@@ -58,13 +58,17 @@ def test_llm_view_shows_both_providers_and_todays_calls(tmp_path):
     import scopeguard_common as sc
 
     s = dataclasses.replace(sc.load_settings(), llm_calls_db=tmp_path / "c.sqlite", groq_daily_max_calls=100,
-                            openrouter_daily_max_calls=50, llm_provider="openrouter")
+                            openrouter_daily_max_calls=50, llm_provider="openrouter",
+                            openrouter_api_key="sk-or-v1-" + "a" * 40, openrouter_api_keys=[])
     llm_quota.reserve(s.llm_calls_db, "openrouter", 50, llm_quota.key_id(s.openrouter_api_key))
     view = sc.llm_view(s)
     assert view["provider"] == "openrouter" and [p["id"] for p in view["providers"]] == ["groq", "openrouter"]
     assert view["quota"] == {"capped": True, "limit": 50, "used": 1, "remaining": 49,
-                             "setting": "OPENROUTER_DAILY_MAX_CALLS"}
+                             "keys": 1, "setting": "OPENROUTER_DAILY_MAX_CALLS"}
     assert next(p for p in view["providers"] if p["id"] == "groq")["quota"]["remaining"] == 100
+    pool = ["sk-or-v1-" + c * 40 for c in "abc"]
+    view = sc.llm_view(dataclasses.replace(s, openrouter_api_keys=pool))
+    assert view["quota"]["limit"] == 150 and view["quota"]["keys"] == 3 and view["quota"]["used"] == 1
 
 
 def test_ui_launcher_forwards_the_llm_switch():

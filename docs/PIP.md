@@ -43,7 +43,7 @@ python3.12 -m venv .venv          # or python3.13 / python3.14
 . .venv/bin/activate                # Windows: .venv\Scripts\activate
 pip install pentest-agent           # from PyPI (https://pypi.org/project/pentest-agent/)
 pip install "pentest-agent[postgres]"   # optional: checkpoints in PostgreSQL (CHECKPOINT_BACKEND)
-pip install dist/pentest_agent-0.3.35-py3-none-any.whl    # or a wheel you built (see the end)
+pip install dist/pentest_agent-0.3.36-py3-none-any.whl    # or a wheel you built (see the end)
 ```
 
 With uv: `uv tool install pentest-agent` puts every command on your PATH in its own environment.
@@ -207,9 +207,9 @@ the common ones for you; `--env-file NAME` / `SCOPEGUARD_ENV_FILE` use a file wi
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `LLM_PROVIDER` | `groq` | `groq` or `openrouter`: which provider every LLM call uses (the console and chatbot page can switch it until restart). |
-| `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Empty = deterministic offline mode. |
+| `GROQ_API_KEY` | empty | Groq key for probe planning and summaries. Several keys: `key1,key2,key3`, used one after the other (a duplicate counts once). Empty = deterministic offline mode. |
 | `OPENROUTER_API_KEY` / `OPENROUTER_MODEL` | empty / `nvidia/nemotron-3-ultra-550b-a55b:free` | OpenRouter key and model (with `LLM_PROVIDER=openrouter`); `OPENROUTER_MAX_TOKENS` 65536, `OPENROUTER_CONTEXT_TOKENS` 1000000. |
-| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider and API key (counted per scrypt key fingerprint, never the key, so a new key starts at 0), retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
+| `GROQ_DAILY_MAX_CALLS` / `OPENROUTER_DAILY_MAX_CALLS` | `100` / `50` | Hard daily caps per provider and **per API key** (several keys in one `*_API_KEY` line: the day's limit is cap x keys; counted per scrypt key fingerprint, never the key, so a new key starts at 0), retries included; past a cap LLM steps use their fallback until 00:00 UTC. 0 = no cap. |
 | `LLM_ENABLED` | `true` | `false` = No LLM: every LLM step uses its deterministic fallback (the console's switch has a No LLM choice; a scan can also pass `use_llm=false`). |
 | `LLM_CALLS_BACKEND` | `auto` | Where the LLM call counts live: `postgres` = the account store's database (`ACCOUNTS_POSTGRES_URL`, else `CHECKPOINT_POSTGRES_URL`; needs `pentest-agent[postgres]`), shared by every machine on it; `sqlite` = `LLM_CALLS_DB`; `auto` = Postgres when that URL is set (an unreachable Postgres is skipped for a minute, counting in SQLite). |
 | `LLM_CALLS_DB` / `LLM_CALLS_KEEP_DAYS` | `./data/llm/llm_calls.sqlite` / `30` | The SQLite counter (relative to `SCOPEGUARD_HOME`), with per-entry-point counts (console, MCP, A2A, chatbot, CLI) kept this many days. |
@@ -232,6 +232,22 @@ Every tool call is authorized (RBAC + ABAC, `keys/abac_subjects.json`), not only
 switching the LLM provider in the console needs the admin role (`llm:configure`).
 
 Environment variables beat `.env`.
+
+## The key pool as a library
+
+`scopeguard.keypool` (standard library only) uses several API keys of one provider in order, with a daily
+cap per key, for your own programs too:
+
+```python
+# .env:  OPENROUTER_API_KEY=key1,key2,key3
+from scopeguard.keypool import KeyPool
+
+pool = KeyPool.from_env("OPENROUTER", daily_cap=50, path="llm-calls.db")   # 150 calls a day
+answer = pool.call(lambda key: send_request(key), is_daily_limit=lambda exc: "per-day" in str(exc))
+```
+
+`pool.acquire()` / `pool.mark_spent(key)` / `pool.status()` do it by hand; a key listed twice counts once.
+`python -m scopeguard.keypool OPENROUTER --cap 50 --db llm-calls.db` prints today's use per key (hints only).
 
 ## Bundled files
 
@@ -425,7 +441,7 @@ the version is bumped automatically:
    | Order | Step | What it checks |
    |---|---|---|
    | 1 | **Tests** (`tests.yml`, called) | ruff, the full pytest suite and `scopeguard --simulate` on Python 3.12, 3.13 and 3.14, the MCP chatbot's tests, PostgreSQL, the golden dataset |
-   | 2 | **Docker image** (`docker.yml`, called) | builds the image (pytest runs inside it; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
+   | 2 | **Docker image** (`docker.yml`, called) | builds the image (no pytest inside it: the Tests job already ran the suite; unchanged layers such as the dependencies and Chromium come from the cache), starts it and waits until it is healthy |
    | 3 | **Release** (the jobs of `publish.yml`) | the release jobs below |
 
    A failed step stops the chain: no PyPI upload without passed tests and a working image, and the tests
