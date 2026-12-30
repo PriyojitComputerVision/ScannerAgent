@@ -288,7 +288,7 @@ checks it is reachable and the branch/tag exists, then clones it (shallow, no cr
 target empty in the approval card (a site you do give only labels the report; nothing is sent to it).
 
 Scans need your approval (that is the authorization confirmation) and the `admin` role
-(`CHATBOT_ROLES=admin`, upload needs `scan:source`). **Python only for now**: other languages are only
+(`CHATBOT_ROLES=admin`, upload needs `scan:source`). **Python, Java, JavaScript / TypeScript and PHP** are covered; other languages are only
 partly covered. Remove an attachment with **Remove**.
 
 ### When an upload fails

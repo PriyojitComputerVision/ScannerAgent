@@ -158,6 +158,16 @@ Python projects are the supported language (other files are marked "partial cove
 | `JAVA_WEAK_HASH` | low | CWE-328 | MD5/SHA-1 are weak hashes. | .java |
 | `JAVA_TRUST_ALL_CERTS` | high | CWE-295 | TLS trust manager accepts every certificate (or hostname verification disabled). | .java |
 | `JAVA_PRINT_STACK_TRACE` | low | CWE-209 | printStackTrace() can leak a stack trace to output/logs reachable by users. | .java |
+| `PHP_EVAL` | high | CWE-95 | eval() / create_function() / preg_replace /e runs dynamic PHP code. | .php, .phtml |
+| `PHP_COMMAND_EXEC` | high | CWE-78 | OS command built from a variable and run (system / exec / shell_exec / backticks). | .php, .phtml |
+| `PHP_SQL_CONCAT` | high | CWE-89 | SQL built from variables (concatenation or "$var" interpolation) allows SQL injection. | .php, .phtml |
+| `PHP_UNSERIALIZE` | high | CWE-502 | unserialize() of data can instantiate objects and run their magic methods (object injection). | .php, .phtml |
+| `PHP_FILE_INCLUDE` | high | CWE-98 | include/require of a path from request input (local / remote file inclusion). | .php, .phtml |
+| `PHP_EXTRACT_INPUT` | medium | CWE-621 | extract()/parse_str() on request input overwrites local variables (variable injection). | .php, .phtml |
+| `PHP_WEAK_PASSWORD_HASH` | high | CWE-916 | Password hashed with a fast hash (md5 / sha1 / crypt). | .php, .phtml |
+| `PHP_TLS_VERIFY_OFF` | high | CWE-295 | TLS certificate verification disabled (cURL / stream context). | .php, .phtml |
+| `PHP_XXE_NOENT` | high | CWE-611 | XML parsed with entity substitution on (LIBXML_NOENT): XXE. | .php, .phtml |
+| `PHP_DISPLAY_ERRORS` | low | CWE-209 | display_errors turned on: error details and paths are shown to visitors. | .php, .phtml |
 | `XSS_REFLECTED_RESPONSE` | high | CWE-79 | Request input is written straight into the HTTP response (reflected XSS). | all |
 | `XSS_FSTRING_RESPONSE` | high | CWE-79 | HTML built with an f-string from request data (reflected XSS). | .py, .pyw |
 | `XSS_MARK_SAFE` | medium | CWE-79 | mark_safe()/Markup() disables escaping for a dynamic value. | .py, .pyw |
@@ -330,6 +340,16 @@ Every finding carries the ASVS requirement ids it fails (`asvs` in report.json, 
 | `OPEN_REDIRECT` | V3.7.2 (L2) No automatic redirects to untrusted hosts (open redirect) |
 | `PASSWORD_LITERAL` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
 | `PATH_TRAVERSAL` | V5.3.2 (L1) File paths are not built from user input (path traversal) |
+| `PHP_COMMAND_EXEC` | V1.2.5 (L1) OS commands are not built from untrusted input |
+| `PHP_DISPLAY_ERRORS` | V13.4.2 (L2) Debug modes are disabled in production |
+| `PHP_EVAL` | V1.3.2 (L1) No eval() or other dynamic code execution on untrusted data |
+| `PHP_EXTRACT_INPUT` | V15.3.3 (L2) Mass assignment is prevented (allowed fields per action) |
+| `PHP_FILE_INCLUDE` | V5.3.2 (L1) File paths are not built from user input (path traversal) |
+| `PHP_SQL_CONCAT` | V1.2.4 (L1) Database queries are parameterized (SQL, NoSQL) |
+| `PHP_TLS_VERIFY_OFF` | V12.3.2 (L2) TLS clients validate server certificates |
+| `PHP_UNSERIALIZE` | V1.5.2 (L2) Untrusted data is deserialized only with safe, restricted types |
+| `PHP_WEAK_PASSWORD_HASH` | V11.4.2 (L2) Passwords are stored with a slow password hash |
+| `PHP_XXE_NOENT` | V1.5.1 (L1) XML parsers do not resolve external entities (XXE) |
 | `PIPE_TO_SHELL` | V15.2.4 (L3) Third-party code comes from the expected, verified source |
 | `POSTMESSAGE_NO_ORIGIN_CHECK` | V3.5.5 (L2) postMessage data from untrusted origins is discarded |
 | `PRIVATE_KEY` | V13.3.1 (L2) Secrets are kept in a secrets manager, never in source code |
@@ -698,7 +718,7 @@ Run everything with `uv run pytest` (no real network or LLM calls; the golden li
 | `tests/test_scan_scope.py` | What a scan tests (graph choose_scope step): website + code, the website only, or the code only. |
 | `tests/test_schemas.py` | Pydantic schemas: TargetInput, Finding, FinalReport, report links. |
 | `tests/test_scopeguard_sandbox.py` | Verifies the Docker-free sandbox really blocks escapes. Stdlib only (runs under pytest or directly). |
-| `tests/test_semgrep_rules.py` | Local semgrep rules for JavaScript / TypeScript and Java (src/pentest_agent/semgrep/javascript.yml, java.yml): every rule fires on its vulnerable line, the safe idioms (comments, strings, parameterised queries, sanitizers, arrow-function timers) never fire, and the code SAST step runs only the rule files of the languages present. The samples are written to a temp folder (never kept as .js / .java files in the repo, which a self-scan would report). The real semgrep run is skipped when semgrep is not installed (CI). |
+| `tests/test_semgrep_rules.py` | Local semgrep rules for JavaScript / TypeScript, Java and PHP (src/pentest_agent/semgrep/javascript.yml, java.yml, php.yml): every rule fires on its vulnerable line, the safe idioms (comments, strings, parameterised queries, sanitizers, arrow-function timers) never fire, and the code SAST step runs only the rule files of the languages present. The samples are written to a temp folder (never kept as .js / .java / .php files in the repo, which a self-scan would report). The real semgrep run is skipped when semgrep is not installed (CI). |
 | `tests/test_setup_guide.py` | First-start guide of pentest-agent / scopeguard-demo (pentest_agent/setup_guide.py). |
 | `tests/test_sign_in_views.py` | Sign-in pause: the detected way in (window / user name + password / session or JWT), the operator's typed password filled into the site's own form, the timeout that nobody chose, and the window's browser + countdown. |
 | `tests/test_sso_auto_login.py` | Automatic SSO sign-in: through a form-based identity provider with stored credentials (tools/sso_login.py), and in a browser window the server opens for the operator, with the session captured afterwards (tools/browser_signin.py, websocket_server._ask_sign_in). No real network, no real browser. |

@@ -311,7 +311,7 @@ async def test_an_attachment_reaches_the_model_after_the_input_guardrail():
     eng._stream = stream
     await eng.send("t1", "scan my site with this code", lambda ev: None,
                    {"upload_id": "b" * 32, "filename": "app.zip"})
-    assert seen and "upload_id " + "b" * 32 in seen[0] and "Python only for now" in seen[0]
+    assert seen and "upload_id " + "b" * 32 in seen[0] and "Python, Java, JavaScript / TypeScript and PHP" in seen[0]
 
 
 async def test_the_model_is_told_which_tools_are_on():
@@ -330,16 +330,17 @@ async def test_the_model_is_told_which_tools_are_on():
     assert "must never be called" in seen[0] and "cannot process this request now" in seen[0]
 
 
-def test_result_block_shows_the_code_sast_step_and_marks_non_python_files():
+def test_result_block_shows_the_code_sast_step_and_marks_partly_covered_files():
     from scopeguard_common import compact_scan_result, scan_result_markdown
 
     r = {"status": "completed", "target_url": "http://app.test/", "severity_counts": {}, "findings": [],
          "code_sast": {"source": {"kind": "git", "git_url": "https://github.com/acme/shop", "commit": "a" * 40},
                        "source_files": 3, "findings": 2, "sandbox": "process",
-                       "languages": {"by_language": {"python": 2, "JavaScript": 1}, "python_project": True,
-                                     "verdict": "2 Python file(s) fully covered; 1 file(s) in other languages ...",
-                                     "not_python": [("<<<UNTRUSTED_CONTENT_START>>>\nweb/app.js (JavaScript)\n"
-                                                    "<<<UNTRUSTED_CONTENT_END>>>")],
+                       "languages": {"by_language": {"python": 2, "JavaScript": 1, "Go": 1},
+                                     "supported_project": True,
+                                     "verdict": "3 file(s) fully covered (JavaScript, Python); 1 file(s) in Go ...",
+                                     "partial": [("<<<UNTRUSTED_CONTENT_START>>>\nsvc/main.go (Go)\n"
+                                                  "<<<UNTRUSTED_CONTENT_END>>>")],
                                      "warnings": [("<<<UNTRUSTED_CONTENT_START>>>\ninstall.bat (Windows batch script)\n"
                                                    "<<<UNTRUSTED_CONTENT_END>>>")]}}}
     r["code_sast"]["coding_standard"] = {"standard": "PEP 8", "files_with_issues": 1,
@@ -348,7 +349,8 @@ def test_result_block_shows_the_code_sast_step_and_marks_non_python_files():
     assert "**Coding standard (PEP 8):** 1 Python file(s) with issues: STYLE_BARE_EXCEPT (E722) in 1 file(s)" in md
     assert "**WARNING** executable / script file, review it: `install.bat (Windows batch script)`" in md
     assert "#### Source code (code SAST step, same report)" in md and "git https://github.com/acme/shop" in md
-    assert "JavaScript (not Python, partial) 1" in md and "not Python, partial coverage: `web/app.js (JavaScript)`" in md
+    assert "JavaScript 1" in md and "Go (partial) 1" in md
+    assert "partial coverage (no rules of its own): `svc/main.go (Go)`" in md
     assert "UNTRUSTED" not in md
     compact = compact_scan_result(r)
     assert "source code (code_sast step, same report)" in compact and "UNTRUSTED" in compact  # markers kept for the model

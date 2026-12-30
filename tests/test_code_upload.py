@@ -565,9 +565,9 @@ def test_attached_upload_is_analysed_in_the_scans_sast_step():
     rules = {f["title"].split(":", 1)[0] for f in out["findings"]}
     assert {"XSS_REFLECTED_RESPONSE", "IDOR_DIRECT_OBJECT_LOOKUP"} <= rules, rules
     assert all(f["source"] == "code_upload" for f in out["findings"])
-    # no Python in this archive: the note and a red flag say the results are partial
-    assert "No Python files" in out["notes"] and out["upload"]["filename"] == "app.zip"
-    assert any("not a Python project" in f for f in out["red_flags"])
+    # JavaScript is a covered language: fully covered, no "partly covered" red flag
+    assert "fully covered (JavaScript)" in out["notes"] and out["upload"]["filename"] == "app.zip"
+    assert not any("partly covered" in f for f in out["red_flags"])
     assert out["upload"]["recommendations"] and out["upload"]["guardrails"]["post"]
     # analysed: the whole upload folder (archive, checkpoint, meta) is gone, audited as such
     assert not (code_upload.uploads_root() / meta["upload_id"]).exists()
@@ -600,7 +600,8 @@ def test_graph_code_nodes_analyse_the_upload_and_the_report_shows_it(monkeypatch
 
     with pytest.raises(ValueError):
         TargetInput.model_validate({"url": "https://a.example/", "upload_id": "../../etc"})
-    meta = code_upload.store_bytes(_ADMIN, "app.zip", "application/zip", _zip())
+    meta = code_upload.store_bytes(_ADMIN, "app.zip", "application/zip",
+                                   _zip([("app/orders.js", VULN_JS), ("svc/main.go", "package main\n")]))
     monkeypatch.setattr(settings, "sandbox_check_enabled", False)
     state = {"session_id": "web-4", "principal": _ADMIN.state_dict(), "allowed_domains": ["a.example"],
              "target": {"url": "https://a.example/", "upload_id": meta["upload_id"], "authorization_confirmed": True},
@@ -622,12 +623,21 @@ def test_graph_code_nodes_analyse_the_upload_and_the_report_shows_it(monkeypatch
                          auth_tested=False, pages_crawled=1, started_at=now, finished_at=now,
                          findings=cmd.update["findings"], executive_summary="x", code_upload=up)
     md = _render_markdown(report)
-    assert "Source code (code SAST step)" in md and "Python only for now" in md and "app.zip" in md
+    assert "Source code (code SAST step)" in md and "Python, Java, JavaScript / TypeScript and PHP" in md
+    assert "app.zip" in md
     assert ".zip archive uploaded" in md
     assert "### How to fix (per rule)" in md and "### Guardrails" in md
     html = render_report_html(report)
     assert "Code SAST" in html and "<script" not in html.lower()
     assert "Guardrails" in html and "Remediation" in html
+    _assert_word_report(report, tmp_path)
+    assert "### Language coverage" in md and "| `svc/main.go` | Go | partial |" in md
+    assert "Partial coverage (no rules of its own)" in html
+
+
+
+def _assert_word_report(report, tmp_path):
+    """The Word report of the graph-code-nodes test: code fixes, verdicts and language coverage."""
     # one document for the whole scan: the Word report carries the code fixes and verdicts too
     import docx
 
@@ -639,10 +649,9 @@ def test_graph_code_nodes_analyse_the_upload_and_the_report_shows_it(monkeypatch
     assert "Source Code: How to Fix (per rule)" in text and "XSS_REFLECTED_RESPONSE" in text
     assert "Source Code: Guardrails" in text and "archive_integrity" in tables
     assert "Source code" in tables and ".zip archive uploaded" in tables
-    # Python only for now: the JavaScript file is named and marked in every format
-    assert "Not Python (partial coverage)" in tables and "app/orders.js (JavaScript)" in tables
-    assert "### Language coverage" in md and "partial (not Python)" in md
-    assert "Not Python (partial coverage)" in html
+    # a file in a partly covered language (Go) is named and marked in every format; JavaScript is covered
+    assert "Partial coverage (no rules of its own)" in tables and "svc/main.go (Go)" in tables
+    assert "app/orders.js (JavaScript)" not in tables
 
 
 def test_missing_kubernetes_is_a_normal_python_sandbox_run_not_a_red_flag():

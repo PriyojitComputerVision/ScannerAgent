@@ -113,7 +113,11 @@ UPLOAD_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 SCAN_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{2,63}$")
 MFA_CODE_RE = re.compile(r"^[A-Za-z0-9-]{4,12}$")
 PROFILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-LANGUAGE_NOTICE = "Python only for now: other languages are only partly covered."
+LANGUAGE_NOTICE = ("Python, Java, JavaScript / TypeScript and PHP are covered; other languages (Go, Ruby, C#, ...) "
+                   "are only partly covered.")
+# The scanner's covered languages (pentest_agent.code_languages.SUPPORTED); anything else is partial.
+SUPPORTED_LANGUAGES = frozenset({"python", "JavaScript", "TypeScript", "Java", "PHP", "Vue", "Svelte", "HTML", "Twig",
+                                 "Jinja", "EJS", "Handlebars"})
 # Groq's on_demand tier allows 8,000 tokens per request (prompt + reply budget), so tool
 # results are kept compact and old tool outputs are cleared from the history. The sizes below are
 # for Groq; only OpenRouter multiplies MAX_TOOL_TEXT, CLEAR_TOOLS_AT, SUMMARIZE_AT and the
@@ -1192,13 +1196,13 @@ def _languages_md(code: dict) -> list[str]:
     by = langs.get("by_language") or {}
     if by:
         out.append("- **Languages:** " + " · ".join(
-            f"{'Python' if k == 'python' else 'config/text' if k == 'config' else f'{k} (not Python, partial)'} {n}"
+            f"{'Python' if k == 'python' else 'config/text' if k == 'config' else k if k in SUPPORTED_LANGUAGES else f'{k} (partial)'} {n}"
             for k, n in by.items()))
     if langs.get("verdict"):
         out.append(f"- **Coverage:** {langs['verdict']}")
-    for name in langs.get("not_python") or []:  # file names from the upload, shown as code
+    for name in langs.get("partial") or []:  # file names from the upload, shown as code
         clean = _shown_name(name)
-        out.append(f"  - not Python, partial coverage: `{clean}`")
+        out.append(f"  - partial coverage (no rules of its own): `{clean}`")
     for name in langs.get("warnings") or []:  # executables / scripts; "...; note)" = a shell script
         clean = _shown_name(name)
         if clean.endswith("; note)"):
@@ -1229,7 +1233,7 @@ def _standard_tools_md(code: dict) -> list[str]:
 
 def _code_sast_markdown(code: dict | None) -> list[str]:
     """The scan's code SAST step (same report): origin, counts and language coverage. The analysis
-    covers Python only for now, so every non-Python file is shown as partial coverage."""
+    covers Python, Java, JavaScript / TypeScript and PHP; files in other languages are shown as partial coverage."""
     if not isinstance(code, dict) or not code:
         return []
     out = ["", "#### Source code (code SAST step, same report)",
@@ -1296,9 +1300,9 @@ def _compact_code(code: dict) -> list[str]:
     lines.append(f"source code (code_sast step, same report): {_code_origin(code)} | "
                  f"{code.get('source_files') or 0} file(s), {code.get('findings') or 0} finding(s) | "
                  f"languages: {langs.get('by_language')} | {langs.get('verdict') or code.get('language_notice')}")
-    if langs.get("not_python"):
-        lines.append("not Python (partial coverage; findings there are low confidence): "
-                     + "; ".join(str(n) for n in langs["not_python"][:20]))
+    if langs.get("partial"):
+        lines.append("partial coverage (no rules of its own; findings there are low confidence): "
+                     + "; ".join(str(n) for n in langs["partial"][:20]))
     std = code.get("coding_standard") or {}
     if std.get("standard"):
         lines.append(f"coding standard (PEP 8; STYLE_* findings are info/low): "

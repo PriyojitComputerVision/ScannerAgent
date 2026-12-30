@@ -194,6 +194,46 @@ BACKEND_RULES = [
      "printStackTrace() can leak a stack trace to output/logs reachable by users.", "CWE-209",
      "Log through the logging framework at the right level; return generic errors to clients.", JAVA_EXT),
 
+    # ---- PHP specific (matched on php_code_view: comments blanked, strings kept)
+    ("PHP_EVAL", re.compile(r"(?<![\w>$:\\])(?:eval|create_function)\s*\(|\bpreg_replace\s*\(\s*['\"]"
+                            r"(.)[^'\"\n]*\1[a-zA-Z]*e[a-zA-Z]*['\"]"), "high", A03,
+     "eval() / create_function() / preg_replace /e runs dynamic PHP code.", "CWE-95",
+     "Remove eval and create_function; dispatch explicitly, and use preg_replace_callback instead of /e.", PHP_EXT),
+    ("PHP_COMMAND_EXEC", re.compile(
+        r"(?<![\w>$:\\])(?:system|exec|shell_exec|passthru|popen|proc_open|pcntl_exec)\s*\("
+        r"(?![^;\n]*escapeshell)[^,;\n]*\$\w|`[^`\n]*\$\w"), "high", A03,
+     "OS command built from a variable and run (system / exec / shell_exec / backticks).", "CWE-78",
+     "Avoid the shell; if a command is needed, pass fixed arguments and escapeshellarg() every value.", PHP_EXT),
+    ("PHP_SQL_CONCAT", re.compile(
+        r"(?:\b(?:mysqli_query|mysql_query|pg_query|sqlite_query)\s*\(|->(?:query|exec|multi_query)\s*\()"
+        r"[^;\n]*(?:\"[^\"\n]*\$\w|['\"]\s*\.\s*\$|\$_(?:GET|POST|REQUEST|COOKIE))"), "high", A03,
+     "SQL built from variables (concatenation or \"$var\" interpolation) allows SQL injection.", "CWE-89",
+     "Use PDO or mysqli prepared statements with bound parameters.", PHP_EXT),
+    ("PHP_UNSERIALIZE", re.compile(r"(?<![\w>$:\\])unserialize\s*\((?![^;\n]*allowed_classes)"), "high", A08,
+     "unserialize() of data can instantiate objects and run their magic methods (object injection).", "CWE-502",
+     "Use json_decode() for data; if unserialize is unavoidable, pass ['allowed_classes' => false].", PHP_EXT),
+    ("PHP_FILE_INCLUDE", re.compile(
+        r"\b(?:include|require)(?:_once)?\b\s*\(?[^;\n]*\$_(?:GET|POST|REQUEST|COOKIE)"), "high", A03,
+     "include/require of a path from request input (local / remote file inclusion).", "CWE-98",
+     "Include only fixed files; map the request value to an allow-list of file names.", PHP_EXT),
+    ("PHP_EXTRACT_INPUT", re.compile(r"\b(?:extract|parse_str)\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)"), "medium",
+     A03, "extract()/parse_str() on request input overwrites local variables (variable injection).", "CWE-621",
+     "Read the request fields you need by name; never extract() request arrays.", PHP_EXT),
+    ("PHP_WEAK_PASSWORD_HASH", re.compile(r"\b(?:md5|sha1|crypt)\s*\(\s*\$\w*pass", re.IGNORECASE), "high", A02,
+     "Password hashed with a fast hash (md5 / sha1 / crypt).", "CWE-916",
+     "Use password_hash() and password_verify().", PHP_EXT),
+    ("PHP_TLS_VERIFY_OFF", re.compile(
+        r"CURLOPT_SSL_VERIFY(?:PEER\s*,\s*(?:false|0)\b|HOST\s*,\s*0\b)|['\"]verify_peer['\"]\s*=>\s*false",
+        re.IGNORECASE), "high", A02, "TLS certificate verification disabled (cURL / stream context).", "CWE-295",
+     "Keep CURLOPT_SSL_VERIFYPEER true and VERIFYHOST 2; trust a private CA with CURLOPT_CAINFO.", PHP_EXT),
+    ("PHP_XXE_NOENT", re.compile(r"\bLIBXML_NOENT\b|libxml_disable_entity_loader\s*\(\s*false"), "high", A05,
+     "XML parsed with entity substitution on (LIBXML_NOENT): XXE.", "CWE-611",
+     "Do not pass LIBXML_NOENT (or LIBXML_DTDLOAD) when parsing untrusted XML.", PHP_EXT),
+    ("PHP_DISPLAY_ERRORS", re.compile(
+        r"ini_set\s*\(\s*['\"]display_errors['\"]\s*,\s*['\"]?(?:1|on|true)\b", re.IGNORECASE), "low", A05,
+     "display_errors turned on: error details and paths are shown to visitors.", "CWE-209",
+     "Turn display_errors off in production and log errors instead.", PHP_EXT),
+
     # ---- Cross-site scripting (server-rendered and framework escape hatches)
     ("XSS_REFLECTED_RESPONSE", re.compile(
         r"(?:\bres\.(?:send|write|end)|\bHttpResponse|\bmake_response|\becho|\bprint|getWriter\(\)\.(?:print|write)"
@@ -794,12 +834,17 @@ _JAVA_MITIGATIONS = {
                                    r"resolveClass\s*\("),
 }
 _JAVA_RULE_IDS = frozenset(r[0] for r in BACKEND_RULES if r[7] == JAVA_EXT)
+_PHP_RULE_IDS = frozenset(r[0] for r in BACKEND_RULES if r[7] == PHP_EXT)
+# Rules matched on a comment-blanked view of their language (Java / PHP)
+_C_LIKE_RULE_IDS = _JAVA_RULE_IDS | _PHP_RULE_IDS
 
 
-def _java_code_step(c: str, nxt: str) -> tuple[str, str, int]:
+def _java_code_step(c: str, nxt: str, hash_comments: bool = False) -> tuple[str, str, int]:
     """(next state, text kept, characters used) for a character outside comments and literals."""
     if c == "/" and nxt in "/*" and nxt:
         return ("line" if nxt == "/" else "block"), "  ", 2
+    if hash_comments and c == "#" and nxt != "[":  # PHP '#' comment; '#[' is an attribute
+        return "line", " ", 1
     return {'"': "str", "'": "chr"}.get(c, "code"), c, 1
 
 
@@ -821,12 +866,21 @@ def _java_comment_step(state: str, c: str, nxt: str) -> tuple[str, str, int]:
 def java_code_view(text: str) -> list[str]:
     """The lines of a Java (C-like) file with ``//`` and ``/* */`` comments blanked; string and char
     literals are kept (rules such as JAVA_WEAK_HASH read them). Same line count and lengths."""
+    return _c_like_code_view(text)
+
+
+def php_code_view(text: str) -> list[str]:
+    """:func:`java_code_view` for PHP: ``#`` line comments blanked too (``#[`` attributes kept)."""
+    return _c_like_code_view(text, hash_comments=True)
+
+
+def _c_like_code_view(text: str, hash_comments: bool = False) -> list[str]:
     buf: list[str] = []
     state, i, n = "code", 0, len(text)  # state: code | line | block | str | chr
     while i < n:
         c, nxt = text[i], text[i + 1] if i + 1 < n else ""
         if state == "code":
-            state, kept, used = _java_code_step(c, nxt)
+            state, kept, used = _java_code_step(c, nxt, hash_comments)
         elif state in ("str", "chr"):
             state, kept, used = _java_literal_step(state, c, nxt)
         else:
@@ -882,7 +936,7 @@ def _only_placeholders(rid: str, patterns: list, raw: str) -> bool:
 def _rule_target(rid: str, line: str, code_view: list[str] | None, no: int) -> str:
     """The text a rule is matched on: Python call rules on the code view (strings / comments
     blanked), value rules without quoted text, every other rule on the line itself."""
-    if code_view is not None and (rid in _PY_CODE_ONLY_RULES or rid in _JAVA_RULE_IDS):
+    if code_view is not None and (rid in _PY_CODE_ONLY_RULES or rid in _C_LIKE_RULE_IDS):
         return code_view[no - 1][:5000] if no - 1 < len(code_view) else line
     if rid in _VALUE_RULES:
         return _without_quoted(line)
@@ -898,7 +952,8 @@ def verify_findings(res: Results, start: int, text: str, ext: str) -> None:
     if not any(id(f) in res._line_rule for f in new):
         return
     lines = text.splitlines()
-    view = python_code_view(text) if ext in PY_EXT else java_code_view(text) if ext in JAVA_EXT else None
+    view = (python_code_view(text) if ext in PY_EXT else java_code_view(text) if ext in JAVA_EXT
+            else php_code_view(text) if ext in PHP_EXT else None)
     literal = python_literal_spans(text) if ext in PY_EXT else None
     fenced = _fenced_lines(text) if ext in DOC_EXT else None
     kept = []
