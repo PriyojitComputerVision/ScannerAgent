@@ -150,3 +150,68 @@ def test_drops_reach_coverage_and_red_flags():
     assert any(n.startswith("dropped after verification") for n in notes)
     assert s.verification.red_flags() == [verify.not_confirmed(
         "Cross-site scripting (reflected)", BASE, "q", "inert_context")]
+
+
+# ---------------------------------------------------------------- open redirect: candidates by value
+class ParamClient:
+    """Answers from one named parameter (the form fields of BenchmarkPython-style pages)."""
+
+    def __init__(self, name, answer):
+        self.name, self.answer, self.count = name, answer, 0
+
+    def get(self, url, headers=None):
+        self.count += 1
+        return self.answer(dict(up.parse_qsl(up.urlparse(url).query)).get(self.name, ""))
+
+
+def _redirect_to(value):
+    return Response(url=BASE, status=302, headers={"location": value}, body="")
+
+
+def _param_scanner(name, answer) -> Scanner:
+    s = Scanner("https://shop.test/", ["shop.test"])
+    s.client = ParamClient(name, answer)
+    return s
+
+
+def test_redirect_candidates_by_name_or_by_url_value():
+    assert engine.redirect_candidate("next", "")
+    assert engine.redirect_candidate("BenchmarkTest00814", "http://localhost:5000/")
+    assert engine.redirect_candidate("q", "//cdn.example/x")
+    assert engine.redirect_candidate("back", "/account")
+    assert not engine.redirect_candidate("q", "shoes")
+    assert not engine.redirect_candidate("q", "")
+    assert not engine.redirect_candidate("q", "//")
+
+
+def test_parameter_with_a_url_value_is_tested_for_open_redirect_whatever_its_name():
+    name = "BenchmarkTest00814"
+    s = _param_scanner(name, _redirect_to)  # redirects to whatever the parameter says
+    s._redirect_traversal_checks(BASE, {name: "http://localhost:5000/", "username": "test"}, name, name.lower())
+    assert "Open redirect" in _titles(s)
+    assert s.verification.confirmed == 1
+
+
+def test_a_fixed_redirect_with_a_url_value_is_not_an_open_redirect():
+    name = "BenchmarkTest00722"
+    s = _param_scanner(name, lambda v: _redirect_to("a_Value"))  # the parameter never reaches the redirect
+    s._redirect_traversal_checks(BASE, {name: "http://localhost:5000/"}, name, name.lower())
+    assert "Open redirect" not in _titles(s)
+
+
+def test_plain_text_parameter_gets_no_redirect_request():
+    s = _param_scanner("q", _redirect_to)
+    s._redirect_traversal_checks(BASE, {"q": "shoes"}, "q", "q")
+    assert s.client.count == 0 and "Open redirect" not in _titles(s)
+
+
+def test_redirect_candidates_come_first_under_the_target_cap():
+    s = Scanner("https://shop.test/", ["shop.test"])
+    s.cfg = {**s.cfg, "max_targets": 2}
+    plain = [engine.Page(url=f"https://shop.test/p{i}?q=x", resp=_html("ok")) for i in range(5)]
+    form = engine.Page(url="https://shop.test/r", resp=_html("ok"), forms=[{
+        "method": "get", "action_abs": "https://shop.test/r",
+        "inputs": [{"name": "T1", "value": "http://localhost:5000/", "type": "text"}]}])
+    s.pages = [*plain, form]
+    targets = s._targets()
+    assert [t[2] for t in targets] == ["T1", "q"]

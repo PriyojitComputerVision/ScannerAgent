@@ -23,7 +23,8 @@ Against the pitfalls of benchmarking this scanner:
   rule may carry a narrower or neighbouring CWE (CWE-776 for an XXE parser, CWE-95 for eval);
 * every engine and tool gets its own row; ``--half tune|holdout`` splits the cases (even / odd number);
 * website runs: CACHE_TTL_SECONDS=0, UPDATE_CHECK=false, process sandbox, MAX_CRAWL_PAGES raised to
-  cover the target, LLM calls counted per run;
+  cover the target and DAST_MAX_REQUESTS to four requests per page (dast_budget), so the crawl leaves the
+  active checks requests to send, LLM calls counted per run;
 * ScopeGuard's DAST sends only GET / HEAD / OPTIONS / TRACE (by design): on a target whose every test
   case is a POST form its recall is low, and the scorecard says so next to the number;
 * the benchmark is cloned at a pinned commit into data/benchmarks/ (git-ignored; GPL-3.0, not vendored).
@@ -494,13 +495,22 @@ def free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def dast_budget(max_pages: int) -> int:
+    """The website engine's request budget for a benchmark run: four requests per page, at least the standard
+    profile's 500, so a 1500-page crawl leaves the active checks requests to send (with the profile's own 500
+    the crawl used them all and no XSS, SQL injection or redirect check ran). Benchmark runs only: the product
+    default stays the profile's budget (DAST_MAX_REQUESTS=0)."""
+    return max(500, 4 * max_pages)
+
+
 def server_env(tmp: Path, port: int, use_llm: bool, client_secret: str, max_pages: int) -> dict[str, str]:
     env = {**os.environ, "TLS_MODE": "off", "WS_HOST": "127.0.0.1", "WS_PORT": str(port),
            "CHECKPOINT_BACKEND": "sqlite", "CHECKPOINT_DB_PATH": str(tmp / "main.sqlite"),
            "SUBAGENT_CHECKPOINT_DB_PATH": str(tmp / "sub.sqlite"), "REPORTS_DIR": str(tmp / "reports"),
            "AUDIT_LOG_PATH": str(tmp / "audit.jsonl"), "CODE_AUDIT_LOG_PATH": str(tmp / "code_audit.jsonl"),
            "CACHE_TTL_SECONDS": "0", "UPDATE_CHECK": "false", "SANDBOX_BACKEND": "process",
-           "MAX_CRAWL_PAGES": str(max_pages), "LANGCHAIN_TRACING_V2": "false", "ACCOUNTS_ENABLED": "false",
+           "MAX_CRAWL_PAGES": str(max_pages), "DAST_MAX_REQUESTS": str(dast_budget(max_pages)),
+           "LANGCHAIN_TRACING_V2": "false", "ACCOUNTS_ENABLED": "false",
            "AUTH_ENABLED": "true", "JWT_PRIVATE_KEY_PATH": str(tmp / "keys" / "jwt_private.pem"),
            "JWT_PUBLIC_KEY_PATH": str(tmp / "keys" / "jwt_public.pem"),
            "AUTH_CLIENTS_FILE": str(tmp / "keys" / "clients.json"),

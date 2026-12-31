@@ -179,3 +179,10 @@ def test_owasp_benchmark_python(bench):
     for name, row in res["engines"].items():
         if row.get("published") and row.get("stale"):
             assert name not in ranking
+
+
+def test_benchmark_runs_leave_the_active_checks_a_request_budget(bench, tmp_path):
+    assert bench.dast_budget(60) == 500
+    assert bench.dast_budget(1500) == 6000
+    env = bench.server_env(tmp_path, 1, False, "x", 1500)
+    assert env["DAST_MAX_REQUESTS"] == "6000" and env["MAX_CRAWL_PAGES"] == "1500"
