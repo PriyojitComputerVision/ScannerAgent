@@ -44,3 +44,20 @@ def test_an_answering_target_still_gets_every_check():
     with SimulatedTarget() as t:
         res = engine.run_scan(t.url, [t.netloc], "quick", delay=0)
     assert res["crawled_pages"] and not any("never answered" in r for r in res["red_flags"])
+
+
+def test_request_budget_is_the_profiles_unless_dast_max_requests_is_set(monkeypatch):
+    from pentest_agent.config import settings
+    from pentest_agent.tools import dast_native
+
+    sent = []
+
+    def fake_scan(args, **_kw):
+        sent.append(args.get("max_requests"))
+        return {"findings": [], "red_flags": [], "requests_made": 0, "crawled_pages": []}
+
+    monkeypatch.setattr(dast_native, "run_sandboxed_scan", fake_scan)
+    execute_native_dast("http://127.0.0.1:1", "standard", ["127.0.0.1:1"])
+    monkeypatch.setattr(settings, "dast_max_requests", 6000)
+    execute_native_dast("http://127.0.0.1:1", "standard", ["127.0.0.1:1"])
+    assert sent == [None, 6000]  # None = the engine uses the profile's own budget (standard 500)

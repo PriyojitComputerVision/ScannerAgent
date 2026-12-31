@@ -152,6 +152,17 @@ INFO_LEAKS = [
 ]
 REDIRECT_PARAMS = {"next", "url", "redirect", "redirect_url", "return", "returnurl",
                    "return_to", "continue", "dest", "destination", "goto", "target"}
+# A parameter whose current value is already a URL or a site path is a redirect candidate whatever its name
+# (forms such as <input name="BenchmarkTest00814" value="http://localhost:5000/">): absolute http(s),
+# protocol-relative //host, or one leading slash.
+_URL_VALUE_RE = re.compile(r"^(?:https?:)?//[^/\s]|^/(?!/)", re.IGNORECASE)
+
+
+def redirect_candidate(name: str, value: str | None) -> bool:
+    """Is this parameter worth one open-redirect test? A redirect-like name, or a URL / path as its value."""
+    return name.lower() in REDIRECT_PARAMS or bool(_URL_VALUE_RE.match(value or ""))
+
+
 FILE_PARAMS = {"file", "path", "page", "template", "doc", "document", "include",
                "name", "filename", "folder", "dir", "download"}
 
@@ -1147,6 +1158,8 @@ class Scanner:
                 fbase = up.urlunparse(fp._replace(query="", fragment=""))
                 for name in params:
                     add(fbase, params, name)
+        # redirect candidates first, so the per-scan target cap never leaves them out (stable: crawl order kept)
+        out.sort(key=lambda t: not redirect_candidate(t[2], t[1].get(t[2])))
         return out[: self.cfg["max_targets"]]
 
     @staticmethod
@@ -1393,8 +1406,8 @@ class Scanner:
         return None if again and PASSWD_RE.search(again.body) else "not_reproduced"
 
     def _redirect_traversal_checks(self, base, params, name, lname):
-        # open redirect
-        if lname in REDIRECT_PARAMS:
+        # open redirect: a redirect-like name, or a URL / path as the parameter's current value
+        if redirect_candidate(lname, params.get(name)):
             r = self._safe(self.client.get, self._inject(base, params, name, TEST_ORIGIN + "/x"))
             self._cov("Open redirect", tested=1)
             if r and 300 <= r.status < 400 and up.urlparse(

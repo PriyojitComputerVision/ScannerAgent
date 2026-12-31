@@ -483,6 +483,12 @@ found (so a site whose links are built by JavaScript is still covered, not just 
 tests up to 60 of them (the `aggressive` / `auth_deep` profiles keep their higher cap of 80); the
 sandbox check stages up to 60 pages for its code check.
 
+The website engine's crawl and its active checks (XSS, SQL injection, open redirect, ...) share one
+request budget per scan: the profile's own (quick 150, standard 500, aggressive / auth_deep 1500), or
+`DAST_MAX_REQUESTS` when it is set (from 0.3.38; 0 = the profile's). With a `MAX_CRAWL_PAGES` near or above
+the budget, the crawl can use it all and the active checks send nothing; the red flag
+"request budget N exhausted" says so. Raise it only for sites you may load that hard.
+
 ### WebSocket client (instead of Postman)
 
 `scripts/ws_client.py` runs the same WebSocket flow from the terminal against a running server.
@@ -1664,7 +1670,7 @@ files (`.env*`, `.git`, `.svn`, `.npmrc`, SSH keys, AWS credentials, Spring actu
 tools, cross-domain policies; soft-404 aware, content never copied) • API docs and GraphQL introspection •
 third-party scripts without Subresource Integrity • HTTPS forms posting to HTTP • reverse tabnabbing •
 reflected / script-context / javascript: URL XSS • SSTI • CRLF • SQLi (error, boolean, time) • command
-injection (time) • open redirect (never followed) • path traversal • risky HTTP methods (PUT, DELETE, PATCH, TRACE, WebDAV; GET/HEAD/OPTIONS/POST are fine) •
+injection (time) • open redirect (never followed; parameters with a redirect-like name, and from 0.3.38 any parameter whose value is already a URL or a path, tested first under the target cap) • path traversal • risky HTTP methods (PUT, DELETE, PATCH, TRACE, WebDAV; GET/HEAD/OPTIONS/POST are fine) •
 password-over-HTTP • POST form without CSRF token • JS static rules (eval, DOM XSS, innerHTML, string timers,
 source maps, secrets and API tokens...).
 
@@ -2077,6 +2083,15 @@ The same 1230 test cases, served by the suite's own Flask app in its own contain
 - **The two tools score in different categories.** ScopeGuard finds 4 insecure cookies (secure cookie: 16.7%);
   ZAP finds 4 of 13 open redirects (30.8%). ScopeGuard's open-redirect probe runs only on parameters with
   redirect-like names (`next`, `url`, ...), and every parameter here is named `BenchmarkTestNNNNN`.
+  From 0.3.38 the website engine also tests a parameter whose value is already a URL or a path (here the GET
+  forms' `value="http://localhost:5000/"`), and tests such parameters first. Only the GET-form cases can be
+  reached that way; the rest read a cookie, a header or a POST body. The table is 0.3.31's: in that run
+  `MAX_CRAWL_PAGES=1500` let the engine's crawl use the standard profile's whole request budget (500), so its
+  active checks sent no request at all.
+- **0.3.38, run again** (no LLM, the app run locally, benchmark runs now with a request budget of four per
+  page, `DAST_MAX_REQUESTS` 6000): **score 2.8%** (was 1.2%), TPR 2.8%, **FPR 0.0%**, 8770 findings,
+  354 s. ScopeGuard now finds **3 of the 13 open redirects** (was 0) and the 4 insecure cookies, with no
+  false positive. ZAP baseline's 2.2% above is from the 0.3.31 run in Docker, not run again.
 - **Most of ScopeGuard's findings are one per page:** the six missing security headers on each of the 1244
   pages it crawled. ZAP reports each header once per scan.
 - **Time is mostly report writing:** the scan itself takes one to three minutes; the PDF and Word files for
@@ -2201,7 +2216,7 @@ version, the Python versions it runs on and `pip install -U pentest-agent`). It 
 request to PyPI at most once a day, cached, silent when offline, and off with `UPDATE_CHECK=false`
 (also off in CI and Docker): see [docs/PIP.md](docs/PIP.md#upgrading-and-uninstalling).
 
-Latest release: **0.3.37** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
+Latest release: **0.3.38** on [PyPI](https://pypi.org/project/pentest-agent/) (`pip install -U pentest-agent`).
 What each version added: [Releases](https://github.com/PriyojitComputerVision/ScannerAgent/releases) and the
 [wiki's release page](https://github.com/PriyojitComputerVision/ScannerAgent/wiki/Releases). Python 3.12, 3.13
 and 3.14 are supported; 3.15 and later are work in progress (contributions welcome); 3.11 and earlier are not
@@ -2403,7 +2418,7 @@ The `commit-msg` hook refuses an empty message and AI attribution lines (a `Co-A
 ## License and legal
 
 Copyright 2026 Priyojit Chakraborty, the sole author. Every version published so far (0.1.0, 0.2.0,
-0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35, 0.3.36, 0.3.37) and every later version, on GitHub and on PyPI, is licensed under the
+0.3.0, 0.3.1, 0.3.2, 0.3.3, 0.3.4, 0.3.5, 0.3.6, 0.3.7, 0.3.8, 0.3.9, 0.3.10, 0.3.11, 0.3.12, 0.3.13, 0.3.14, 0.3.15, 0.3.16, 0.3.17, 0.3.18, 0.3.19, 0.3.20, 0.3.21, 0.3.22, 0.3.23, 0.3.24, 0.3.25, 0.3.26, 0.3.27, 0.3.28, 0.3.29, 0.3.30, 0.3.31, 0.3.32, 0.3.33, 0.3.34, 0.3.35, 0.3.36, 0.3.37, 0.3.38) and every later version, on GitHub and on PyPI, is licensed under the
 [Apache License, Version 2.0](LICENSE); see [NOTICE](NOTICE). The license grants no rights to the names
 "ScopeGuard" or "pentest-agent".
 

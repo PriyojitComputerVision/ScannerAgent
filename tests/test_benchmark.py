@@ -142,6 +142,28 @@ def test_scorecard_workbook_opens(bench, tmp_path):
     assert "<f>" not in sheet2  # inline strings only, never formulas
 
 
+def _web_row(bench, fpr):
+    avg = {"tpr": 0.01, "fpr": fpr, "score": 0.01 - fpr}
+    return {"tool": {"relaxed": {"average": avg}, "strict": {"average": avg}, "tests_with_findings": 3,
+                     "findings": 9, "seconds": 1.0}}
+
+
+def test_a_run_saved_under_its_own_label_gets_a_table_and_a_sheet(bench):
+    # A local false-positive check saved with --label benchpy-local used to give a scorecard with only its title.
+    rows = {"benchpy-local": _web_row(bench, 0.0), bench.WEB_LABEL: _web_row(bench, 0.2), bench.SIM_LABEL: {}}
+    assert bench.web_labels(rows) == [bench.WEB_LABEL, "benchpy-local"]
+    md = "\n".join(bench.website_markdown(rows))
+    assert md.count("## Website (DAST): OWASP BenchmarkPython web app") == 2
+    assert md.count("run `benchpy-local`") == 1
+    sheets = [name for name, _, _ in bench.xlsx_tables(None, rows)]
+    assert sheets == ["Website BenchmarkPython", "Website benchpy-local"]
+
+
+def test_sheet_names_are_valid_for_any_label(bench):
+    name = bench.web_sheet_name("a/b:c[d]?e*f'g-and-a-very-long-label-indeed")
+    assert len(name) <= 31 and not set("\\/?*[]:'") & set(name)
+
+
 @pytest.mark.benchmark
 def test_owasp_benchmark_python(bench):
     """The real run: OWASP BenchmarkPython, our rules + bandit + semgrep, ranked with the published tools."""
@@ -157,3 +179,10 @@ def test_owasp_benchmark_python(bench):
     for name, row in res["engines"].items():
         if row.get("published") and row.get("stale"):
             assert name not in ranking
+
+
+def test_benchmark_runs_leave_the_active_checks_a_request_budget(bench, tmp_path):
+    assert bench.dast_budget(60) == 500
+    assert bench.dast_budget(1500) == 6000
+    env = bench.server_env(tmp_path, 1, False, "x", 1500)
+    assert env["DAST_MAX_REQUESTS"] == "6000" and env["MAX_CRAWL_PAGES"] == "1500"

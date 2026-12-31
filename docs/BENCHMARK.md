@@ -20,6 +20,8 @@ uv run python scripts/benchmark.py report data/benchmarks/results/<time>   # reb
 uv run pytest tests/test_benchmark.py --benchmark   # the code benchmark as a test (ranking asserted)
 ```
 
+`website --target URL --label NAME` scans a BenchmarkPython web app you already run (for example locally, without Docker) and saves the run under `NAME`. Every label except the built-in app's (`simulated`) is scored against BenchmarkPython and gets its own table in the scorecard ("run `NAME`") and its own sheet in the workbook (`Website NAME`, at most 31 characters); the Docker run's label `owasp-python-web` comes first. Before this, a run under another label wrote a scorecard with only its title.
+
 Without `--benchmark`, pytest runs only the harness's offline tests: scoring, loaders, the planted-issue matcher, the ranking and the workbook. The real run is skipped.
 
 `docker` needs Docker running. It builds nothing on its own: build the image first with `docker build -t scopeguard-bench:local .`, which also runs the test suite inside the image. Then it:
@@ -50,6 +52,7 @@ For the LLM run, only the `LLM_*`, `GROQ_*` and `OPENROUTER_*` settings of `.env
 | Pitfall | What the harness does |
 |---|---|
 | Finding caps (`codecheck.MAX_FINDINGS` 500, `CODE_TOOLS_MAX_FINDINGS` 150 per tool, 500 in the guardrails, 150 PEP 8 findings) cut recall on a 1230-case suite | **Removed from the scanner in 0.3.31.** The first run showed the 150-per-tool cap, which kept the most severe first, dropping every low-severity bandit B311 weak-random hit: weakrand fell from 77.8% to 0% and the whole score from 24.6% to 15.5%. Every finding is now kept and scored |
+| The website engine's crawl and its active checks share one request budget: with `MAX_CRAWL_PAGES` 1500 the crawl used the standard profile's whole 500, so up to 0.3.37's runs no XSS, SQL injection or open-redirect check sent a request on the BenchmarkPython web app | From 0.3.38 benchmark runs set `DAST_MAX_REQUESTS` = max(500, 4 × pages) (`dast_budget`, 6000 for 1500 pages). The product default is unchanged (0 = the profile's budget); the scorecard numbers measure ScopeGuard with that larger budget |
 | The report merges findings (one issue + URL) | Raw findings are scored per file or URL, never the merged report |
 | Files the analyser skips (tests, `.gitignore`, documents) silently count as misses | `coverage` lists every expected test file that was not read |
 | CWE mismatch between a correct rule and the benchmark's label | Strict and relaxed scores side by side |
@@ -76,3 +79,13 @@ Some limits are by design and stay. The scorecard reports them rather than worki
 ## Results
 
 The latest run is in the README ("Benchmark results"). Every run's full scorecard and workbook are in `data/benchmarks/results/<time>/`.
+
+**False-positive checks of 0.3.34 and 0.3.38** (website only, no LLM, the BenchmarkPython web app run locally, label `benchpy-local`). It checks that the verification gate and the third-party library recognition added no false positives; it is not a ranking run:
+
+| Run | Pages crawled | Findings | Test URLs with findings | TPR | FPR |
+|---|---|---|---|---|---|
+| 0.3.34 | 1244 | 7991 | 1230 | 1.2% | **0.0%** |
+| 0.3.34, libraries recognised | 1276 | 8181 | 1230 | 1.2% | **0.0%** |
+| 0.3.38, open redirect by value, request budget 6000 | 1276 | 8770 | 1230 | **2.8%** | **0.0%** |
+
+No test case marked as a false positive was flagged with its CWE. 0.3.38 finds 3 of the 13 real open redirects (CWE-601; the GET forms whose field holds a URL) and keeps the 4 insecure cookies; the 21 safe redirect cases stay unflagged. Its score is 2.8% (relaxed and strict), was 1.2%. The low TPR is the GET-only limit above: every test case is a POST form. The findings are mostly per-page headers (CSP, HSTS, X-Frame-Options, ...), which carry no test case's CWE.
