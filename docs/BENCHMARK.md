@@ -20,6 +20,8 @@ uv run python scripts/benchmark.py report data/benchmarks/results/<time>   # reb
 uv run pytest tests/test_benchmark.py --benchmark   # the code benchmark as a test (ranking asserted)
 ```
 
+`website --target URL --label NAME` scans a BenchmarkPython web app you already run (for example locally, without Docker) and saves the run under `NAME`. Every label except the built-in app's (`simulated`) is scored against BenchmarkPython and gets its own table in the scorecard ("run `NAME`") and its own sheet in the workbook (`Website NAME`, at most 31 characters); the Docker run's label `owasp-python-web` comes first. Before this, a run under another label wrote a scorecard with only its title.
+
 Without `--benchmark`, pytest runs only the harness's offline tests: scoring, loaders, the planted-issue matcher, the ranking and the workbook. The real run is skipped.
 
 `docker` needs Docker running. It builds nothing on its own: build the image first with `docker build -t scopeguard-bench:local .`, which also runs the test suite inside the image. Then it:
@@ -76,3 +78,12 @@ Some limits are by design and stay. The scorecard reports them rather than worki
 ## Results
 
 The latest run is in the README ("Benchmark results"). Every run's full scorecard and workbook are in `data/benchmarks/results/<time>/`.
+
+**False-positive check of 0.3.34** (website only, no LLM, the BenchmarkPython web app run locally, label `benchpy-local`). It checks that the verification gate and the third-party library recognition added no false positives; it is not a ranking run:
+
+| Run | Pages crawled | Findings | Test URLs with findings | TPR | FPR |
+|---|---|---|---|---|---|
+| 0.3.34 | 1244 | 7991 | 1230 | 1.2% | **0.0%** |
+| 0.3.34, libraries recognised | 1276 | 8181 | 1230 | 1.2% | **0.0%** |
+
+No test case marked as a false positive was flagged with its CWE. The low TPR is the GET-only limit above: every test case is a POST form. The findings are mostly per-page headers (CSP, HSTS, X-Frame-Options, ...), which carry no test case's CWE.

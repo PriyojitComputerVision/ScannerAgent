@@ -865,6 +865,22 @@ def sast_markdown(res: dict) -> list[str]:
     return lines + [""]
 
 
+def web_labels(rows: dict[str, dict[str, dict]]) -> list[str]:
+    """Every website target scored against BenchmarkPython (all but the built-in app), the default label first.
+    A run saved under its own ``--label`` (e.g. a local false-positive check) gets its own table and sheet."""
+    return sorted((label for label in rows if label != SIM_LABEL and rows[label]), key=lambda x: (x != WEB_LABEL, x))
+
+
+_SHEET_BAD = re.compile(r"[\\/?*\[\]:']")
+
+
+def web_sheet_name(label: str) -> str:
+    """Excel sheet name for a BenchmarkPython run: at most 31 characters, none of \\ / ? * [ ] : '."""
+    if label == WEB_LABEL:
+        return "Website BenchmarkPython"
+    return ("Website " + _SHEET_BAD.sub("-", label))[:31]
+
+
 def website_markdown(rows: dict[str, dict[str, dict]]) -> list[str]:
     lines: list[str] = []
     sim = rows.get(SIM_LABEL)
@@ -877,9 +893,10 @@ def website_markdown(rows: dict[str, dict[str, dict]]) -> list[str]:
                          f"{r.get('llm_calls') if r.get('llm_calls') is not None else '-'} | {r.get('seconds')} | "
                          f"{', '.join(r['missing']) or '-'} |")
         lines.append("")
-    web = rows.get(WEB_LABEL)
-    if web:
-        lines += ["## Website (DAST): OWASP BenchmarkPython web app (1230 test URLs)", "", GET_ONLY_NOTE, "",
+    for label in web_labels(rows):
+        web = rows[label]
+        run = "" if label == WEB_LABEL else f", run `{label}`"
+        lines += [f"## Website (DAST): OWASP BenchmarkPython web app (1230 test URLs){run}", "", GET_ONLY_NOTE, "",
                   "| Position | Tool | Score (relaxed) | Score (strict) | TPR | FPR | Test URLs with findings | Findings | Seconds |",
                   "|---|---|---|---|---|---|---|---|---|"]
         for pos, name, r in rank(web, lambda r: r["relaxed"]["average"]["score"]):
@@ -911,13 +928,13 @@ def xlsx_tables(sast_res: dict | None, web: dict[str, dict[str, dict]]) -> list[
         tools = list(sim)
         tables.append(("Planted issues", ["Planted issue", *tools],
                        [[p.name, *("yes" if sim[t]["planted"][p.name] else "no" for t in tools)] for p in PLANTED]))
-    if web.get(WEB_LABEL):
-        tables.append(("Website BenchmarkPython", ["Position", "Tool", "Score relaxed", "Score strict", "TPR", "FPR",
-                                                   "Test URLs with findings", "Findings"],
+    for label in web_labels(web):
+        tables.append((web_sheet_name(label), ["Position", "Tool", "Score relaxed", "Score strict", "TPR", "FPR",
+                                               "Test URLs with findings", "Findings"],
                        [[str(p), n, _pct(r["relaxed"]["average"]["score"]), _pct(r["strict"]["average"]["score"]),
                          _pct(r["relaxed"]["average"]["tpr"]), _pct(r["relaxed"]["average"]["fpr"]),
                          str(r["tests_with_findings"]), str(r["findings"])]
-                        for p, n, r in rank(web[WEB_LABEL], lambda r: r["relaxed"]["average"]["score"])]))
+                        for p, n, r in rank(web[label], lambda r: r["relaxed"]["average"]["score"])]))
     return tables
 
 
